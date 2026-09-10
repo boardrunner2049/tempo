@@ -46,7 +46,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import tempo
-from fastdyn_slave import FastDynSlave
+from fastdyn_slave import FASTDYN_ROOT, FastDynSlave
 from tempo import EventType, Mock, Simulation
 
 
@@ -115,6 +115,32 @@ def main(argv: list[str] | None = None) -> int:
         fake = FakeSlave(socket_path)
         fake.start()
         print(f"using the fake budget server at {socket_path}\n")
+    elif not Path(socket_path).exists():
+        # Fail here rather than compiling a federation, printing it, and then
+        # blocking for the connect timeout: a missing slave is a setup
+        # mistake, and the fix belongs on screen before the noise.
+        print(
+            f"No FastDyn slave is listening at {socket_path}.\n"
+            "\n"
+            "This demo does not launch FastDyn; it attaches to a guest that is\n"
+            "already waiting for a master. Start one in another terminal:\n"
+            "\n"
+            f"    cd {FASTDYN_ROOT}\n"
+            "    ./fastdyn-env/bin/fastdyn run -c configs/cosim_slave.toml \\\n"
+            "        -o fastdyn_work_cosim\n"
+            "\n"
+            "then run this again. The guest must be freshly started: its budget\n"
+            "only moves forward, so a slave that has already been driven cannot\n"
+            "be rewound to logical time zero.\n"
+            "\n"
+            "Expect minutes of wall time -- the demo firmware busy-waits and\n"
+            "icount charges virtual time per instruction. To see the same\n"
+            "federation run in milliseconds against a fake budget server:\n"
+            "\n"
+            "    python examples/fastdyn/demo.py --fake",
+            file=sys.stderr,
+        )
+        return 2
 
     try:
         sim, firmware, monitor = build(
