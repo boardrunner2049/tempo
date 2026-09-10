@@ -142,6 +142,11 @@ int tempo__compute_components(struct tempo_plan *plan);
 typedef struct {
     tempo_time_t time;
     uint64_t     seq;          /* enqueue order, the final tie-break */
+    /* Sequence number of the trace record for the write that produced this
+     * value, or TEMPO_SEQUENCE_NONE. Carrying it here is what lets the
+     * delivery name its own cause, so a causal chain is recoverable from the
+     * trace without inferring it from timestamps. */
+    uint64_t     cause;
     uint32_t     route;
     uint32_t     len;          /* BYTES: payload length */
     uint32_t     payload;      /* BYTES: offset into the queue arena */

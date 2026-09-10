@@ -577,6 +577,49 @@ static void test_reset_restores_initial_state(void)
     fx_free(&fx);
 }
 
+/* A delivery names the write that caused it, so a causal chain is recoverable
+ * from the trace rather than inferred from timestamps. */
+static void test_delivery_names_its_cause(void)
+{
+    fixture_t fx;
+    uint32_t a, b;
+    uint64_t i, n;
+    uint64_t write_seq = 0;
+    bool saw_write = false, saw_delivery = false;
+
+    fx_init(&fx, 10 * TEMPO_NS_PER_MS, TEMPO_NS_PER_MS);
+    a = fx_add(&fx, "a", "3ms:emit_sync 0 0.7", false, 1.0);
+    b = fx_add(&fx, "b", NULL, false, 1.0);
+    add_ports(&fx, a, NULL, "o", TEMPO_TYPE_FLOAT64, 0);
+    add_ports(&fx, b, "i", NULL, TEMPO_TYPE_FLOAT64, 0);
+    tempo_spec_add_connection(fx.spec, "a.o", "b.i", TEMPO_TIME_NEVER, NULL);
+
+    CHECK_I(fx_start(&fx, 4096, NULL), TEMPO_OK);
+    CHECK_I(tempo_scheduler_run(fx.sched), TEMPO_OK);
+
+    n = tempo_trace_count(fx.trace);
+    for (i = 0; i < n; i++) {
+        const tempo_event_t *e = tempo_trace_at(fx.trace, i);
+        if (e->hdr.type == TEMPO_EV_PORT_WRITE && e->hdr.participant_id == a) {
+            write_seq = e->hdr.sequence;
+            saw_write = true;
+        }
+        if (e->hdr.type == TEMPO_EV_ROUTE_DELIVER) {
+            saw_delivery = true;
+            /* HAS_CAUSE is what separates "the parent is record 0" from
+             * "no parent known"; a bare zero cannot. */
+            CHECK(e->hdr.flags & TEMPO_EVF_HAS_CAUSE);
+            CHECK(saw_write);
+            CHECK_U64(e->cause, write_seq);
+            /* And the cause really is earlier in the stream. */
+            CHECK(e->cause < e->hdr.sequence);
+        }
+    }
+    CHECK(saw_write);
+    CHECK(saw_delivery);
+    fx_free(&fx);
+}
+
 static void test_unconnected_output_port(void)
 {
     fixture_t fx;
@@ -895,6 +938,7 @@ int main(void)
     RUN(test_unchanged_values_are_not_rerouted);
     RUN(test_repeated_runs_are_identical);
     RUN(test_reset_restores_initial_state);
+    RUN(test_delivery_names_its_cause);
     RUN(test_unconnected_output_port);
     RUN(test_delivery_only_clamps_its_own_destination);
     RUN(test_blocked_without_inputs_does_not_pin_logical_time);

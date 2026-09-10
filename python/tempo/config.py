@@ -161,7 +161,9 @@ def from_dict(raw: dict, source: str = "<dict>") -> "Simulation":  # noqa: F821
                 arg_value=int(entry.get("arg_value", 0)),
                 break_on=bool(entry.get("break", False)),
             )
-        except ValueError as exc:
+        except (ValueError, NotImplementedError) as exc:
+            # NotImplementedError covers `break = true`, which is refused
+            # rather than ignored; it should still name the entry it came from.
             raise ConfigError(str(exc), location) from None
 
     return sim

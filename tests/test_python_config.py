@@ -188,6 +188,20 @@ def test_bad_event_name_in_a_subscription():
     assert excinfo.value.location == "subscriptions[0]"
 
 
+def test_break_subscription_is_refused_with_its_location():
+    """`break = true` is not implemented, and must not be quietly dropped."""
+    with pytest.raises(ConfigError) as excinfo:
+        from_dict(
+            {
+                "simulation": {"end_time": "1ms"},
+                "participants": [{"name": "a", "type": "mock"}],
+                "subscriptions": [{"event": "mmio_write", "break": True}],
+            }
+        )
+    assert excinfo.value.location == "subscriptions[0]"
+    assert "not implemented" in str(excinfo.value)
+
+
 def test_malformed_toml_reports_the_file(tmp_path):
     path = write(tmp_path, "[simulation\nend_time = 1")
     with pytest.raises(ConfigError):

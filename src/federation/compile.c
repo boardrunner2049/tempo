@@ -380,7 +380,23 @@ static int build_subscriptions(struct tempo_plan *plan,
                      s->participant_id);
             return TEMPO_ERR_NOT_FOUND;
         }
+        if (s->flags & TEMPO_SUB_BREAK) {
+            /* Declared in the API and not implemented. Stopping a participant
+             * on an event needs the participant to check subscriptions and
+             * return early, which no adapter does yet -- so accepting this
+             * silently would promise an intervention that never happens.
+             * See docs/roadmap.md, phase 3. */
+            diag_set(diag, TEMPO_ERR_UNSUPPORTED, loc,
+                     "TEMPO_SUB_BREAK is not implemented: a subscription "
+                     "cannot yet stop a participant. Drop the break flag to "
+                     "observe the event instead.");
+            return TEMPO_ERR_UNSUPPORTED;
+        }
         plan->subs[plan->n_subs++] = *s;
+
+        /* Only an observing subscription widens what gets recorded. */
+        if (!(s->flags & TEMPO_SUB_OBSERVE))
+            continue;
 
         if (s->type == TEMPO_ID_ANY) {
             plan->trace_core_mask = ~0ULL;

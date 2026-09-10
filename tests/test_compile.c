@@ -268,6 +268,48 @@ static void test_bytes_capacity(void)
     tempo_spec_free(spec);
 }
 
+/* An unimplemented flag must be refused rather than accepted and ignored: a
+ * subscription that silently does not intervene is worse than one that will
+ * not compile. */
+static void test_break_subscription_is_refused(void)
+{
+    tempo_federation_spec_t *spec = basic_spec();
+    tempo_subscription_t sub = tempo_subscription_all();
+
+    sub.flags |= TEMPO_SUB_BREAK;
+    tempo_spec_subscribe(spec, &sub);
+    expect_fail(spec, TEMPO_ERR_UNSUPPORTED, "subscriptions[0]");
+    tempo_spec_free(spec);
+}
+
+/* A value match survives compilation, so the runtime can enforce it. */
+static void test_subscription_value_match_is_compiled(void)
+{
+    tempo_federation_spec_t *spec = basic_spec();
+    tempo_subscription_t sub = tempo_subscription_all();
+    tempo_plan_t *plan;
+    tempo_subscription_t out;
+
+    sub.type = TEMPO_EV_MMIO_WRITE;
+    sub.arg_mask = 0xFFFFFFFFULL;
+    sub.arg_value = 0x40012000ULL;
+    tempo_spec_subscribe(spec, &sub);
+
+    plan = tempo_compile(spec, NULL);
+    CHECK(plan != NULL);
+    if (plan) {
+        CHECK_U64(tempo_plan_n_subscriptions(plan), 1);
+        CHECK_I(tempo_plan_subscription(plan, 0, &out), TEMPO_OK);
+        CHECK_U64(out.arg_mask, 0xFFFFFFFFULL);
+        CHECK_U64(out.arg_value, 0x40012000ULL);
+        /* The coarse mask still admits the type; the value match narrows it
+         * at emit time. */
+        CHECK(tempo_plan_trace_core_mask(plan) & (1ULL << TEMPO_EV_MMIO_WRITE));
+        tempo_plan_free(plan);
+    }
+    tempo_spec_free(spec);
+}
+
 static void test_describe(void)
 {
     tempo_federation_spec_t *spec = basic_spec();
@@ -302,6 +344,8 @@ int main(void)
     RUN(test_bad_reference);
     RUN(test_bad_settings);
     RUN(test_bytes_capacity);
+    RUN(test_break_subscription_is_refused);
+    RUN(test_subscription_value_match_is_compiled);
     RUN(test_describe);
     return TEST_RESULT();
 }

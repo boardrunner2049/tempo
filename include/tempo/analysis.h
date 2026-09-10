@@ -21,7 +21,13 @@ extern "C" {
 
 /* Record the event in the trace buffer. */
 #define TEMPO_SUB_OBSERVE (1u << 0)
-/* Stop the participant and return control to the scheduler -- the slow path. */
+/* Stop the participant and return control to the scheduler -- the slow path.
+ *
+ * NOT IMPLEMENTED. Stopping a participant on an event requires the
+ * participant to check subscriptions and return early, which no adapter does
+ * yet, so tempo_compile() refuses a subscription carrying this flag rather
+ * than accepting one that quietly never intervenes. Kept for when the
+ * mechanism exists; see docs/roadmap.md, phase 3. */
 #define TEMPO_SUB_BREAK   (1u << 1)
 
 typedef struct tempo_subscription {
@@ -31,7 +37,10 @@ typedef struct tempo_subscription {
     uint32_t type;
     /* Optional match on the event's arg1, used for things like an MMIO
      * address: the event matches when (arg1 & arg_mask) == arg_value.
-     * An arg_mask of 0 matches any value. */
+     * An arg_mask of 0 matches any value.
+     *
+     * Enforced by tempo_trace_emit(), which is why that function rather than
+     * tempo_trace_wants() is authoritative: the value is only known there. */
     uint64_t arg_mask;
     uint64_t arg_value;
     uint32_t flags;

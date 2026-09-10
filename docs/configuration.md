@@ -122,8 +122,12 @@ delay = "500us"
 participant = "flight"
 event = "mmio_write"
 address = 0x40012000
-break = false
 ```
+
+`address` is enforced, not decorative: only MMIO writes to that address are
+recorded. A `break = true` entry is refused during compilation — stopping a
+participant on an event is not implemented; see
+[`observability.md`](observability.md).
 
 An unrecognised key is an error, not a silently ignored line. `quantom = "1ms"`
 fails during setup with the table it appeared in, rather than leaving you with

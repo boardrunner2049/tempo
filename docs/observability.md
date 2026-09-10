@@ -64,9 +64,13 @@ struct tempo_event {
 
 Fixed size keeps ring-buffer indexing to a mask and keeps the writer
 allocation-free. `sequence` is the global deterministic ordering.  `cause`
-carries the sequence number of the causing event where an adapter can supply
-one, which is what makes cross-participant causal chains reconstructable
-offline.
+carries the sequence number of the causing event, which is what makes
+cross-participant causal chains reconstructable offline.
+
+The scheduler populates it for `route_deliver`: the cause is the sequence of
+the `port_write` that produced the value. `TEMPO_EVF_HAS_CAUSE` says the field
+is meaningful, which a bare zero cannot -- record zero is a legitimate parent.
+Adapters can set it for their own events too.
 
 ## Type namespaces
 
@@ -103,13 +107,25 @@ event = "mmio_write"
 address = 0x40012000
 ```
 
-Subscriptions are compiled into native filters before the run, so the
+Subscriptions are compiled into native filters before the run, and the
 no-observer path at every emit site is a single predictable branch:
 
 ```c
 if (TEMPO_UNLIKELY(tempo_trace_wants(tr, type, pid)))
     tempo_trace_emit(tr, ...);
 ```
+
+Those are two different predicates on purpose. `tempo_trace_wants()` is the
+cheap gate -- "could anything want an event of this type, from this
+participant?" -- and is deliberately ignorant of the event's value, so a caller
+never has to compute one to discover it is not being recorded.
+`tempo_trace_emit()` is authoritative: it applies the subscription list,
+including the value match, and returns the sequence number it assigned or
+`TEMPO_SEQUENCE_NONE` if nothing was stored.
+
+That split matters because the value match is the whole point of the `address`
+argument above. An `arg_mask` of zero matches any value, so a subscription that
+does not care about the payload costs nothing extra.
 
 With no subscriptions at all, the compiler records the scheduler's own
 decisions — low volume, and almost always what you want to see first — and
@@ -121,15 +137,23 @@ producing them.
 
 ## Observe versus intervene
 
-Some analyses need to stop execution. That is explicitly the slow path, and it
-is spelled differently:
+Some analyses need to stop execution rather than watch. That is explicitly the
+slow path, and it is spelled differently -- but **it is not implemented**:
 
 ```python
 sim.subscribe(participant="flight", event="mmio_write",
-              address=0x40012000, break_on=True)
+              address=0x40012000, break_on=True)   # raises
 ```
 
-The difference between watching and interfering stays visible in the source.
+Stopping a participant on an event needs the participant itself to check
+subscriptions and return early, which no adapter does yet. So `break_on`
+raises `NotImplementedError`, and `TEMPO_SUB_BREAK` is refused by the
+federation compiler with a diagnostic, rather than being accepted and quietly
+doing nothing. A flag that silently fails to intervene is worse than one that
+will not compile.
+
+The distinction itself is still the right one, and the flag is kept for when
+the mechanism exists; see `docs/roadmap.md`, phase 3.
 
 ## Trace buffers and files
 

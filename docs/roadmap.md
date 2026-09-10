@@ -34,16 +34,30 @@ trustworthy before a real simulator can be blamed for anything.
 - benchmarks, so the effect of removing lookups is measurable rather than
   asserted
 
-## Phase 3 — Observability infrastructure
+## Phase 3 — Observability infrastructure (mostly done)
 
-Much of the mechanism exists because phase 1 needed it. What is missing:
+Much of the mechanism existed because phase 1 needed it. Since then:
+
+- **`arg_mask`/`arg_value` are enforced at emit time.** They were compiled
+  into the plan and never consulted, so a subscription's address filter was
+  silently ignored and every matching *type* was recorded -- a trace that
+  looked plausible and was orders of magnitude too broad. `tempo_trace_wants()`
+  stays the cheap value-blind gate; `tempo_trace_emit()` is authoritative and
+  applies the value match.
+- **`cause` is populated by the scheduler** for `route_deliver`: the sequence
+  of the `port_write` that produced the value, flagged with
+  `TEMPO_EVF_HAS_CAUSE` so that record zero is distinguishable from "unknown".
+- **`TEMPO_SUB_BREAK` is refused rather than ignored.** It was declared,
+  stored in the plan and implemented nowhere. Stopping a participant on an
+  event needs the participant to check subscriptions and return early, which
+  no adapter does; the compiler now rejects it and Python raises.
+
+Still missing:
 
 - asynchronous trace writing, so a long run does not hold everything in memory
-- `cause` populated by the scheduler itself, not only available to adapters
-- subscription matching on `arg_mask`/`arg_value` enforced at emit time (the
-  fields are compiled into the plan but only the coarse type and participant
-  masks are consulted so far)
 - richer `tempo-trace` output: per-participant timelines, and summaries
+- `TEMPO_SUB_BREAK` actually implemented, which needs the same
+  synchronizing-event mechanism as phase 6's first item
 
 ## Phase 4 — Process transport
 

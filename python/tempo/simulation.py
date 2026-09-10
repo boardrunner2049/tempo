@@ -26,7 +26,7 @@ from .errors import CompileError, SchedulerError, TempoError, check
 from .participants import Participant, PortRef
 from .plan import Plan
 from .trace import Trace
-from .types import ID_ANY, SUB_BREAK, SUB_OBSERVE, EventType, PortDir, PortType
+from .types import ID_ANY, SUB_OBSERVE, EventType, PortDir, PortType
 
 
 class Simulation:
@@ -143,10 +143,19 @@ class Simulation:
         MMIO writes to one address does not mean generating and discarding
         everything else (S21).
 
-        ``break_on=True`` makes the event *intervene* rather than merely be
-        observed: it stops the participant and goes through the slow path
-        (S25). The two are kept distinct on purpose.
+        ``break_on`` is **not implemented**. Stopping a participant on an event
+        needs the participant to check subscriptions and return early, which no
+        adapter does yet, so accepting it would promise an intervention that
+        never happens. It raises rather than being ignored; see
+        ``docs/roadmap.md``, phase 3.
         """
+        if break_on:
+            raise NotImplementedError(
+                "break_on is not implemented: a subscription cannot yet stop a "
+                "participant, because that needs the participant to check "
+                "subscriptions and return early. Drop break_on to observe the "
+                "event instead. See docs/roadmap.md, phase 3."
+            )
         self._require_unstarted("add a subscription")
         if address is not None:
             if arg_mask or arg_value:
@@ -161,7 +170,7 @@ class Simulation:
                     "event": None if one is None else EventType.parse(one),
                     "arg_mask": arg_mask,
                     "arg_value": arg_value,
-                    "flags": SUB_OBSERVE | (SUB_BREAK if break_on else 0),
+                    "flags": SUB_OBSERVE,
                 }
             )
 

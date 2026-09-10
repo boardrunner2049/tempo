@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import struct
+
 import pytest
 
 import tempo
-from tempo import EventType, Mock, Simulation, TraceFile
+from tempo import EventFlag, EventType, Mock, Simulation, TraceFile
 
 
 def traced() -> Simulation:
@@ -80,6 +82,48 @@ def test_subscription_narrows_what_is_recorded():
         assert len(sim.trace) > 0
         assert {e.type for e in sim.trace} == {int(EventType.PORT_WRITE)}
         assert {e.participant for e in sim.trace} == {0}
+
+
+def test_address_filter_actually_filters():
+    """A subscription's address was silently ignored before this was enforced.
+
+    The mock writes its output twice with different values; only one matches
+    the subscribed value, so only one record should exist.
+    """
+    sim = Simulation(end_time="10ms", quantum="1ms", trace=4096)
+    a = sim.add(Mock("a", script="1ms:emit_sync 0 1.0; 3ms:emit_sync 0 2.0",
+                     outputs={"o": "float64"}))
+    b = sim.add(Mock("b", inputs={"i": "float64"}))
+    sim.connect(a["o"], b["i"])
+    # PORT_WRITE carries the value's bits in arg1, so subscribing to the exact
+    # bit pattern of 2.0 selects the second write and nothing else.
+    bits = struct.unpack("<Q", struct.pack("<d", 2.0))[0]
+    sim.subscribe(event="port_write", arg_mask=0xFFFFFFFFFFFFFFFF, arg_value=bits)
+    with sim:
+        sim.run()
+        records = list(sim.trace)
+        assert len(records) == 1, [str(e) for e in records]
+        assert records[0].arg1 == bits
+
+
+def test_break_on_is_refused_rather_than_ignored():
+    sim = Simulation(end_time="1ms")
+    sim.add(Mock("a"))
+    with pytest.raises(NotImplementedError, match="break_on is not implemented"):
+        sim.subscribe(event="mmio_write", break_on=True)
+
+
+def test_deliveries_name_their_cause():
+    """The chain is recoverable from the records, not from the timestamps."""
+    with traced() as sim:
+        sim.run()
+        writes = {e.sequence for e in sim.trace.events(type=EventType.PORT_WRITE)}
+        deliveries = sim.trace.events(type=EventType.ROUTE_DELIVER)
+        assert deliveries
+        for event in deliveries:
+            assert event.flags & int(EventFlag.HAS_CAUSE)
+            assert event.cause in writes
+            assert event.cause < event.sequence
 
 
 def test_ring_buffer_drops_and_says_so():

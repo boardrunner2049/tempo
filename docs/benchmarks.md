@@ -29,14 +29,39 @@ Representative output on one development machine (gcc 9.5, `debugoptimized`,
 
 ```
 scenario                                  per window   advances/s
-bare scheduler, no ports (1 parts)           26.5 ns    37.7 M/s
-bare scheduler, no ports (8 parts)          106.4 ns    75.2 M/s
-bare scheduler, no ports (64 parts)         756.7 ns    84.6 M/s
-connected, values unchanged (8 parts)        99.1 ns    80.8 M/s
-connected, value every window (8 parts)     361.3 ns    22.1 M/s
-connected, selective trace (8 parts)        766.1 ns    10.4 M/s
-connected, full trace (8 parts)             736.2 ns    10.9 M/s
+bare scheduler, no ports (1 parts)           22.7 ns    44.0 M/s
+bare scheduler, no ports (8 parts)          110.2 ns    72.6 M/s
+bare scheduler, no ports (64 parts)         813.4 ns    78.7 M/s
+connected, values unchanged (8 parts)       106.5 ns    75.1 M/s
+connected, value every window (8 parts)     387.1 ns    20.7 M/s
+connected, selective trace (8 parts)        848.9 ns     9.4 M/s
+connected, full trace (8 parts)             863.7 ns     9.3 M/s
 ```
+
+Two changes since the first table, both paid for deliberately:
+
+- **Untraced paths cost 3-7% more** than they did, from per-participant
+  horizons: `compute_next_inputs()` is an extra pass over the delivery queue
+  and the participant list once per window. It bought correctness -- a
+  participant that cannot stop precisely was previously starved by a delivery
+  destined for someone else.
+- **Traced paths cost 11-17% more**, from enforcing a subscription's value
+  match at emit time. Before, `arg_mask`/`arg_value` were compiled into the
+  plan and never consulted, so an address filter was silently ignored and
+  every matching *type* was recorded. That was a correctness bug, not a
+  saving.
+
+One duplicate check is inherent to that design and is left in place. Callers
+gate on the cheap `tempo_trace_wants()` so the no-observer path stays a single
+branch; `tempo_trace_emit()` is then authoritative and re-checks the masks
+before consulting the subscription list. The duplication only happens for
+events that are actually recorded, which is the configuration that is expensive
+anyway.
+
+Also worth knowing when reading these: **the first run after a rebuild is not a
+measurement.** A cold run of the 1-participant scenario read 45.7 ns/win,
+double the warm figure, on an idle machine. Warm up once and take the second
+number.
 
 Read these as ratios, not absolutes. What matters:
 

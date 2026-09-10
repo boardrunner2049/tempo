@@ -112,18 +112,22 @@ static uint64_t scalar_bits(tempo_type_t t, const tempo_slot_t *s)
     return bits;
 }
 
-static void emit_at(tempo_scheduler_t *s, tempo_time_t time, uint32_t microstep,
-                    uint32_t pid, uint16_t type, uint16_t flags,
-                    uint32_t arg0, uint64_t arg1, uint64_t cause)
+/* Returns the sequence number the record was given, or TEMPO_SEQUENCE_NONE if
+ * nothing was recorded -- which a caller passes on as a later event's cause. */
+static uint64_t emit_at(tempo_scheduler_t *s, tempo_time_t time, uint32_t microstep,
+                        uint32_t pid, uint16_t type, uint16_t flags,
+                        uint32_t arg0, uint64_t arg1, uint64_t cause)
 {
     if (TEMPO_UNLIKELY(tempo_trace_wants(s->trace, type, pid)))
-        tempo_trace_emit(s->trace, time, microstep, pid, type, flags, arg0, arg1, cause);
+        return tempo_trace_emit(s->trace, time, microstep, pid, type, flags,
+                                arg0, arg1, cause);
+    return TEMPO_SEQUENCE_NONE;
 }
 
-static void emit(tempo_scheduler_t *s, uint32_t pid, uint16_t type, uint16_t flags,
-                 uint32_t arg0, uint64_t arg1)
+static uint64_t emit(tempo_scheduler_t *s, uint32_t pid, uint16_t type, uint16_t flags,
+                     uint32_t arg0, uint64_t arg1)
 {
-    emit_at(s, s->now.time, s->now.microstep, pid, type, flags, arg0, arg1, 0);
+    return emit_at(s, s->now.time, s->now.microstep, pid, type, flags, arg0, arg1, 0);
 }
 
 /* ------------------------------------------------------- setup/teardown ---- */
@@ -302,6 +306,8 @@ int tempo_scheduler_set_trace(tempo_scheduler_t *s, tempo_trace_t *tr)
         tempo_trace_set_masks(tr, s->plan->trace_core_mask, s->plan->trace_ns_mask);
         tempo_trace_set_participant_filter(tr, s->plan->trace_participants,
                                            s->plan->n_parts);
+        /* The masks are only a pre-filter; these carry the value matches. */
+        tempo_trace_set_subscriptions(tr, s->plan->subs, s->plan->n_subs);
     }
     return TEMPO_OK;
 }
@@ -314,7 +320,7 @@ tempo_trace_t *tempo_scheduler_trace(const tempo_scheduler_t *s)
 /* ------------------------------------------------------------ harvesting -- */
 
 static int enqueue_route(tempo_scheduler_t *s, uint32_t route_idx, tempo_time_t at,
-                         const tempo_slot_t *src)
+                         const tempo_slot_t *src, uint64_t cause)
 {
     const tempo_route_t *r = &s->plan->routes[route_idx];
     tempo_delivery_t d;
@@ -330,6 +336,7 @@ static int enqueue_route(tempo_scheduler_t *s, uint32_t route_idx, tempo_time_t 
     memset(&d, 0, sizeof(d));
     d.time = when;
     d.seq = s->enqueue_seq++;
+    d.cause = cause;
     d.route = route_idx;
     if (r->type == TEMPO_TYPE_BYTES) {
         payload = src->bytes;
@@ -357,6 +364,7 @@ static int harvest(tempo_scheduler_t *s, uint32_t id, tempo_time_t at)
         const tempo_port_desc_t *d = &plan->outputs[g];
         tempo_slot_t *cur = &s->out_slots[g];
         tempo_slot_t *sh = &s->out_shadow[g];
+        uint64_t cause;
         uint32_t k;
         bool changed;
 
@@ -379,11 +387,13 @@ static int harvest(tempo_scheduler_t *s, uint32_t id, tempo_time_t at)
             memcpy(&sh->scalar, &cur->scalar, scalar_width(d->type));
         }
 
-        emit_at(s, at, s->now.microstep, id, TEMPO_EV_PORT_WRITE, TEMPO_EVF_OBSERVE,
-                g, d->type == TEMPO_TYPE_BYTES ? cur->len : scalar_bits(d->type, cur), 0);
+        cause = emit_at(s, at, s->now.microstep, id, TEMPO_EV_PORT_WRITE,
+                        TEMPO_EVF_OBSERVE, g,
+                        d->type == TEMPO_TYPE_BYTES ? cur->len
+                                                    : scalar_bits(d->type, cur), 0);
 
         for (k = plan->out_route_off[g]; k < plan->out_route_off[g + 1]; k++) {
-            int rc = enqueue_route(s, plan->out_route_idx[k], at, cur);
+            int rc = enqueue_route(s, plan->out_route_idx[k], at, cur, cause);
             if (rc != TEMPO_OK)
                 return sched_fail(s, rc, "could not queue delivery: %s",
                                   tempo_status_str(rc));
@@ -438,8 +448,14 @@ static void apply_delivery(tempo_scheduler_t *s, const tempo_delivery_t *d)
     dst->generation++;
     mark_changed(s, r->dst_participant, local);
 
-    emit(s, r->dst_participant, TEMPO_EV_ROUTE_DELIVER, TEMPO_EVF_OBSERVE,
-         r->connection_id, bits);
+    /* HAS_CAUSE distinguishes "the parent is record 0" from "no parent
+     * known", which a bare zero cannot. */
+    emit_at(s, s->now.time, s->now.microstep, r->dst_participant,
+            TEMPO_EV_ROUTE_DELIVER,
+            (uint16_t)(TEMPO_EVF_OBSERVE |
+                       (d->cause != TEMPO_SEQUENCE_NONE ? TEMPO_EVF_HAS_CAUSE : 0)),
+            r->connection_id, bits,
+            d->cause != TEMPO_SEQUENCE_NONE ? d->cause : 0);
 }
 
 static int notify_changed(tempo_scheduler_t *s)

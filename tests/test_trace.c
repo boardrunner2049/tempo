@@ -100,6 +100,88 @@ static void test_filters(void)
     tempo_trace_free(tr);
 }
 
+/* A subscription's value match is the difference between "MMIO writes from
+ * this participant" and "MMIO writes to this address". Before it was enforced,
+ * the address was silently ignored and a trace came back a thousand times too
+ * broad. */
+static void test_subscription_value_match(void)
+{
+    tempo_trace_t *tr = make(64, false);
+    tempo_subscription_t sub;
+    uint64_t i;
+
+    memset(&sub, 0, sizeof(sub));
+    sub.participant_id = TEMPO_ID_ANY;
+    sub.type = TEMPO_EV_MMIO_WRITE;
+    sub.arg_mask = 0xFFFFFFFFFFFFFFFFULL;
+    sub.arg_value = 0x40012000ULL;
+    sub.flags = TEMPO_SUB_OBSERVE;
+
+    tempo_trace_set_masks(tr, 1ULL << TEMPO_EV_MMIO_WRITE, 0);
+    tempo_trace_set_subscriptions(tr, &sub, 1);
+
+    /* The cheap pre-filter cannot see the value, so it still says yes. */
+    CHECK(tempo_trace_wants(tr, TEMPO_EV_MMIO_WRITE, 0));
+    /* The precise one is what decides. */
+    CHECK(tempo_trace_accepts(tr, TEMPO_EV_MMIO_WRITE, 0, 0x40012000ULL));
+    CHECK(!tempo_trace_accepts(tr, TEMPO_EV_MMIO_WRITE, 0, 0x40012004ULL));
+    CHECK(!tempo_trace_accepts(tr, TEMPO_EV_MMIO_READ, 0, 0x40012000ULL));
+
+    /* And emit() applies it, so an unwanted record is never stored. */
+    for (i = 0; i < 5; i++)
+        tempo_trace_emit(tr, i, 0, 0, TEMPO_EV_MMIO_WRITE, TEMPO_EVF_OBSERVE,
+                         0, 0x40012000ULL + i * 4, 0);
+    CHECK_U64(tempo_trace_count(tr), 1);
+    if (tempo_trace_count(tr) == 1)
+        CHECK_U64(tempo_trace_at(tr, 0)->arg1, 0x40012000ULL);
+    tempo_trace_free(tr);
+}
+
+/* An arg_mask of zero means "any value", so a subscription that does not care
+ * about the payload behaves exactly as the masks alone did. */
+static void test_subscription_without_value_match(void)
+{
+    tempo_trace_t *tr = make(64, false);
+    tempo_subscription_t sub = tempo_subscription_all();
+
+    tempo_trace_set_masks(tr, 1ULL << TEMPO_EV_PORT_WRITE, 0);
+    tempo_trace_set_subscriptions(tr, &sub, 1);
+    emit_n(tr, 4, TEMPO_EV_PORT_WRITE);
+    CHECK_U64(tempo_trace_count(tr), 4);
+    tempo_trace_free(tr);
+}
+
+/* A subscription that only intervenes is not a request to record anything. */
+static void test_non_observing_subscription_records_nothing(void)
+{
+    tempo_trace_t *tr = make(64, false);
+    tempo_subscription_t sub = tempo_subscription_all();
+
+    sub.flags = 0;
+    tempo_trace_set_masks(tr, ~0ULL, ~0u);
+    tempo_trace_set_subscriptions(tr, &sub, 1);
+    emit_n(tr, 4, TEMPO_EV_PORT_WRITE);
+    CHECK_U64(tempo_trace_count(tr), 0);
+    tempo_trace_free(tr);
+}
+
+static void test_emit_returns_the_sequence(void)
+{
+    tempo_trace_t *tr = make(4, false);
+
+    /* The sequence is what a caller hands on as a later event's cause, so a
+     * dropped record has to be distinguishable from record zero. */
+    CHECK_U64(tempo_trace_emit(tr, 0, 0, 0, TEMPO_EV_PORT_WRITE,
+                               TEMPO_EVF_OBSERVE, 0, 0, 0), 0);
+    CHECK_U64(tempo_trace_emit(tr, 1, 0, 0, TEMPO_EV_PORT_WRITE,
+                               TEMPO_EVF_OBSERVE, 0, 0, 0), 1);
+    emit_n(tr, 2, TEMPO_EV_PORT_WRITE);      /* fills the buffer */
+    CHECK_U64(tempo_trace_emit(tr, 9, 0, 0, TEMPO_EV_PORT_WRITE,
+                               TEMPO_EVF_OBSERVE, 0, 0, 0),
+              TEMPO_SEQUENCE_NONE);
+    tempo_trace_free(tr);
+}
+
 static void test_wants_tolerates_null(void)
 {
     /* An adapter must be able to call this unconditionally. */
@@ -166,6 +248,10 @@ int main(void)
     RUN(test_drop_when_full);
     RUN(test_overwrite_keeps_newest);
     RUN(test_filters);
+    RUN(test_subscription_value_match);
+    RUN(test_subscription_without_value_match);
+    RUN(test_non_observing_subscription_records_nothing);
+    RUN(test_emit_returns_the_sequence);
     RUN(test_wants_tolerates_null);
     RUN(test_clear);
     RUN(test_file_roundtrip);
