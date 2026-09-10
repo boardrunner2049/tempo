@@ -59,6 +59,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tempo
 from fastdyn_slave import FASTDYN_ROOT, FastDynSlave
 from rlc_demo import Slave, read_world_trace, voltage_at
+from rlc_plot import plot_run, save_run
 from tempo import Simulation
 
 TEMPLATE = Path(__file__).resolve().parent / "rlc_slave.toml"
@@ -100,6 +101,10 @@ def main(argv: list[str] | None = None) -> int:
              "overshoot further -- about 800us with two against 300us alone.",
     )
     parser.add_argument("--names", default="a,b", help="instance names (default: %(default)s)")
+    parser.add_argument("--save", metavar="DIR", default="rlc_pair_run",
+                        help="write the run's data here (default: %(default)s)")
+    parser.add_argument("--plot", action="store_true",
+                        help="also render a plot (needs matplotlib)")
     args = parser.parse_args(argv)
 
     names = [n.strip() for n in args.names.split(",") if n.strip()]
@@ -109,6 +114,11 @@ def main(argv: list[str] | None = None) -> int:
 
     scratch = Path("/tmp")
     slaves: list[Slave] = []
+    window_rows: list[dict] = []
+    sample_rows: list[dict] = []
+    max_skew = 0
+    worst_difference = None
+    logical_reached = 0
     try:
         # --- bring up one FastDyn per instance ---
         sockets = {}
@@ -148,15 +158,32 @@ def main(argv: list[str] | None = None) -> int:
 
             window = 0
             max_skew = 0
+            window_rows: list[dict] = []
+            sample_rows: list[dict] = []
+            previous_times: dict[str, int] = {}
             while True:
                 more = sim.step()
                 times = [g.guest_time for g in guests]
                 skew = max(times) - min(times)
                 max_skew = max(max_skew, skew)
                 samples = []
-                for name, slave in zip(names, slaves):
+                for name, slave, guest in zip(names, slaves, guests):
                     for index, level, mv in slave.new_samples():
                         samples.append(f"{name}#{index}={mv}mV")
+                        # The window the sample was printed in. Its exact
+                        # instant lies inside those bounds, and the plotter
+                        # recovers it from the world trace.
+                        sample_rows.append({
+                            "instance": name, "index": index, "level": level,
+                            "millivolts": mv,
+                            "from_ns": previous_times.get(name, 0),
+                            "at_ns": guest.guest_time,
+                        })
+                previous_times = dict(zip(names, times))
+                row_data = {"window": window, "tempo_now_ns": sim.now, "skew_ns": skew}
+                for name, value in zip(names, times):
+                    row_data[f"guest_{name}_ns"] = value
+                window_rows.append(row_data)
                 row = f"{window:>6}  {tempo.format_duration(sim.now):>12}"
                 for value in times:
                     row += f"  {value:>13}"
@@ -169,6 +196,7 @@ def main(argv: list[str] | None = None) -> int:
             print()
             print("result")
             print("-" * 78)
+            logical_reached = sim.now
             print(f"  tempo logical time     {tempo.format_duration(sim.now)}")
             for guest in guests:
                 print(f"  {guest.report()}")
@@ -205,6 +233,7 @@ def main(argv: list[str] | None = None) -> int:
                 diff = abs(va - vb)
                 worst = max(worst, diff)
                 print(f"  {when:>12}  {va:>9.4f} V  {vb:>9.4f} V  {diff:>10.2e} V")
+            worst_difference = worst
             print()
             print(f"  worst difference on the common axis: {worst:.3e} V")
             if worst < 1e-9:
@@ -235,6 +264,42 @@ def main(argv: list[str] | None = None) -> int:
             print("  out of scope    the two circuits are independent. Nothing here")
             print("                  couples them; that needs one shared model, which")
             print("                  means tempo owning the physics. See the README.")
+
+        # --- keep the run, so it can be replotted without re-running QEMU ---
+        if args.save:
+            meta = {
+                "demo": "rlc_pair",
+                "instances": names,
+                "end_time_ns": tempo.parse_duration(args.end),
+                "quantum_ns": tempo.parse_duration(args.quantum),
+                "guard_ns": tempo.parse_duration(args.guard),
+                "worst_skew_ns": max_skew,
+                "worst_voltage_difference": worst_difference,
+                "logical_time_reached_ns": logical_reached,
+                "guests": {
+                    g.name: {
+                        "slices": g.slices,
+                        "granted_ns": g.granted_ns,
+                        "guest_time_ns": g.guest_time,
+                        "overshoot_max_ns": g.overshoot_max,
+                    }
+                    for g in guests
+                },
+            }
+            trace_paths = {
+                name: FASTDYN_ROOT / sockets[name][1] / "run-artifacts" / "world"
+                / f"rlc_trace_{name}.csv"
+                for name in names
+            }
+            out = save_run(args.save, meta, window_rows, sample_rows, trace_paths)
+            print(f"\nsaved this run to {out}/")
+            print(f"  replot later with:  python examples/fastdyn/rlc_plot.py {out}")
+            if args.plot:
+                try:
+                    image = plot_run(out)
+                    print(f"  wrote {image}")
+                except (ImportError, ValueError) as error:
+                    print(f"  could not plot: {error}", file=sys.stderr)
 
     except (RuntimeError, TimeoutError, FileNotFoundError, tempo.TempoError) as error:
         print(f"\nerror: {error}", file=sys.stderr)

@@ -49,6 +49,7 @@ $ meson setup build --buildtype=debugoptimized
 $ ninja -C build
 $ meson test -C build            # C tests and Python tests
 $ pip install -e .               # the control plane
+$ pip install -e '.[plot]'       # optional: figures for the examples
 ```
 
 ## A first federation
@@ -90,7 +91,10 @@ same clock:
 $ python examples/fastdyn/demo.py --fake     # no FastDyn needed
 $ python examples/fastdyn/demo.py            # against a real slave
 $ python examples/fastdyn/rlc_demo.py        # real firmware + real physics
+$ python examples/fastdyn/rlc_pair_demo.py --plot   # two guests, one clock
 ```
+
+![Two RLC guests on one tempo clock](examples/fastdyn/rlc_pair_example.png)
 
 More in [`examples/`](examples/).
 

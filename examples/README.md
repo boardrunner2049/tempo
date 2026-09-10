@@ -10,7 +10,8 @@ Run these from the repository root, with the library built
 | [`same_time_chain.py`](same_time_chain.py) | Zero-delay connections, and why `(time, microstep)` is the scheduler's clock rather than time alone. |
 | [`two_firmware.toml`](two_firmware.toml) | The same federation as a TOML experiment file, for `tempo-run`. |
 | [`fastdyn/`](fastdyn/) | A **real simulator**: tempo drives a FastDyn/QEMU guest as a co-simulation slave over its QMP virtual-time budget. Runs against a fake budget server if FastDyn is not present. |
-| [`fastdyn/rlc_demo.py`](fastdyn/rlc_demo.py) | **Real firmware, real physics.** The guest drives an RLC circuit through a GPIO pin and reads the capacitor back, with tempo owning the clock for both. |
+| [`fastdyn/rlc_demo.py`](fastdyn/rlc_demo.py) | **Real firmware, real physics.** The guest drives an RLC circuit through a GPIO pin and reads the capacitor back, with tempo owning the clock for both. Add `--plot` for a figure. |
+| [`fastdyn/rlc_pair_demo.py`](fastdyn/rlc_pair_demo.py) | **Two guests on one clock.** Do two independently emulated firmwares land on the same time axis? Measured answer, with a plot. |
 
 ```console
 $ python examples/motor_and_sensor.py

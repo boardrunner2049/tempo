@@ -18,6 +18,12 @@ dist/
 *.trace.json
 *.trace.csv
 
+# Demo run output. examples/fastdyn/rlc_pair_example.png is committed on
+# purpose as a reference figure; a run's own directory is not.
+rlc_run/
+rlc_pair_run/
+fastdyn_work*/
+
 # Editors and tools
 .vscode/
 .idea/

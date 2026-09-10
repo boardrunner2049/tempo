@@ -213,9 +213,16 @@ def main(argv: list[str] | None = None) -> int:
                         help="attach to a slave you started yourself")
     parser.add_argument("--keep-log", action="store_true",
                         help="print the slave's full output at the end")
+    parser.add_argument("--save", metavar="DIR", default="rlc_run",
+                        help="write the run's data here (default: %(default)s)")
+    parser.add_argument("--plot", action="store_true",
+                        help="also render a plot (needs matplotlib)")
     args = parser.parse_args(argv)
 
     log = Path("/tmp/tempo-rlc-slave.log")
+    window_rows: list[dict] = []
+    sample_rows: list[dict] = []
+    logical_reached = 0
 
     if args.no_spawn:
         if not Path(args.socket).exists():
@@ -250,9 +257,21 @@ def main(argv: list[str] | None = None) -> int:
             print(f"{'window':>6}  {'tempo now':>11}  {'guest':>12}  "
                   f"{'overshoot':>10}  firmware samples (pin, capacitor)")
             window = 0
+            window_rows: list[dict] = []
+            sample_rows: list[dict] = []
+            previous_time = 0
             while True:
                 more = sim.step()
                 samples = slave.new_samples() if slave is not None else []
+                window_rows.append({"window": window, "tempo_now_ns": sim.now,
+                                    "guest_ns": firmware.guest_time})
+                for index, level, mv in samples:
+                    sample_rows.append({
+                        "instance": "rlc", "index": index, "level": level,
+                        "millivolts": mv, "from_ns": previous_time,
+                        "at_ns": firmware.guest_time,
+                    })
+                previous_time = firmware.guest_time
                 described = (
                     "  ".join(f"#{i} pin={lvl} {mv} mV" for i, lvl, mv in samples)
                     or "-"
@@ -269,6 +288,7 @@ def main(argv: list[str] | None = None) -> int:
             print()
             print("result")
             print("-" * 78)
+            logical_reached = sim.now
             print(f"  tempo logical time     {tempo.format_duration(sim.now)}")
             print(f"  guest virtual time     {firmware.guest_time} ns")
             print(f"  federation finished    {sim.finished}")
@@ -295,6 +315,35 @@ def main(argv: list[str] | None = None) -> int:
             print("  clocks, one authority.")
         else:
             print(f"\n(no world trace at {trace_path})")
+
+        if args.save:
+            from rlc_plot import plot_run, save_run
+
+            meta = {
+                "demo": "rlc",
+                "instances": ["rlc"],
+                "end_time_ns": tempo.parse_duration(args.end),
+                "quantum_ns": tempo.parse_duration(args.quantum),
+                "guard_ns": tempo.parse_duration(args.guard),
+                "logical_time_reached_ns": logical_reached,
+                "guests": {
+                    "rlc": {
+                        "slices": firmware.slices,
+                        "granted_ns": firmware.granted_ns,
+                        "guest_time_ns": firmware.guest_time,
+                        "overshoot_max_ns": firmware.overshoot_max,
+                    }
+                },
+            }
+            out = save_run(args.save, meta, window_rows, sample_rows, {"rlc": trace_path})
+            print(f"\nsaved this run to {out}/")
+            print(f"  replot later with:  python examples/fastdyn/rlc_plot.py {out}")
+            if args.plot:
+                try:
+                    image = plot_run(out)
+                    print(f"  wrote {image}")
+                except (ImportError, ValueError) as error:
+                    print(f"  could not plot: {error}", file=sys.stderr)
 
         if args.keep_log and slave is not None:
             print("\nslave output")
