@@ -262,8 +262,15 @@ class FastDynSlave(ExternalParticipant):
             raise RuntimeError(
                 f"{self.name}: the guest reached {reached} ns for a target of "
                 f"{target_ns} ns, overshooting the {self.guard} ns guard band by "
-                f"{reached - target_ns} ns. Increase guard= (and keep it well "
-                "below the federation's quantum)."
+                f"{reached - target_ns} ns.\n"
+                "Increase guard= (and keep it well below the federation's "
+                "quantum).\n"
+                "Note that overshoot is not a fixed property of the guest: the "
+                "pause is requested from a virtual-clock timer and serviced by "
+                "QEMU's main loop, so a busy host services it later. Several "
+                "guests contending for CPU overshoot substantially more than one "
+                "does -- measured here at roughly 300 us alone against 800 us "
+                "with a second instance running."
             )
 
         if self.verbose:
