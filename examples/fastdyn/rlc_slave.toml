@@ -1,0 +1,125 @@
+# ============================================================================
+# The RLC physics demo, with tempo owning the clock.
+#
+# This is FastDyn's configs/cosim_slave.toml and configs/world_rlc_gpio.toml
+# combined: the firmware drives an RLC circuit through the world plugin, and
+# the guest executes only the virtual time an external master grants over QMP.
+#
+# Two differences from FastDyn's own configs, both deliberate:
+#
+#   * plugin_library points at build-world/libfastdyn.so. The world plugin is
+#     self-enabling at build time, and FastDyn's default build/libfastdyn.so
+#     was built without tools/world present -- with it, the run fails with
+#     "Callback 'world_digital_out' not found in registry".
+#   * The QMP socket and RAM file are tempo-specific, so this can run
+#     alongside FastDyn's own demos without fighting over /tmp.
+#
+# Paths are relative to the FastDyn checkout, so run it from there:
+#
+#   cd /path/to/fastdyn
+#   ./fastdyn-env/bin/fastdyn run \
+#       -c /path/to/tempo/examples/fastdyn/rlc_slave.toml \
+#       -o fastdyn_work_tempo_rlc
+#
+# Or let the demo do it for you:
+#
+#   python examples/fastdyn/rlc_demo.py --spawn
+# ============================================================================
+
+[Machine]
+platform = "generic-cortexm"
+qemu_path = "qemu/build/qemu-system-arm"
+display = "none"
+monitor_port = 0
+# tempo drives the guest through this socket.
+qmp_socket = "/tmp/tempo-rlc-slave.qmp"
+# Start paused: the guest executes nothing until tempo grants budget. Entering
+# budget mode later would leave a boot prefix outside the co-simulation, and
+# tempo's clock starts at zero.
+stop_on_start = true
+log_options = "none"
+reset_memory_files = true
+semihosting = true
+semihosting_config = "enable=on,target=native"
+# Instruction-counted virtual time, so the guest's execution is a
+# deterministic function of the budget it was granted.
+icount = { shift = 5, sleep = false, align = false }
+
+[Device]
+[Device.Models]
+
+[Memory.main]
+id = "ram0"
+base_address = "0x20000000"
+memory_size = "8M"
+memory_type = "SRAM"
+backend = "file"
+memory_file = "/tmp/tempo-rlc-slave.ram"
+share = true
+
+[CPU]
+[[CPU.cpu0]]
+arch = "arm"
+machine = "cortexm"
+cpu = "cortex-m3"
+binary = "tests/binaries/world_rlc_gpio/world_rlc_gpio.elf"
+# The world-enabled build. See the note at the top of this file.
+plugin_library = "build-world/libfastdyn.so"
+init_nsvtor = "0x08000000"
+
+# ---------------------------------------------------------------------------
+# The physical world.
+#
+# The world plugin advances physics on access: each pin callback brings the
+# circuit up to the guest's current virtual time before acting. Since tempo
+# owns guest time, tempo transitively owns the physics clock -- the circuit
+# can never run ahead of what tempo granted.
+# ---------------------------------------------------------------------------
+
+[CPU.cpu0.plugins.world]
+enabled = true
+# The RLC's dominant time constant is about 8.9 ms, so 100 us resolves the
+# transient comfortably. This is a fidelity parameter, not a scheduling one:
+# the bundled FMU takes a single RK4 step per call, so the communication step
+# *is* the integration step.
+step_ns = 100000
+
+[CPU.cpu0.plugins.world.models.rlc]
+path = "tools/world/examples/rlc/out/RLC.fmu"
+
+[CPU.cpu0.plugins.world.models.rlc.parameters]
+resistance = 10.0
+inductance = 0.01
+capacitance = 0.001
+
+[CPU.cpu0.plugins.world.endpoints]
+supply = { target = "rlc.voltage", direction = "in" }
+vcap = { target = "rlc.output_voltage", direction = "out" }
+current = { target = "rlc.current", direction = "out" }
+
+# A far finer record of the physics than the firmware's own sampling, which is
+# the point: it shows what the circuit did between observations.
+[CPU.cpu0.plugins.world.trace]
+output = "rlc_trace.csv"
+variables = ["rlc.output_voltage", "rlc.current"]
+
+# ---------------------------------------------------------------------------
+# Where the firmware meets the world.
+# ---------------------------------------------------------------------------
+
+# The GPIO pin: r0 holds the level the firmware is writing.
+[[CPU.cpu0.plugins.world.pins]]
+at = "world_gpio_write"
+kind = "digital_out"
+endpoint = "supply"
+register = "r0"
+low = 0.0
+high = 3.3
+
+# The analog input: the capacitor voltage comes back in r0 as millivolts.
+[[CPU.cpu0.plugins.world.pins]]
+at = "world_adc_read"
+kind = "analog_in"
+endpoint = "vcap"
+register = "r0"
+scale = 1000.0

@@ -53,6 +53,10 @@ class FakeSlave:
         self.total_budget = 0
         self.current_time = start_time_ns
         self.slices = 0
+        #: Grants whose new deadline landed at or behind the guest's current
+        #: time. A real guest never emits another STOP in that case and the
+        #: master hangs, so this is counted rather than tolerated.
+        self.exhausted_grants = 0
         self._server: socket.socket | None = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
@@ -154,6 +158,9 @@ class FakeSlave:
         # trap a master falls into if it does not wait for STOP.
         self._send(stream, {"event": "RESUME"})
         self._send(stream, {"return": self._budget()})
+
+        if self.total_budget <= self.current_time:
+            self.exhausted_grants += 1
 
         overshoot = self.overshoots[self.slices % len(self.overshoots)] if self.overshoots else 0
         self.slices += 1

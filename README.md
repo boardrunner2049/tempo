@@ -83,11 +83,13 @@ $ ./build/tools/tempo-trace/tempo-trace dump run.trace
 ```
 
 Driving a real emulator — tempo owns the clock, a FastDyn/QEMU guest executes
-only what it is granted:
+only what it is granted, and a firmware drives a real RLC circuit under that
+same clock:
 
 ```console
 $ python examples/fastdyn/demo.py --fake     # no FastDyn needed
 $ python examples/fastdyn/demo.py            # against a real slave
+$ python examples/fastdyn/rlc_demo.py        # real firmware + real physics
 ```
 
 More in [`examples/`](examples/).

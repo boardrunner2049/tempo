@@ -76,13 +76,19 @@ the dependency direction is not at issue. Three bugs in tempo were found by
 attaching it; all are fixed with regression tests, and the demo's README lists
 them.
 
+`examples/fastdyn/rlc_demo.py` goes further: the firmware drives an RLC
+circuit through a GPIO pin and reads the capacitor back, with tempo owning the
+clock for firmware and physics together. The world plugin advances the circuit
+on access, so tempo owns the physics clock transitively -- and the model's
+final voltage matches the firmware's last sample, which is the check that the
+coupling is real.
+
 Still missing for a real adapter:
 
-- **Value exchange with the guest.** The demo couples time and passes the
-  guest's own measurements through tempo's ports. Getting values into and out
-  of the firmware needs FastDyn's `world` plugin, and the interesting version
-  replaces the FMU with a tempo participant so tempo owns the coupling
-  instead of FastDyn's advance-on-access path.
+- **tempo owning the physics directly.** In the RLC demo the circuit is
+  FastDyn's FMU, advanced by the world plugin. The stronger arrangement
+  replaces it with a tempo participant, so tempo schedules the firmware and
+  the circuit as two participants and owns the coupling itself.
 - **Synchronizing events out of the guest.** FastDyn should be able to trap
   out when firmware does something another participant can observe, rather
   than only running to the granted deadline. That is the scheduler-trap half

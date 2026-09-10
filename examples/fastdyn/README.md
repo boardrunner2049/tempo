@@ -23,6 +23,13 @@ federation.
               +-- monitor  : an ordinary tempo participant, same clock
 ```
 
+There are two demos:
+
+| | |
+| --- | --- |
+| [`demo.py`](demo.py) | The minimal arrangement: tempo grants virtual time, the guest executes it, and the guest's own telemetry crosses tempo's ports. Runs against a fake budget server with `--fake`, so it needs no FastDyn. |
+| [`rlc_demo.py`](rlc_demo.py) | **The physics demo.** The firmware drives an RLC circuit through a GPIO pin and reads the capacitor back, with tempo owning the clock for all of it. Spawns the slave itself. |
+
 ## What this adds over FastDyn's own master
 
 `utils/fastdyn_cosim.py` already grants fixed slices in a loop, and this
@@ -111,6 +118,90 @@ computed from the reported time, the cumulative budget never exceeds the
 deadline the adapter aimed at, so `reached <= target` still holds whenever the
 overshoot is within the guard.
 
+## The RLC demo: three clocks, one authority
+
+`rlc_demo.py` is FastDyn's own RLC physics demo with tempo holding the clock.
+The firmware toggles a GPIO pin that drives the circuit's supply, then reads
+the capacitor back as millivolts. The circuit is an FMI 3 model; the pins are
+firmware functions bound to world virtuals.
+
+What makes it interesting is that the world plugin advances physics **on
+access** -- each pin callback brings the circuit up to the guest's current
+virtual time before acting. Since tempo owns guest time, tempo transitively
+owns the physics clock: the circuit can never run ahead of what tempo granted.
+Three clocks have to agree, and they do.
+
+```console
+$ python examples/fastdyn/rlc_demo.py
+```
+
+It spawns the slave itself, because the guest's own output is part of the
+result -- each firmware sample has to be attributed to the tempo window it
+appeared in.
+
+```
+window    tempo now         guest   overshoot  firmware samples (pin, capacitor)
+     0    4800928ns       4800928      300928  -
+     1    9367264ns       9367264      300928  #0 pin=1 1106 mV
+     2    9800928ns      13867264      300928  #1 pin=1 2019 mV
+     3   14300928ns      14300928      300928  -
+     4   14367264ns      18800928      300928  #2 pin=1 2555 mV
+     5   18867264ns      19036960      300928  -
+     6   19300928ns      19647648      300928  #3 pin=1 2866 mV
+     7         20ms      19647648      300928  -
+
+  tempo logical time     20ms
+  guest virtual time     19647648 ns
+  firmware: 7 slices, 19500000 ns granted, guest reached 19647648 ns;
+            overshoot max 300928 ns, mean 97801 ns, guard 500000 ns
+```
+
+The capacitor charges only while a slice is running. Between windows the
+firmware computes nothing and the circuit does not advance.
+
+The world plugin also writes its own trace at 100 µs -- far finer than the
+firmware's sampling, which is the point of recording it:
+
+```
+  198 rows, 0 ns to 19221024 ns
+          time   capacitor     current
+             0     0.000 V    0.0000 A
+       4700832     1.082 V    0.2443 A
+       9400960     1.990 V    0.1476 A
+      14107648     2.529 V    0.0869 A
+      18814336     2.846 V    0.0511 A
+         final     2.867 V    0.0488 A
+```
+
+Two things worth checking in that output. The physics' final voltage,
+**2.867 V**, matches the firmware's last sample, **2866 mV** -- the firmware
+really is reading the model, not a constant. And the clocks are ordered as
+they must be: the circuit's last instant (19,221,024 ns) is at or before the
+guest's virtual time (19,647,648 ns), which is at or before tempo's logical
+time (20 ms).
+
+`--end 45ms` runs long enough to see the pin go low and the capacitor
+discharge, at maybe five minutes of wall time.
+
+### It needs the world-enabled plugin
+
+The world plugin is self-enabling at build time: `virtuals/world/meson.build`
+compiles itself in if a built `tools/world` is present, and prints `skipping`
+otherwise. FastDyn's default `build/libfastdyn.so` was built without it, so
+[`rlc_slave.toml`](rlc_slave.toml) points at `build-world/libfastdyn.so`
+instead.
+
+Getting this wrong does not fail at configuration time. It fails at run time
+with
+
+```
+Error: Callback 'world_digital_out' not found in registry
+```
+
+and the firmware then reads `0xDEADBEEF` for every ADC sample, which looks
+like a physics bug rather than a build one. `rlc_demo.py` checks the slave's
+output for that string and says so explicitly.
+
 ## The interesting part: FastDyn cannot stop on a nanosecond
 
 The guest halts at a translation-block boundary at or *after* its deadline, so
@@ -174,6 +265,34 @@ cleanly instead of spinning until the stall detector calls it an error. A
 participant that stops progressing *without* declaring BLOCKED still gets that
 error, which is the diagnostic that matters for a genuinely wedged federation.
 
+## Grant against the budget, not against your own clock
+
+This one cost a real hang, and it is the same trap as the overshoot metric
+above -- which is the reason it is worth writing down twice.
+
+QEMU's `total_budget` is the sum of everything granted. The guest's reported
+`currenttime` is where it actually stopped, which is *ahead* of the budget by
+the last overshoot. So a grant computed as `deadline - currenttime`
+under-shoots by that overshoot.
+
+Usually that is harmless: the shortfall stays at one overshoot rather than
+accumulating, because the guest advances by exactly what it was granted. But
+when a window is small -- the last window of a run, or one clamped by a
+pending delivery -- the slice can be *smaller than the overshoot*. The new
+deadline then lands behind the guest, the budget is exhausted the moment it is
+granted, and the guest never emits another `STOP`. QEMU sits at 0% CPU,
+paused, and the master waits forever.
+
+That is exactly what happened here: the final window granted 23,712 ns while
+the guest was 79,872 ns past its budget.
+
+The fix is one line -- grant `deadline - budget_ns` -- plus the check that the
+result is positive. `tests/test_fastdyn_slave.py` pins it with a stub master
+that raises on an exhausted grant instead of hanging, so the failure mode is a
+test failure rather than a hung suite. A guard band close to the quantum is
+what makes the slices small enough for this to bite, so that is the
+configuration the test uses.
+
 ## Why the adapter is Python
 
 tempo participants are normally native, because Python in the scheduler's loop
@@ -188,13 +307,12 @@ anything in-process, write C — see `docs/adapters.md`.
 
 ## What is not here
 
-**Value exchange with the firmware's physical environment.** The demo couples
-*time*, and passes the guest's own measurements through tempo's ports. Getting
-values into and out of the guest itself needs FastDyn's `world` plugin, which
-was not compiled into the `libfastdyn.so` used here — the run logs
-`Callback 'world_digital_out' not found in registry`. With that plugin built,
-the natural next step is to replace the RLC FMU with a tempo participant and
-let tempo own the coupling instead of FastDyn's advance-on-access path.
+**tempo owning the physics itself.** In the RLC demo the circuit is FastDyn's
+FMU, advanced by the world plugin on access. tempo owns it only transitively,
+through guest time. The stronger arrangement replaces the FMU with a tempo
+participant, so tempo schedules the firmware and the circuit as two
+participants and owns the coupling directly -- which is also what would let a
+second firmware instance share the same physical model.
 
 **Multiple FastDyn instances.** The reason slave mode is interesting for
 swarm work: grant every worker the same slice, wait for all their `STOP`
@@ -215,7 +333,9 @@ loosest participant.
 | Path | Role |
 | --- | --- |
 | `fastdyn_slave.py` | The adapter: `advance_to` over the QMP budget protocol, with the guard band |
-| `demo.py` | The federation, and a report of what the scheduler did |
+| `demo.py` | The minimal federation, and a report of what the scheduler did |
+| `rlc_demo.py` | The physics demo: spawns the slave, attributes firmware samples to tempo windows, reads the world trace |
+| `rlc_slave.toml` | Slave-mode RLC config, pointing at the world-enabled plugin |
 | `fake_slave.py` | The budget protocol without QEMU, for running and testing without FastDyn |
 | `../../tests/test_fastdyn_slave.py` | Adapter tests against the fake server |
 | `../../python/tempo/external.py` | `ExternalParticipant`, the Python participant base |

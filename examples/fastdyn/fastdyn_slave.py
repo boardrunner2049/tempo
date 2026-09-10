@@ -186,7 +186,13 @@ class FastDynSlave(ExternalParticipant):
     # --- the contract -----------------------------------------------------
 
     def on_advance_to(self, target_ns: int) -> tuple[int, StopReason]:
+        # Two different quantities, and confusing them is the trap this whole
+        # interface sets. `time_ns` is where the guest actually got to;
+        # `budget_ns` is the cumulative deadline, which is the sum of
+        # everything granted and therefore *lags* time_ns by the last
+        # overshoot.
         now = int(self._master.time_ns)
+        budget = int(self._master.budget_ns)
 
         if self.finished:
             return now, StopReason.FINISHED
@@ -206,7 +212,20 @@ class FastDynSlave(ExternalParticipant):
             self.blocked_windows += 1
             return now, StopReason.BLOCKED
 
-        slice_ns = deadline - now
+        # Grant relative to the *budget*, not to where the guest got to.
+        #
+        # QEMU adds the grant to its cumulative deadline, so a grant computed
+        # from `now` under-shoots by the last overshoot -- and once the
+        # shortfall exceeds the slice, the new deadline lands behind the guest.
+        # The budget is then already exhausted the moment it is granted, and
+        # the guest never emits another STOP: it pauses at 0% CPU and the
+        # master waits forever. That is a real hang, observed on a real guest,
+        # and it is the same mistake as measuring overshoot against the
+        # master's own arithmetic -- reconcile against what the guest reports.
+        slice_ns = deadline - budget
+        if slice_ns <= 0:
+            self.blocked_windows += 1
+            return now, StopReason.BLOCKED
         try:
             reached = int(self._master.run_slice(slice_ns))
         except self._cosim_error as error:

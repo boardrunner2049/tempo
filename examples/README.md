@@ -10,6 +10,7 @@ Run these from the repository root, with the library built
 | [`same_time_chain.py`](same_time_chain.py) | Zero-delay connections, and why `(time, microstep)` is the scheduler's clock rather than time alone. |
 | [`two_firmware.toml`](two_firmware.toml) | The same federation as a TOML experiment file, for `tempo-run`. |
 | [`fastdyn/`](fastdyn/) | A **real simulator**: tempo drives a FastDyn/QEMU guest as a co-simulation slave over its QMP virtual-time budget. Runs against a fake budget server if FastDyn is not present. |
+| [`fastdyn/rlc_demo.py`](fastdyn/rlc_demo.py) | **Real firmware, real physics.** The guest drives an RLC circuit through a GPIO pin and reads the capacitor back, with tempo owning the clock for both. |
 
 ```console
 $ python examples/motor_and_sensor.py
@@ -24,5 +25,6 @@ simulator is attached, so that when FMI and FastDyn arrive there is something
 trustworthy to attach them to.
 
 [`fastdyn/`](fastdyn/) is the other half of that bargain — a real QEMU guest
-under tempo's clock. Attaching it found three bugs that no amount of mock
-testing had; its README lists them.
+under tempo's clock, and then a real firmware driving a real physical model.
+Attaching it found three bugs in tempo and one in the adapter that no amount
+of mock testing had; its README lists them.
