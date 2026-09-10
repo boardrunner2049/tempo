@@ -12,6 +12,7 @@ Run these from the repository root, with the library built
 | [`fastdyn/`](fastdyn/) | A **real simulator**: tempo drives a FastDyn/QEMU guest as a co-simulation slave over its QMP virtual-time budget. Runs against a fake budget server if FastDyn is not present. |
 | [`fastdyn/rlc_demo.py`](fastdyn/rlc_demo.py) | **Real firmware, real physics.** The guest drives an RLC circuit through a GPIO pin and reads the capacitor back, with tempo owning the clock for both. Add `--plot` for a figure. |
 | [`fastdyn/rlc_pair_demo.py`](fastdyn/rlc_pair_demo.py) | **Two guests on one clock.** Do two independently emulated firmwares land on the same time axis? Measured answer, with a plot. |
+| [`fastdyn/rlc_tempo_demo.py`](fastdyn/rlc_tempo_demo.py) | **tempo owns the physics.** No FastDyn world plugin: the circuit is a tempo participant, and the firmware reaches it through a shared-memory mailbox. |
 
 ```console
 $ python examples/motor_and_sensor.py

@@ -34,9 +34,11 @@ them are treated as optional:
 Status: **phases 1 and 2 are implemented** — the core scheduler and the
 federation compiler, tested against synthetic participants. One real simulator
 is driven end to end: [`examples/fastdyn/`](examples/fastdyn/) schedules a
-FastDyn/QEMU guest as a co-simulation slave over its QMP virtual-time budget.
-FMI is the next adapter. See [`docs/roadmap.md`](docs/roadmap.md) for what is
-and is not there.
+FastDyn/QEMU guest as a co-simulation slave over its QMP virtual-time budget,
+and in the last of those demos tempo owns the clock, the physical model **and**
+the coupling between them — firmware and circuit as two scheduled
+participants. FMI is the next adapter. See
+[`docs/roadmap.md`](docs/roadmap.md) for what is and is not there.
 
 ## Build
 
@@ -92,6 +94,7 @@ $ python examples/fastdyn/demo.py --fake     # no FastDyn needed
 $ python examples/fastdyn/demo.py            # against a real slave
 $ python examples/fastdyn/rlc_demo.py        # real firmware + real physics
 $ python examples/fastdyn/rlc_pair_demo.py --plot   # two guests, one clock
+$ python examples/fastdyn/rlc_tempo_demo.py --plot  # tempo owns the physics too
 ```
 
 ![Two RLC guests on one tempo clock](examples/fastdyn/rlc_pair_example.png)

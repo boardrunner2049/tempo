@@ -102,6 +102,18 @@ Two things must be true on the FastDyn side:
 2. **`FASTDYN_ROOT`** must point at the FastDyn checkout. It defaults to
    `../fastdyn`, a sibling of the tempo checkout.
 
+**For `rlc_tempo_demo.py` only**, build its firmware once. That demo uses no
+world plugin, so it does not need `build-world`; it needs an ARM
+cross-compiler:
+
+```bash
+PATH=/data/arm-gnu-toolchain-13.3.rel1-x86_64-arm-none-eabi/bin:$PATH \
+    examples/fastdyn/firmware/rlc_mailbox/build.sh
+```
+
+That writes `examples/fastdyn/binaries/rlc_mailbox.elf`. Running the demo
+without it fails with the build command in the message.
+
 If the world plugin is missing, the failure is at *run* time, not
 configuration time:
 
@@ -225,6 +237,12 @@ This one moves the model. There is **no world plugin at all**.
 ```console
 $ python examples/fastdyn/rlc_tempo_demo.py --plot
 ```
+
+Useful options beyond the shared ones: `--quantum` is also the coupling delay
+in each direction, so it is the knob that trades resolution against how stale
+a value the firmware reads; `--compare DIR` names a FastDyn-owned run to
+measure against (default `rlc_run`, skipped if absent); `--no-exact` falls back
+to FastDyn's default budget mode and a guard band.
 
 #### The channel: a mailbox in shared SRAM
 

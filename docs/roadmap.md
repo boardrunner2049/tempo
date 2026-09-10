@@ -83,12 +83,19 @@ on access, so tempo owns the physics clock transitively -- and the model's
 final voltage matches the firmware's last sample, which is the check that the
 coupling is real.
 
-Still missing for a real adapter:
+`examples/fastdyn/rlc_tempo_demo.py` goes further still: **tempo owns the
+model too.** No world plugin is loaded; the circuit is a tempo participant,
+the firmware reaches it through a mailbox in shared SRAM, and the coupling is
+two compiled connections. The model was checked against the FMU it replaces
+(2.3e-4 V over 100 recorded rows) and against a FastDyn-owned run, where the
+residual is the coupling delay and scales linearly with it.
 
-- **tempo owning the physics directly.** In the RLC demo the circuit is
-  FastDyn's FMU, advanced by the world plugin. The stronger arrangement
-  replaces it with a tempo participant, so tempo schedules the firmware and
-  the circuit as two participants and owns the coupling itself.
+FastDyn also implemented an exact-stop budget mode in response to
+`examples/fastdyn/fastdyn-request-exact-stop.md`, so the guest now halts
+precisely on each deadline. The guard band goes to zero, the quantum has no
+floor, and two guests hold zero skew by construction rather than by luck.
+
+Still missing for a real adapter:
 - **Synchronizing events out of the guest.** FastDyn should be able to trap
   out when firmware does something another participant can observe, rather
   than only running to the granted deadline. That is the scheduler-trap half
@@ -98,15 +105,31 @@ Still missing for a real adapter:
 - **Reset.** The budget is monotonic and cannot rewind, so the participant
   cannot advertise `RESET`. Fixing that needs FMI state serialization, which
   is an open problem on the FastDyn side too.
-- **Tight coupling.** Stop points jitter by roughly ±150 us, so exchange
-  instants are not repeatable to better than the guard band. Guest execution
-  is deterministic; the composition is only as tight as its loosest
-  participant.
+- **Same-time (zero-delay) coupling.** Exact stops removed the jitter that
+  used to make this impossible, but they are necessary rather than sufficient:
+  a same-time connection needs the producer to stop *at* the instant it
+  produces a value, and tempo can only ask FastDyn to stop at an instant it
+  already knows about. Learning it means the synchronizing-event item above.
+  In default budget mode the older limitation still holds -- stop points
+  jitter by roughly ±150 us, so exchange instants are no tighter than the
+  guard band.
 
 ## Phase 7 — Multi-firmware demonstration
 
 Two firmware instances interacting through a shared physical model, with the
 result deterministic even when host scheduling changes.
+
+The pieces now exist separately. `rlc_pair_demo.py` schedules two guests on one
+clock with zero skew, and `rlc_tempo_demo.py` provides a model tempo owns, which
+is the shared state two guests could meet in — the pair demo's guests each have
+a private FMU and so cannot interact. Connecting a second mailbox firmware to
+one `RlcModel` is federation wiring rather than new mechanism, and it is the
+obvious next step.
+
+What it would still need care over: tempo advances participants sequentially
+within a window, so two guests cost twice the wall time (see the demo's README
+on why overlapping them is safe but needs a split-phase `advance_to`), and the
+two firmwares would have to be given distinct mailbox files and sockets.
 
 ## Phase 8 — Dynamic analysis demonstration
 
