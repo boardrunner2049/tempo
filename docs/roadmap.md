@@ -64,14 +64,38 @@ FMI is the right first real adapter because it exercises variable stepping,
 early return, discrete events, and physical state. FMI semantics stay entirely
 inside the adapter; the scheduler continues to see only participants.
 
-## Phase 6 — FastDyn adapter
+## Phase 6 — FastDyn adapter (demonstrated, over the budget protocol)
 
-Only after the scheduler is correct with synthetic participants and one real
-simulator. The adapter must expose `advance_to(T)`, `current_time()`, and
-`reset()`, and must give FastDyn a way to return early on *synchronizing*
-events while letting observable events flow into the trace without stopping
-anything. It lives in the FastDyn repository: the dependency runs
-`FastDyn -> tempo`, never the reverse.
+A working demonstration exists in [`../examples/fastdyn/`](../examples/fastdyn/):
+tempo drives a real FastDyn/QEMU guest as a co-simulation slave over the
+patched QEMU's QMP virtual-time budget, with the guest as one participant
+among several on a shared logical clock.
+
+It needs no FastDyn code and links nothing — it speaks QMP over a socket — so
+the dependency direction is not at issue. Three bugs in tempo were found by
+attaching it; all are fixed with regression tests, and the demo's README lists
+them.
+
+Still missing for a real adapter:
+
+- **Value exchange with the guest.** The demo couples time and passes the
+  guest's own measurements through tempo's ports. Getting values into and out
+  of the firmware needs FastDyn's `world` plugin, and the interesting version
+  replaces the FMU with a tempo participant so tempo owns the coupling
+  instead of FastDyn's advance-on-access path.
+- **Synchronizing events out of the guest.** FastDyn should be able to trap
+  out when firmware does something another participant can observe, rather
+  than only running to the granted deadline. That is the scheduler-trap half
+  of the design, and it is what makes the arrangement cheap.
+- **Adapter-namespace events in tempo's trace.** FastDyn's observable events
+  should flow into the trace without stopping the guest.
+- **Reset.** The budget is monotonic and cannot rewind, so the participant
+  cannot advertise `RESET`. Fixing that needs FMI state serialization, which
+  is an open problem on the FastDyn side too.
+- **Tight coupling.** Stop points jitter by roughly ±150 us, so exchange
+  instants are not repeatable to better than the guard band. Guest execution
+  is deterministic; the composition is only as tight as its loosest
+  participant.
 
 ## Phase 7 — Multi-firmware demonstration
 

@@ -577,6 +577,170 @@ static void test_reset_restores_initial_state(void)
     fx_free(&fx);
 }
 
+static void test_unconnected_output_port(void)
+{
+    fixture_t fx;
+    uint32_t a;
+
+    /* An output nobody listens to is legal: a value published for the trace
+     * and nothing else. The scheduler still consults the routing index for
+     * it, so an empty index has to exist rather than be absent. */
+    fx_init(&fx, 5 * TEMPO_NS_PER_MS, TEMPO_NS_PER_MS);
+    a = fx_add(&fx, "lonely", "2ms:emit_sync 0 0.5", false, 1.0);
+    add_ports(&fx, a, NULL, "o", TEMPO_TYPE_FLOAT64, 0);
+    /* Deliberately no connection. */
+
+    CHECK_I(fx_start(&fx, 1024, NULL), TEMPO_OK);
+    CHECK_I(tempo_scheduler_run(fx.sched), TEMPO_OK);
+    CHECK_F(out_value(&fx, "lonely.o"), 0.5, 1e-12);
+    CHECK_U64(tempo_scheduler_stats(fx.sched).deliveries, 0);
+    fx_free(&fx);
+}
+
+/* --- horizons are per participant, and BLOCKED means something ---------- */
+
+static int null_init(void *self, const tempo_participant_context_t *ctx);
+static void null_destroy(void *self);
+
+
+static void test_delivery_only_clamps_its_own_destination(void)
+{
+    fixture_t fx;
+    uint32_t a, b, c;
+    uint64_t i, n;
+    tempo_time_t widest_for_c = 0;
+
+    /* a -> b with a short delay, so a delivery lands at 3.5 ms. Participant c
+     * has no ports at all, so no delivery can ever reach it and its horizon
+     * must not be clamped by b's (S: the conservative clamp is a statement
+     * about *this* participant's inputs). */
+    fx_init(&fx, 20 * TEMPO_NS_PER_MS, 10 * TEMPO_NS_PER_MS);
+    a = fx_add(&fx, "a", "3ms:emit_sync 0 1.0", false, 1.0);
+    b = fx_add(&fx, "b", NULL, false, 1.0);
+    c = fx_add(&fx, "c", NULL, false, 1.0);
+    add_ports(&fx, a, NULL, "o", TEMPO_TYPE_FLOAT64, 0);
+    add_ports(&fx, b, "i", NULL, TEMPO_TYPE_FLOAT64, 0);
+    (void)c;
+    tempo_spec_add_connection(fx.spec, "a.o", "b.i", 500 * TEMPO_NS_PER_US, NULL);
+
+    CHECK_I(fx_start(&fx, 4096, NULL), TEMPO_OK);
+    CHECK_I(tempo_scheduler_run(fx.sched), TEMPO_OK);
+
+    /* PARTICIPANT_RUN carries the horizon it was granted in arg1. */
+    n = tempo_trace_count(fx.trace);
+    for (i = 0; i < n; i++) {
+        const tempo_event_t *e = tempo_trace_at(fx.trace, i);
+        if (e->hdr.type == TEMPO_EV_PARTICIPANT_RUN && e->hdr.participant_id == c)
+            if (e->arg1 > widest_for_c)
+                widest_for_c = e->arg1;
+    }
+    /* Clamping everyone to the earliest delivery would have capped this at
+     * 3.5 ms; c should have been offered a full quantum. */
+    CHECK(widest_for_c > 3500 * TEMPO_NS_PER_US);
+    CHECK_U64(tempo_scheduler_now(fx.sched).time, 20 * TEMPO_NS_PER_MS);
+    fx_free(&fx);
+}
+
+/* A participant that never progresses and says so. Models a simulator that
+ * cannot be granted a usefully small window -- an emulator that only halts on
+ * a coarse boundary, for instance. */
+static int blocked_advance(void *self, tempo_time_t target, tempo_advance_result_t *out)
+{
+    tempo_time_t *reached = (tempo_time_t *)self;
+
+    (void)target;
+    out->reached_time = *reached;
+    out->reason = TEMPO_BLOCKED;
+    return TEMPO_OK;
+}
+
+static const tempo_participant_vtable_t blocked_vt = {
+    "blocked", null_init, blocked_advance, null_destroy,
+    NULL, NULL, NULL, NULL, NULL
+};
+
+static void test_blocked_without_inputs_does_not_pin_logical_time(void)
+{
+    tempo_federation_spec_t *spec = tempo_spec_new();
+    tempo_plan_t *plan;
+    tempo_scheduler_t *sched;
+    tempo_mock_t *mock;
+    tempo_capabilities_t caps;
+    tempo_time_t stuck_at = 0;
+
+    /* "stuck" has no ports, so nothing can ever reach it. Holding the whole
+     * federation at its clock would wedge the run for no benefit. */
+    tempo_spec_set_end_time(spec, 5 * TEMPO_NS_PER_MS);
+    tempo_spec_set_quantum(spec, TEMPO_NS_PER_MS);
+    tempo_spec_add_participant(spec, "stuck", "blocked", NULL);
+    tempo_spec_add_participant(spec, "worker", "mock", NULL);
+    plan = tempo_compile(spec, NULL);
+    CHECK(plan != NULL);
+    if (plan) {
+        mock = tempo_mock_new(NULL);
+        sched = tempo_scheduler_new(plan);
+        CHECK_I(tempo_scheduler_bind(sched, 0, &blocked_vt, &stuck_at, NULL), TEMPO_OK);
+        caps = tempo_mock_capabilities(mock);
+        CHECK_I(tempo_scheduler_bind(sched, 1, tempo_mock_vtable(), mock, &caps), TEMPO_OK);
+        CHECK_I(tempo_scheduler_init(sched), TEMPO_OK);
+
+        CHECK_I(tempo_scheduler_run(sched), TEMPO_OK);
+        CHECK(tempo_scheduler_finished(sched));
+        CHECK_U64(tempo_scheduler_now(sched).time, 5 * TEMPO_NS_PER_MS);
+        /* The blocked participant stayed where it was; it did not pretend to
+         * have advanced. */
+        CHECK_U64(tempo_scheduler_participant_time(sched, 0), 0);
+
+        tempo_scheduler_free(sched);
+        tempo_mock_free(mock);
+        tempo_plan_free(plan);
+    }
+    tempo_spec_free(spec);
+}
+
+static void test_blocked_with_inputs_still_pins_logical_time(void)
+{
+    tempo_federation_spec_t *spec = tempo_spec_new();
+    tempo_plan_t *plan;
+    tempo_scheduler_t *sched;
+    tempo_mock_t *mock;
+    tempo_capabilities_t caps;
+    tempo_time_t stuck_at = 0;
+    uint32_t stuck, worker;
+
+    /* The exception is narrow on purpose. A blocked participant that has an
+     * input is waiting for it, and letting logical time pass it would mean
+     * delivering a value it should not see yet. So this one must still hold
+     * time back -- and a federation that cannot progress is reported rather
+     * than spun on. */
+    tempo_spec_set_end_time(spec, 5 * TEMPO_NS_PER_MS);
+    tempo_spec_set_quantum(spec, TEMPO_NS_PER_MS);
+    tempo_spec_add_participant(spec, "stuck", "blocked", &stuck);
+    tempo_spec_add_participant(spec, "worker", "mock", &worker);
+    tempo_spec_add_port(spec, stuck, "i", TEMPO_PORT_INPUT, TEMPO_TYPE_FLOAT64, 0, NULL);
+    tempo_spec_add_port(spec, worker, "o", TEMPO_PORT_OUTPUT, TEMPO_TYPE_FLOAT64, 0, NULL);
+    tempo_spec_add_connection(spec, "worker.o", "stuck.i", TEMPO_TIME_NEVER, NULL);
+    plan = tempo_compile(spec, NULL);
+    CHECK(plan != NULL);
+    if (plan) {
+        mock = tempo_mock_new(NULL);
+        sched = tempo_scheduler_new(plan);
+        CHECK_I(tempo_scheduler_bind(sched, stuck, &blocked_vt, &stuck_at, NULL), TEMPO_OK);
+        caps = tempo_mock_capabilities(mock);
+        CHECK_I(tempo_scheduler_bind(sched, worker, tempo_mock_vtable(), mock, &caps),
+                TEMPO_OK);
+        CHECK_I(tempo_scheduler_init(sched), TEMPO_OK);
+
+        CHECK_I(tempo_scheduler_run(sched), TEMPO_ERR_STATE);
+        CHECK(strstr(tempo_scheduler_error(sched), "no participant made progress") != NULL);
+
+        tempo_scheduler_free(sched);
+        tempo_mock_free(mock);
+        tempo_plan_free(plan);
+    }
+    tempo_spec_free(spec);
+}
+
 /* ------------------------------------------- participants that misbehave -- */
 
 static int null_init(void *self, const tempo_participant_context_t *ctx)
@@ -731,6 +895,10 @@ int main(void)
     RUN(test_unchanged_values_are_not_rerouted);
     RUN(test_repeated_runs_are_identical);
     RUN(test_reset_restores_initial_state);
+    RUN(test_unconnected_output_port);
+    RUN(test_delivery_only_clamps_its_own_destination);
+    RUN(test_blocked_without_inputs_does_not_pin_logical_time);
+    RUN(test_blocked_with_inputs_still_pins_logical_time);
     RUN(test_misbehaving_participants_are_caught);
     RUN(test_unbound_participant_is_refused);
     RUN(test_claimed_capability_must_be_implemented);

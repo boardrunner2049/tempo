@@ -44,14 +44,23 @@ time across the whole federation, so nothing can observe the future.
 
 ## Why it is sound
 
-The load-bearing rule is in step 2: **the horizon is clamped to the earliest
-pending delivery.**
+The load-bearing rule is in step 2: **a participant's horizon is clamped to
+the earliest delivery destined for it.**
 
 A value produced at time `t` on a connection with delay `d` becomes visible at
 `t + d`. Clamping the horizon to the earliest pending delivery guarantees that
 no participant runs past a time at which one of its inputs changes. That is
 what makes this conservative rather than optimistic, and it is why there is no
 rollback machinery here.
+
+Note the "destined for it". Horizons are **per participant**: the clamp is a
+statement about *this* participant's inputs, so a delivery on its way to
+someone else does not hold it back, and a participant with no input ports at
+all is never clamped by a delivery. A single global clamp is also sound, but
+it is needlessly pessimistic and it starves a participant that cannot stop
+precisely — one that always aims short of its target can be left with a window
+narrower than its own margin, forever. The bound every participant shares is
+just the quantum and the run limit.
 
 Two consequences follow:
 
@@ -107,6 +116,30 @@ If precise causal timing matters for a given interaction, the producing
 participant should trap. That is a choice about which events are
 *synchronizing*, which is the same choice discussed in
 [`observability.md`](observability.md).
+
+## Blocked participants
+
+`TEMPO_BLOCKED` means "I cannot progress until I receive new input". It is not
+a failure, and the scheduler acts on it in two narrow ways.
+
+**A blocked participant with no input ports does not pin global logical time.**
+Nothing can ever reach it, so holding the whole federation at its clock buys
+no correctness. Without this, a participant that always stops short of its
+target — an emulator that only halts on a coarse boundary, say — would pin
+logical time forever once the remaining window shrank below its margin.
+
+**A window in which every live participant is blocked, with nothing in
+flight, ends the run.** There is no future in which anything happens, so the
+run is complete: `finished` becomes true and `now` reports the last instant
+actually reached, which may be short of `end_time`. That is the truthful
+answer, and it is better than spinning.
+
+The exception is deliberately narrow. A blocked participant that *does* have
+inputs must still hold time back: it is waiting for one of them, and letting
+`now` pass it would mean delivering a value it should not see yet. And a
+participant that stops making progress *without* declaring `BLOCKED` still
+trips the stall detector, which is the diagnostic that matters for a
+genuinely wedged federation.
 
 ## Predicting the next event
 

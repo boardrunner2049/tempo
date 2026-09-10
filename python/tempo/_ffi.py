@@ -105,9 +105,44 @@ ffi.cdef(
         uint64_t time_resolution;
     } tempo_capabilities_t;
 
-    /* Opaque here: building a participant in Python would put Python on the
-     * hot path, which the design forbids. Adapters are native. */
-    typedef struct tempo_participant_vtable tempo_participant_vtable_t;
+    typedef struct {
+        uint64_t            reached_time;
+        tempo_stop_reason_t reason;
+        uint32_t            _pad;
+    } tempo_advance_result_t;
+
+    typedef struct tempo_trace tempo_trace_t;
+
+    typedef struct {
+        uint32_t                 participant_id;
+        const char              *name;
+        tempo_slot_t            *inputs;
+        tempo_slot_t            *outputs;
+        const tempo_port_desc_t *input_desc;
+        const tempo_port_desc_t *output_desc;
+        uint32_t                 n_inputs;
+        uint32_t                 n_outputs;
+        tempo_trace_t           *trace;
+        void                    *userdata;
+    } tempo_participant_context_t;
+
+    /* Declared in full so that a participant can be implemented in Python via
+     * cffi callbacks. That is appropriate only for a participant whose cost is
+     * dominated by IPC -- an out-of-process simulator reached over a socket,
+     * where every advance is a blocking round trip and Python's overhead is
+     * unmeasurable against it. It is never appropriate for an in-process fast
+     * participant; those are native (Rule 2). See tempo/external.py. */
+    typedef struct tempo_participant_vtable {
+        const char *type_name;
+        int  (*initialize)(void *, const tempo_participant_context_t *);
+        int  (*advance_to)(void *, uint64_t, tempo_advance_result_t *);
+        void (*destroy)(void *);
+        int  (*reset)(void *);
+        uint64_t (*next_event_time)(void *);
+        int  (*snapshot)(void *, void **, size_t *);
+        int  (*restore)(void *, const void *, size_t);
+        int  (*inputs_changed)(void *, const uint32_t *, uint32_t);
+    } tempo_participant_vtable_t;
 
     const char *tempo_stop_reason_str(tempo_stop_reason_t r);
 
@@ -127,8 +162,6 @@ ffi.cdef(
         uint64_t             arg1;
         uint64_t             cause;
     } tempo_event_t;
-
-    typedef struct tempo_trace tempo_trace_t;
 
     typedef struct { size_t capacity; _Bool overwrite; } tempo_trace_config_t;
 

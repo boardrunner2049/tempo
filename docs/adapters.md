@@ -184,3 +184,47 @@ out-of-process:  Scheduler --IPC/shm-----> Participant Process
 The out-of-process protocol and its shared-memory fast path are phase 4; see
 [`roadmap.md`](roadmap.md). Nothing in the participant API needs to change for
 it, which is the point of keeping the scheduler ignorant of transport.
+
+One out-of-process participant already exists, ahead of that phase, because
+the simulator on the other end supplies its own protocol: FastDyn's QMP
+virtual-time budget. See [`../examples/fastdyn/`](../examples/fastdyn/).
+
+That adapter is written in **Python**, which is the one exception to "adapters
+are native". Every `advance_to` there is a socket command and a blocking wait
+for an event, so the cost is the round trip and the language boundary is
+noise against it — and writing it in Python reuses the simulator's own tested
+client instead of reimplementing its protocol inside the runtime.
+`tempo.ExternalParticipant` is the base class for that case:
+
+```python
+from tempo import ExternalParticipant, StopReason
+
+class MySlave(ExternalParticipant):
+    def on_advance_to(self, target_ns):
+        reached = self.client.run_until(target_ns)
+        self.write_output("clock", reached)
+        return reached, StopReason.EVENT
+```
+
+It is only for that case. For anything in-process, write C: the numbers in
+[`benchmarks.md`](benchmarks.md) are what you give up otherwise.
+
+## When a simulator cannot stop where you ask
+
+An emulator that halts on a translation-block boundary reaches *at or after*
+its deadline, not exactly on it. The scheduler rejects overshoot, because a
+participant that ran past its target may have computed with inputs that were
+about to change.
+
+The adapter absorbs this with a **guard band**: ask the simulator for
+`target - guard`, so its actual stop lands inside `[target - guard, target]`.
+The guard belongs in the adapter because it is a property of how that
+simulator stops, and the scheduler is not allowed to know what the simulator
+is (Rule 1). Two consequences: the quantum must comfortably exceed the guard,
+and the last `guard` of a run is not executable. Report an overshoot that
+exceeds the guard rather than absorbing it — an assumption that has stopped
+holding is worth an error.
+
+Such a participant should return `TEMPO_BLOCKED` when the window it is given
+is narrower than its guard; see [`scheduling.md`](scheduling.md) for what the
+scheduler does with that.

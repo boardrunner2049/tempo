@@ -32,9 +32,11 @@ them are treated as optional:
   runtime stays native, and Python never enters the scheduler's loop.
 
 Status: **phases 1 and 2 are implemented** — the core scheduler and the
-federation compiler, tested against synthetic participants. No real simulator
-is attached yet; FMI is next, then FastDyn. See
-[`docs/roadmap.md`](docs/roadmap.md) for what that means precisely.
+federation compiler, tested against synthetic participants. One real simulator
+is driven end to end: [`examples/fastdyn/`](examples/fastdyn/) schedules a
+FastDyn/QEMU guest as a co-simulation slave over its QMP virtual-time budget.
+FMI is the next adapter. See [`docs/roadmap.md`](docs/roadmap.md) for what is
+and is not there.
 
 ## Build
 
@@ -78,6 +80,14 @@ $ tempo-run examples/two_firmware.toml --stats
 $ tempo-run examples/two_firmware.toml --explain     # what the compiler produced
 $ tempo-run examples/two_firmware.toml --trace run.trace
 $ ./build/tools/tempo-trace/tempo-trace dump run.trace
+```
+
+Driving a real emulator — tempo owns the clock, a FastDyn/QEMU guest executes
+only what it is granted:
+
+```console
+$ python examples/fastdyn/demo.py --fake     # no FastDyn needed
+$ python examples/fastdyn/demo.py            # against a real slave
 ```
 
 More in [`examples/`](examples/).

@@ -161,13 +161,12 @@ static int build_routes(struct tempo_plan *plan, const tempo_federation_spec_t *
     char loc[128];
     char pname[64], portname[64];
 
-    if (spec->n_conns == 0)
-        return TEMPO_OK;
-
-    plan->routes = (tempo_route_t *)calloc(spec->n_conns, sizeof(tempo_route_t));
-    if (!plan->routes) {
-        diag_set(diag, TEMPO_ERR_NO_MEMORY, "connections", "out of memory");
-        return TEMPO_ERR_NO_MEMORY;
+    if (spec->n_conns) {
+        plan->routes = (tempo_route_t *)calloc(spec->n_conns, sizeof(tempo_route_t));
+        if (!plan->routes) {
+            diag_set(diag, TEMPO_ERR_NO_MEMORY, "connections", "out of memory");
+            return TEMPO_ERR_NO_MEMORY;
+        }
     }
 
     for (i = 0; i < spec->n_conns; i++) {
@@ -256,7 +255,12 @@ static int build_routes(struct tempo_plan *plan, const tempo_federation_spec_t *
     }
 
     /* Outgoing routes per output slot, CSR, so harvesting a changed output is
-     * a contiguous scan rather than a search. */
+     * a contiguous scan rather than a search.
+     *
+     * Built unconditionally. An output port with no connection is perfectly
+     * legal -- a value published for a trace and nothing else -- and the
+     * scheduler still reads this index for it, so it must exist and be empty
+     * rather than absent. */
     plan->out_route_off = (uint32_t *)calloc((size_t)plan->n_output_slots + 1,
                                              sizeof(uint32_t));
     if (!plan->out_route_off) {
@@ -268,12 +272,14 @@ static int build_routes(struct tempo_plan *plan, const tempo_federation_spec_t *
     for (i = 0; i < plan->n_output_slots; i++)
         plan->out_route_off[i + 1] += plan->out_route_off[i];
 
-    plan->out_route_idx = (uint32_t *)malloc((size_t)plan->n_routes * sizeof(uint32_t));
-    if (!plan->out_route_idx) {
-        diag_set(diag, TEMPO_ERR_NO_MEMORY, "connections", "out of memory");
-        return TEMPO_ERR_NO_MEMORY;
+    if (plan->n_routes) {
+        plan->out_route_idx = (uint32_t *)malloc((size_t)plan->n_routes * sizeof(uint32_t));
+        if (!plan->out_route_idx) {
+            diag_set(diag, TEMPO_ERR_NO_MEMORY, "connections", "out of memory");
+            return TEMPO_ERR_NO_MEMORY;
+        }
     }
-    {
+    if (plan->n_routes) {
         uint32_t *cursor = (uint32_t *)malloc((size_t)plan->n_output_slots * sizeof(uint32_t));
         if (!cursor) {
             diag_set(diag, TEMPO_ERR_NO_MEMORY, "connections", "out of memory");

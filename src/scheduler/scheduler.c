@@ -58,6 +58,9 @@ struct tempo_scheduler {
 
     tempo_delivery_queue_t dq;
     uint64_t               enqueue_seq;
+    /* Earliest pending input change per participant, recomputed each window.
+     * A participant may only be clamped by a delivery it actually receives. */
+    tempo_time_t          *next_input;
 
     tempo_tag_t  now;
     tempo_time_t run_until;
@@ -211,6 +214,9 @@ tempo_scheduler_t *tempo_scheduler_new(const tempo_plan_t *plan)
                 goto fail;
         }
     }
+    s->next_input = (tempo_time_t *)calloc(plan->n_parts, sizeof(tempo_time_t));
+    if (!s->next_input)
+        goto fail;
     if (alloc_slots(s) != TEMPO_OK)
         goto fail;
     tempo__dq_init(&s->dq, plan->routes);
@@ -235,6 +241,7 @@ void tempo_scheduler_free(tempo_scheduler_t *s)
         free(s->parts);
     }
     tempo__dq_free(&s->dq);
+    free(s->next_input);
     free(s->in_slots);
     free(s->out_slots);
     free(s->out_shadow);
@@ -557,36 +564,68 @@ static tempo_time_t run_limit(const tempo_scheduler_t *s)
     return s->plan->end_time < s->run_until ? s->plan->end_time : s->run_until;
 }
 
-static tempo_time_t compute_horizon(const tempo_scheduler_t *s)
+/* The upper bound on this window for every participant: the policy quantum,
+ * capped by the run limit. */
+static tempo_time_t window_horizon(const tempo_scheduler_t *s)
 {
-    const tempo_plan_t *plan = s->plan;
-    const tempo_delivery_t *top;
-    tempo_time_t h = tempo_time_add(s->now.time, plan->quantum);
+    tempo_time_t h = tempo_time_add(s->now.time, s->plan->quantum);
     tempo_time_t limit = run_limit(s);
+
+    return h > limit ? limit : h;
+}
+
+/* Earliest pending delivery per participant.
+ *
+ * The clamp that makes the policy conservative is "do not run past the
+ * instant at which an input changes" -- and that is a statement about *this*
+ * participant's inputs. Clamping everyone to the earliest delivery in the
+ * federation is sound but needlessly pessimistic, and it starves a
+ * participant that cannot stop precisely: it can be left with a window too
+ * narrow to make any progress in, forever. A participant with no inputs at
+ * all can never be affected by any delivery.
+ *
+ * One pass over the queue per window, rather than a scan per participant. */
+static void compute_next_inputs(tempo_scheduler_t *s)
+{
     uint32_t i;
 
-    if (h > limit)
-        h = limit;
+    for (i = 0; i < s->plan->n_parts; i++)
+        s->next_input[i] = TEMPO_TIME_NEVER;
 
-    /* Never let anyone run past the instant at which an input changes. This
-     * clamp is what makes the policy conservative. */
-    top = tempo__dq_peek(&s->dq);
-    if (top && top->time > s->now.time && top->time < h)
-        h = top->time;
+    for (i = 0; i < s->dq.n; i++) {
+        const tempo_delivery_t *d = &s->dq.items[i];
+        uint32_t dst;
+
+        /* Anything already due is handled by the communication point, not by
+         * clamping the window. */
+        if (d->time <= s->now.time)
+            continue;
+        dst = s->plan->routes[d->route].dst_participant;
+        if (d->time < s->next_input[dst])
+            s->next_input[dst] = d->time;
+    }
+}
+
+/* How far this particular participant may run in this window. */
+static tempo_time_t participant_horizon(const tempo_scheduler_t *s, uint32_t id,
+                                        tempo_time_t bound)
+{
+    const sched_participant_t *p = &s->parts[id];
+    tempo_time_t h = bound;
+
+    if (s->next_input[id] > s->now.time && s->next_input[id] < h)
+        h = s->next_input[id];
 
     /* A participant that knows when its own next externally relevant event
      * falls is not asked to run past it, which saves a wasted trap. */
-    for (i = 0; i < plan->n_parts; i++) {
-        const sched_participant_t *p = &s->parts[i];
-        if (p->finished || !(p->caps.flags & TEMPO_CAP_PREDICT_NEXT))
-            continue;
-        if (p->next_event > s->now.time && p->next_event < h)
-            h = p->next_event;
-    }
+    if ((p->caps.flags & TEMPO_CAP_PREDICT_NEXT) &&
+        p->next_event > s->now.time && p->next_event < h)
+        h = p->next_event;
+
     return h;
 }
 
-static int advance_frontier(tempo_scheduler_t *s, tempo_time_t horizon)
+static int advance_frontier(tempo_scheduler_t *s, tempo_time_t bound)
 {
     const tempo_plan_t *plan = s->plan;
     uint32_t i;
@@ -595,10 +634,12 @@ static int advance_frontier(tempo_scheduler_t *s, tempo_time_t horizon)
         uint32_t id = plan->order[i];
         sched_participant_t *p = &s->parts[id];
         tempo_advance_result_t res;
+        tempo_time_t horizon;
         int rc;
 
         if (p->finished)
             continue;
+        horizon = participant_horizon(s, id, bound);
         if (p->time >= horizon) {
             /* Already ahead of this window -- an earlier trap let it run on.
              * Not advancing it is the whole point of Rule 3. */
@@ -709,10 +750,11 @@ int tempo_scheduler_step(tempo_scheduler_t *s)
         return 1;
     }
 
-    horizon = compute_horizon(s);
+    compute_next_inputs(s);
+    horizon = window_horizon(s);
     if (horizon <= s->now.time) {
-        /* compute_horizon() only clamps to a strictly greater time, so this
-         * means the run limit has been reached. */
+        /* The quantum only ever moves forward, so this means the run limit
+         * has been reached. */
         if (s->now.time >= s->plan->end_time)
             end_run(s);
         return 1;
@@ -723,8 +765,21 @@ int tempo_scheduler_step(tempo_scheduler_t *s)
     if (rc != TEMPO_OK)
         return rc;
 
-    /* Global logical time is the slowest live participant, capped at the
-     * horizon: the conservative lower bound on what anyone may observe. */
+    /* Global logical time is the slowest live participant: the conservative
+     * lower bound on what anyone may observe.
+     *
+     * With one exception. A participant that reported BLOCKED cannot progress
+     * without a wider window, and if it has no input ports at all then nothing
+     * will ever change for it -- no delivery can reach it, so holding the
+     * whole federation at its clock buys no correctness and can wedge the run.
+     * A participant that stops short of every target it is given, because it
+     * cannot halt precisely (an emulator stopping at a translation-block
+     * boundary, say), would otherwise pin logical time forever.
+     *
+     * The exception is deliberately narrow. A blocked participant that *does*
+     * have inputs must still hold time back: it is waiting for one of them,
+     * and letting `now` pass it would mean delivering a value it should not
+     * see yet. Handling that case properly needs more than a reason code. */
     new_now = TEMPO_TIME_NEVER;
     all_finished = true;
     for (i = 0; i < s->plan->n_parts; i++) {
@@ -732,8 +787,18 @@ int tempo_scheduler_step(tempo_scheduler_t *s)
         if (p->finished)
             continue;
         all_finished = false;
+        if (p->blocked && s->plan->parts[i].n_inputs == 0)
+            continue;
         if (p->time < new_now)
             new_now = p->time;
+    }
+    if (new_now == TEMPO_TIME_NEVER && !all_finished) {
+        /* Everyone live is blocked with no inputs. Fall back to the plain
+         * minimum so the stall detection below reports it rather than
+         * inventing progress. */
+        for (i = 0; i < s->plan->n_parts; i++)
+            if (!s->parts[i].finished && s->parts[i].time < new_now)
+                new_now = s->parts[i].time;
     }
     s->stats.windows++;
 
@@ -749,8 +814,8 @@ int tempo_scheduler_step(tempo_scheduler_t *s)
         end_run(s);
         return 1;
     }
-    if (new_now > horizon)
-        new_now = horizon;
+    /* No cap needed: every participant was already bounded by its own
+     * horizon, which cannot exceed the window bound. */
 
     if (new_now > s->now.time) {
         s->stall = 0;
@@ -766,6 +831,36 @@ int tempo_scheduler_step(tempo_scheduler_t *s)
         const tempo_delivery_t *top = tempo__dq_peek(&s->dq);
         bool due = top && top->time <= s->now.time;
         bool queued = s->enqueue_seq != seq_before;
+        bool pending = top != NULL;
+        bool all_blocked = true;
+
+        for (i = 0; i < s->plan->n_parts; i++) {
+            const sched_participant_t *p = &s->parts[i];
+            if (p->finished)
+                continue;
+            if (!p->blocked) {
+                all_blocked = false;
+                break;
+            }
+        }
+
+        if (all_blocked && !pending && !queued) {
+            /* Every live participant has declared that it cannot progress
+             * without new input, and nothing is in flight to give it any. The
+             * run is over -- there is no future in which anything happens.
+             *
+             * This is what makes BLOCKED worth declaring. A participant that
+             * cannot be granted a usefully small window near the end of a run
+             * says so, and the federation ends cleanly at the last instant it
+             * actually reached, instead of spinning until the stall detector
+             * calls it an error. A participant that stops making progress
+             * *without* declaring BLOCKED still gets the error below, which
+             * is the diagnostic that matters for a genuinely wedged
+             * federation. */
+            end_run(s);
+            return 1;
+        }
+
         if (due || queued)
             s->stall = 0;
         else if (++s->stall > s->plan->max_microsteps)
@@ -947,6 +1042,8 @@ int tempo_scheduler_reset(tempo_scheduler_t *s)
 
     tempo__dq_clear(&s->dq);
     s->enqueue_seq = 0;
+    for (i = 0; i < plan->n_parts; i++)
+        s->next_input[i] = TEMPO_TIME_NEVER;
     clear_changed(s);
     for (i = 0; i < plan->n_input_slots; i++) {
         tempo_slot_t *sl = &s->in_slots[i];

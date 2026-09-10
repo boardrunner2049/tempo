@@ -26,6 +26,7 @@ from __future__ import annotations
 from ._ffi import format_duration, parse_duration, version
 from .config import ConfigError, register_participant_type
 from .errors import CompileError, SchedulerError, TempoError
+from .external import ExternalParticipant
 from .participants import Mock, Participant, Port, PortRef
 from .plan import Plan, PlanParticipant, PlanPort, PlanRoute
 from .simulation import Simulation
@@ -47,6 +48,7 @@ __all__ = [
     "CompileError",
     "ConfigError",
     "Event",
+    "ExternalParticipant",
     "EventFlag",
     "EventNamespace",
     "EventType",

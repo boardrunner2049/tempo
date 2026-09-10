@@ -340,6 +340,7 @@ class Simulation:
                     raise SchedulerError(self._error_text(f"binding {participant.name!r}"), rc)
             rc = lib.tempo_scheduler_init(sched)
             if rc < 0:
+                self._reraise_participant_error()
                 raise SchedulerError(self._error_text("initializing"), rc)
         except Exception:
             self.close()
@@ -349,6 +350,19 @@ class Simulation:
         detail = ffi.string(lib.tempo_scheduler_error(self._sched)).decode()
         return f"{what}: {detail}" if detail else what
 
+    def _reraise_participant_error(self) -> None:
+        """Surface a Python participant's real exception.
+
+        A failing cffi callback can only return a status code, so the scheduler
+        reports a generic participant failure. The actual traceback is far more
+        useful, so if one was recorded, raise that instead.
+        """
+        for participant in self._instantiated:
+            error = getattr(participant, "python_error", None)
+            if error is not None:
+                participant.python_error = None
+                raise error
+
     def run(self, until: "int | str | None" = None) -> None:
         """Run to *until*, or to the federation's end time."""
         self.start()
@@ -357,6 +371,7 @@ class Simulation:
         else:
             rc = lib.tempo_scheduler_run_until(self._sched, parse_duration(until))
         if rc < 0:
+            self._reraise_participant_error()
             raise SchedulerError(self._error_text("run failed"), rc)
 
     def step(self) -> bool:
@@ -368,6 +383,7 @@ class Simulation:
         self.start()
         rc = lib.tempo_scheduler_step(self._sched)
         if rc < 0:
+            self._reraise_participant_error()
             raise SchedulerError(self._error_text("step failed"), rc)
         return rc == 0
 
