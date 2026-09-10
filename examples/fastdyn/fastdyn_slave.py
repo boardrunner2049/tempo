@@ -80,11 +80,18 @@ class FastDynSlave(ExternalParticipant):
     qmp_socket:
         The guest's QMP socket. The FastDyn config must set ``qmp_socket`` and
         ``stop_on_start = true``.
+    exact:
+        Use FastDyn's ``exact_budget_stop`` mode, in which the guest halts
+        precisely on each deadline instead of at the first translation-block
+        boundary after it. Needs a FastDyn carrying that option. With it, the
+        guard band is unnecessary, ``advance_to`` reaches its target exactly,
+        and the quantum has no floor.
     guard:
         How much earlier than the target to stop, to absorb the guest's
         translation-block overshoot. Must be larger than the worst overshoot
         the guest actually produces, and smaller than the federation's
-        quantum -- otherwise there is no room left to make progress.
+        quantum -- otherwise there is no room left to make progress. Defaults
+        to 1 ms normally and to zero when *exact* is set.
     connect_timeout:
         How long to wait for the socket to appear, in seconds. The slave is
         usually started by hand in another terminal, so this is generous.
@@ -113,7 +120,8 @@ class FastDynSlave(ExternalParticipant):
         name: str,
         qmp_socket: str = "/tmp/fastdyn-cosim.qmp",
         *,
-        guard: "int | str" = "1ms",
+        guard: "int | str | None" = None,
+        exact: bool = False,
         connect_timeout: float = 30.0,
         slice_timeout: float = 600.0,
         master=None,
@@ -128,11 +136,17 @@ class FastDynSlave(ExternalParticipant):
             capabilities=Capability.EARLY_RETURN,
         )
         self.qmp_socket = qmp_socket
+        self.exact = bool(exact)
+        # In exact mode the guest halts precisely on its deadline, so there is
+        # nothing to absorb and the guard band is pure lost resolution.
+        if guard is None:
+            guard = 0 if self.exact else "1ms"
         self.guard = parse_duration(guard)
-        if self.guard == 0:
+        if self.guard == 0 and not self.exact:
             raise ValueError(
-                "guard must be greater than zero; the guest cannot stop on an "
-                "exact nanosecond"
+                "guard must be greater than zero unless exact=True; without "
+                "exact_budget_stop the guest halts at the first translation-block "
+                "boundary at or after its deadline, not on the deadline"
             )
         self.connect_timeout = connect_timeout
         self.slice_timeout = slice_timeout
@@ -156,11 +170,20 @@ class FastDynSlave(ExternalParticipant):
         BudgetMaster, CosimError = load_budget_master()
         self._cosim_error = CosimError
         if self._master is None:
-            self._master = BudgetMaster(
-                self.qmp_socket,
-                connect_timeout=self.connect_timeout,
-                slice_timeout=self.slice_timeout,
-            )
+            options = {
+                "connect_timeout": self.connect_timeout,
+                "slice_timeout": self.slice_timeout,
+            }
+            if self.exact:
+                options["exact_stop"] = True
+            try:
+                self._master = BudgetMaster(self.qmp_socket, **options)
+            except TypeError as error:
+                raise RuntimeError(
+                    f"{self.name}: this FastDyn's BudgetMaster does not support "
+                    f"exact_stop ({error}). Exact-stop mode needs the QEMU patch "
+                    "and plugin rebuilt; see fastdyn-response-exact-stop.md."
+                ) from None
             self._master.connect()
 
         start = int(self._master.time_ns)
@@ -305,6 +328,7 @@ class FastDynSlave(ExternalParticipant):
         return (
             f"{self.name}: {self.slices} slices, {self.granted_ns} ns granted, "
             f"guest reached {self.guest_time} ns; overshoot max {self.overshoot_max} ns, "
-            f"mean {self.overshoot_mean:.0f} ns, guard {self.guard} ns, "
+            f"mean {self.overshoot_mean:.0f} ns, guard {self.guard} ns"
+            f"{' (exact stops)' if self.exact else ''}, "
             f"{self.blocked_windows} window(s) too narrow to grant"
         )

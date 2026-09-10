@@ -39,10 +39,16 @@ CONFIG = Path(__file__).resolve().parent / "rlc_slave.toml"
 SOCKET = "/tmp/tempo-budget-probe.qmp"
 
 
-def write_config(destination: Path) -> None:
+def write_config(destination: Path, exact: bool = False) -> None:
     text = CONFIG.read_text()
     text = text.replace("/tmp/tempo-rlc-slave.qmp", SOCKET)
     text = text.replace("/tmp/tempo-rlc-slave.ram", "/tmp/tempo-budget-probe.ram")
+    if exact:
+        # Halt precisely on each deadline instead of at the first block
+        # boundary after it. FastDyn >= the exact-stop change; see
+        # fastdyn-response-exact-stop.md.
+        text = text.replace("stop_on_start = true",
+                            "stop_on_start = true\nexact_budget_stop = true")
     destination.write_text(text)
 
 
@@ -52,6 +58,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--slices", type=int, default=40, help="how many slices")
     parser.add_argument("--load", action="store_true",
                         help="saturate the host with busy loops while measuring")
+    parser.add_argument("--exact", action="store_true",
+                        help="set exact_budget_stop = true, so the guest halts "
+                             "precisely on each deadline")
     parser.add_argument("--verbose", action="store_true", help="print every slice")
     args = parser.parse_args(argv)
 
@@ -59,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
     BudgetMaster, CosimError = load_budget_master()
 
     config = Path("/tmp/tempo-budget-probe.toml")
-    write_config(config)
+    write_config(config, exact=args.exact)
     Path(SOCKET).unlink(missing_ok=True)
 
     binary = FASTDYN_ROOT / "fastdyn-env" / "bin" / "fastdyn"
@@ -113,6 +122,7 @@ def main(argv: list[str] | None = None) -> int:
         n = len(ordered)
         print()
         print(f"slices          {n} x {format_duration(slice_ns)}"
+              f"{'  (exact_budget_stop)' if args.exact else ''}"
               f"{'  (host loaded)' if args.load else ''}")
         print(f"min             {ordered[0]} ns")
         print(f"median          {statistics.median(ordered):.0f} ns")
@@ -126,10 +136,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"cumulative deadline honoured exactly: {'yes' if exact_budget else 'NO'}")
         print("  (totalbudget == the exact sum of grants after every slice)")
         print()
-        print("The deadline is detected exactly and the stop is delivered late:")
-        print("the guest keeps retiring instructions between the virtual-clock")
-        print("timer firing and the asynchronous vmstop landing. See")
-        print("fastdyn-request-exact-stop.md.")
+        if args.exact:
+            if ordered[-1] == 0:
+                print("Exact-stop mode: every slice landed on its deadline, so a")
+                print("guard band is unnecessary and the quantum has no floor.")
+            else:
+                print("Exact-stop mode was requested but slices still overshot.")
+                print("Check that the QEMU and plugin builds carry the option.")
+        else:
+            print("The deadline is detected exactly and the stop is delivered late:")
+            print("the guest keeps retiring instructions between the virtual-clock")
+            print("timer firing and the asynchronous vmstop landing. Re-run with")
+            print("--exact to remove it. See fastdyn-request-exact-stop.md.")
     except CosimError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
@@ -144,6 +162,20 @@ def main(argv: list[str] | None = None) -> int:
                 try:
                     os.killpg(os.getpgid(slave.pid), signal.SIGKILL)
                 except ProcessLookupError:
+                    pass
+        # A re-parented QEMU survives the group kill and keeps the socket, so
+        # the next run would attach to an already-advanced guest.
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                cmdline = (entry / "cmdline").read_bytes().decode("utf-8", "replace")
+            except OSError:
+                continue
+            if "qemu-system" in cmdline and SOCKET in cmdline:
+                try:
+                    os.kill(int(entry.name), signal.SIGTERM)
+                except (ProcessLookupError, PermissionError):
                     pass
         Path(SOCKET).unlink(missing_ok=True)
     return 0

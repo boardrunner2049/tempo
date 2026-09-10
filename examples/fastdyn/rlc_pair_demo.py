@@ -74,9 +74,12 @@ PER_INSTANCE = {
 }
 
 
-def instance_config(name: str, out_dir: Path) -> tuple[Path, str]:
+def instance_config(name: str, out_dir: Path, exact: bool = False) -> tuple[Path, str]:
     """Write a per-instance config, and return it with its socket path."""
     text = TEMPLATE.read_text()
+    if exact:
+        text = text.replace("stop_on_start = true",
+                            "stop_on_start = true\nexact_budget_stop = true")
     for literal, pattern in PER_INSTANCE.items():
         if literal not in text:
             raise RuntimeError(
@@ -103,6 +106,10 @@ def main(argv: list[str] | None = None) -> int:
              "absorbed, so too small is loud rather than silently wrong.",
     )
     parser.add_argument("--names", default="a,b", help="instance names (default: %(default)s)")
+    parser.add_argument("--exact", action="store_true",
+                        help="use FastDyn exact_budget_stop: the guest halts "
+                             "precisely on each deadline, so no guard band is "
+                             "needed and the quantum has no floor")
     parser.add_argument("--save", metavar="DIR", default="rlc_pair_run",
                         help="write the run's data here (default: %(default)s)")
     parser.add_argument("--plot", action="store_true",
@@ -125,7 +132,7 @@ def main(argv: list[str] | None = None) -> int:
         # --- bring up one FastDyn per instance ---
         sockets = {}
         for name in names:
-            config, socket_path = instance_config(name, scratch)
+            config, socket_path = instance_config(name, scratch, exact=args.exact)
             work_dir = f"fastdyn_work_tempo_rlc_{name}"
             log = scratch / f"tempo-rlc-{name}.log"
             slave = Slave(FASTDYN_ROOT, config, work_dir, log)
@@ -141,7 +148,10 @@ def main(argv: list[str] | None = None) -> int:
         # --- one federation, one clock ---
         sim = Simulation(end_time=args.end, quantum=args.quantum, trace=True)
         guests = [
-            sim.add(FastDynSlave(f"rlc_{name}", sockets[name][0], guard=args.guard))
+            sim.add(FastDynSlave(
+                f"rlc_{name}", sockets[name][0],
+                guard=0 if args.exact else args.guard, exact=args.exact,
+            ))
             for name in names
         ]
         with sim:

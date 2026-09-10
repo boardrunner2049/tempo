@@ -3,6 +3,12 @@
 *A feature request for the FastDyn co-simulation budget interface, with
 measurements. Reproduce them with `budget_probe.py` in this directory.*
 
+> **Resolved.** Implemented as `[Machine] exact_budget_stop`, off by default.
+> See [`fastdyn-response-exact-stop.md`](fastdyn-response-exact-stop.md), and
+> the verification in this directory's README. Everything below is kept as the
+> record of the problem and how it was diagnosed; the numbers it reports are
+> the *default-mode* numbers, which still apply when the option is off.
+
 ---
 
 ## The ask

@@ -24,6 +24,7 @@ logical clock.
 | Drive one real guest | `python examples/fastdyn/demo.py` *(needs a slave running)* |
 | **Real firmware driving real physics** | `python examples/fastdyn/rlc_demo.py --plot` |
 | **Two guests on one clock** | `python examples/fastdyn/rlc_pair_demo.py --plot` |
+| Any of the above with exact stops | add `--exact` (see below — it changes the numbers a lot) |
 | Replot a finished run | `python examples/fastdyn/rlc_plot.py rlc_pair_run` |
 
 The two RLC demos start their own FastDyn slaves, so they are one command.
@@ -246,6 +247,61 @@ Two consequences:
   500 µs guard leaves the guest at ~19.6 ms. That is honest, not a rounding
   error.
 
+### Exact-stop mode: prefer it if your FastDyn has it
+
+Everything in this section about guard bands describes FastDyn's **default**
+budget mode, in which the guest halts at the first translation-block boundary
+at or after its deadline. FastDyn now also has an opt-in mode that halts
+precisely on the deadline:
+
+```toml
+[Machine]
+exact_budget_stop = true
+```
+
+It was added in response to
+[`fastdyn-request-exact-stop.md`](fastdyn-request-exact-stop.md); the reply is
+[`fastdyn-response-exact-stop.md`](fastdyn-response-exact-stop.md). Pass
+`--exact` to any demo here to use it, and to `budget_probe.py` to measure it.
+
+Verified independently in this tree, with the probe unmodified:
+
+```
+slices          40 x 500us  (exact_budget_stop)
+min 0 · median 0 · mean 0 · p90 0 · max 0
+exact stops     40/40
+```
+
+and at 100 µs slices — a size that was 28% overshoot before — 25 of 25 exact.
+
+**What it changes for this adapter.** `FastDynSlave(..., exact=True)` sets the
+mode over QMP and defaults the guard band to **zero**. Then `advance_to`
+reaches its target exactly, so there are no early returns, no window "too
+narrow to grant", and no unexecutable tail at the end of a run:
+
+```
+window     tempo now        guest a        guest b       skew
+     0           1ms        1000000        1000000          0
+     ...
+     9          10ms       10000000       10000000          0
+
+  rlc_a: 10 slices, guard 0 ns (exact stops), 0 window(s) too narrow to grant
+  rlc_b: 10 slices, guard 0 ns (exact stops), 0 window(s) too narrow to grant
+  worst skew between guests: 0 ns
+```
+
+That run used a **1 ms quantum**, which was not previously possible: the guard
+band alone had to be 2 ms.
+
+**And it upgrades the answer to the two-guest question.** With exact stops both
+guests land on the horizon *exactly*, so the skew is zero **by construction**
+rather than by luck — as long as both are live and granted the same horizon.
+The "observed, not guaranteed" caveat above applies to default mode only.
+
+It stays opt-in here rather than becoming the default, because it needs a
+FastDyn whose QEMU patch and plugin carry the option; without it, `--exact`
+fails with a message saying so rather than silently falling back.
+
 ### How big is the overshoot, and what drives it?
 
 Measured on this machine, all with 2–2.5 ms slices:
@@ -333,12 +389,21 @@ preserved; resolution is spent.
 
 What it does rule out:
 
-| | |
-| --- | --- |
-| **Fine quanta** | A ~150 µs fixed cost per stop means a sub-millisecond quantum is mostly overshoot. Keep the quantum a couple of orders of magnitude above it. |
-| **Zero-delay coupling** | A same-time connection needs the source to stop *at* the producing instant and the destination to re-evaluate there. A guard band cannot do that, so a FastDyn participant cannot sit in an algebraic loop. Give every connection into or out of it a delay. |
-| **Repeatable exchange instants** | Guest *execution* is deterministic; where it stops is not. Two runs of the same grant sequence agree on what the firmware computed, not on where the master was allowed to look. |
-| **Unattended long runs** | The tail is real — one 1.3 ms outlier outside 40 samples that reached 289 µs. A guard sized to the median will abort eventually. Size it to the tail. |
+| | Default mode | With `exact_budget_stop` |
+| --- | --- | --- |
+| **Fine quanta** | A ~150 µs fixed cost per stop makes a sub-millisecond quantum mostly overshoot. | Gone. 100 µs slices land exactly. |
+| **Repeatable exchange instants** | Guest *execution* is deterministic; where it stops is not. | Gone. The same grant sequence produces identical stop points. |
+| **Unattended long runs** | The tail is real — one 1.3 ms outlier outside a 40-sample run that peaked at 289 µs — so a guard sized to the median will abort eventually. | No guard to size. |
+| **Zero-delay coupling** | A guard band cannot stop *at* a producing instant, so a FastDyn participant cannot sit in an algebraic loop. | Unblocked on FastDyn's side, still blocked on ours — see below. |
+
+The zero-delay row deserves its own sentence, because it is the one thing the
+new mode does *not* finish. A same-time connection needs the producer to stop
+at the instant it produces a value, and tempo can only ask FastDyn to stop at
+an instant it already knows about. Learning that instant means FastDyn
+reporting a *synchronizing event* — the scheduler-trap half of the design,
+which does not exist yet. So: exact stops are necessary for same-time coupling
+and not sufficient, and the remaining work is on our side plus the trap
+mechanism.
 
 **The fix, if any of that becomes binding**, is the one FastDyn's own
 documentation names: stop on an icount deadline *inside* the TCG execution
@@ -476,6 +541,7 @@ asynchronous vmstop request.
 | `rlc_slave.toml` | Slave-mode RLC config, pointing at the world-enabled plugin |
 | `fake_slave.py` | The budget protocol without QEMU, for running and testing without FastDyn |
 | `budget_probe.py` | Measures the budget interface's stop precision, via FastDyn's own client |
-| `fastdyn-request-exact-stop.md` | A written request to the FastDyn developers for an exact-stop option, with the evidence |
+| `fastdyn-request-exact-stop.md` | The request to the FastDyn developers for an exact-stop option, with the evidence |
+| `fastdyn-response-exact-stop.md` | Their reply: implemented as `[Machine] exact_budget_stop` |
 | `../../tests/test_fastdyn_slave.py` | Adapter tests against the fake server |
 | `../../python/tempo/external.py` | `ExternalParticipant`, the Python participant base |

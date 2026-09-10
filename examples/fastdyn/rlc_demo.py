@@ -48,6 +48,31 @@ import tempo
 from fastdyn_slave import FASTDYN_ROOT, FastDynSlave
 from tempo import Mock, Simulation
 
+def kill_by_socket(socket_path: str) -> int:
+    """Kill any QEMU still holding `socket_path`. Returns how many were killed.
+
+    Killing the slave's process group should be enough, but a re-parented QEMU
+    survives it -- and a stray one keeps the socket open, so the next run
+    attaches to a guest that has already been driven and is refused. Matching
+    on the socket path keeps this from touching anyone else's QEMU.
+    """
+    killed = 0
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            cmdline = (entry / "cmdline").read_bytes().decode("utf-8", "replace")
+        except OSError:
+            continue
+        if "qemu-system" in cmdline and socket_path in cmdline:
+            try:
+                os.kill(int(entry.name), signal.SIGTERM)
+                killed += 1
+            except (ProcessLookupError, PermissionError):
+                pass
+    return killed
+
+
 CONFIG = Path(__file__).resolve().parent / "rlc_slave.toml"
 SOCKET = "/tmp/tempo-rlc-slave.qmp"
 WORK_DIR = "fastdyn_work_tempo_rlc"
@@ -65,11 +90,13 @@ class Slave:
     process.
     """
 
-    def __init__(self, root: Path, config: Path, work_dir: str, log: Path) -> None:
+    def __init__(self, root: Path, config: Path, work_dir: str, log: Path,
+                 socket_path: str | None = None) -> None:
         self.root = root
         self.config = config
         self.work_dir = work_dir
         self.log = log
+        self.socket_path = socket_path
         self.process: subprocess.Popen | None = None
         self._offset = 0
 
@@ -106,8 +133,11 @@ class Slave:
             except subprocess.TimeoutExpired:  # pragma: no cover
                 os.killpg(os.getpgid(self.process.pid), signal.SIGKILL)
         self.process = None
+        if self.socket_path:
+            kill_by_socket(self.socket_path)
 
     def wait_for_socket(self, path: str, timeout: float = 60.0) -> None:
+        self.socket_path = path
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             if Path(path).exists():
@@ -211,6 +241,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--socket", default=SOCKET, help="QMP socket path")
     parser.add_argument("--no-spawn", action="store_true",
                         help="attach to a slave you started yourself")
+    parser.add_argument("--exact", action="store_true",
+                        help="use FastDyn exact_budget_stop: the guest halts "
+                             "precisely on each deadline, so no guard band is "
+                             "needed and the quantum has no floor")
     parser.add_argument("--keep-log", action="store_true",
                         help="print the slave's full output at the end")
     parser.add_argument("--save", metavar="DIR", default="rlc_run",
@@ -235,7 +269,15 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         slave = None
     else:
-        slave = Slave(FASTDYN_ROOT, CONFIG, WORK_DIR, log)
+        config = CONFIG
+        if args.exact:
+            config = Path("/tmp/tempo-rlc-slave-exact.toml")
+            config.write_text(
+                CONFIG.read_text().replace(
+                    "stop_on_start = true",
+                    "stop_on_start = true\nexact_budget_stop = true")
+            )
+        slave = Slave(FASTDYN_ROOT, config, WORK_DIR, log)
 
     try:
         if slave is not None:
