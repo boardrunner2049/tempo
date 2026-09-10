@@ -256,8 +256,21 @@ Measured on this machine, all with 2–2.5 ms slices:
 | One guest, host saturated (8 busy loops) | 129 µs |
 | Two guests, both being granted time | 196 µs |
 
-So it sits in a 0–200 µs band, and **neither host CPU load nor a second guest
-moved it**. That is consistent with what the overshoot actually is: virtual
+And the distribution over 40 consecutive 500 µs slices:
+
+```
+min 0  ·  median 139 µs  ·  mean 117 µs  ·  p90 158 µs  ·  p99 187 µs  ·  max 289 µs
+4 of 40 slices stopped exactly on the deadline
+```
+
+So it sits in a 0–300 µs band with a tight body, and **neither host CPU load
+nor a second guest moved it**.
+
+The number that matters is that this is a **fixed cost per stop, not a
+percentage**: 500 µs slices and 2 ms slices overshoot by the same ~150 µs. So
+the relative error is set by the quantum — 0.75% at a 20 ms quantum, 30% at a
+500 µs one. Fine-grained coupling is where this becomes unusable, and the
+budget interface is the reason, not tempo. That is consistent with what the overshoot actually is: virtual
 time is derived from instructions retired, so the overshoot is the number of
 instructions the guest retires between its deadline timer firing and the stop
 landing at a translation-block boundary. 200 µs at `icount shift=5` is about
@@ -295,6 +308,46 @@ small is a loud failure, not a quiet wrong answer.
 
 Every nanosecond of guard is logical time the guests cannot be asked to
 execute, so this trades directly against resolution.
+
+### What the budget does and does not guarantee
+
+Worth stating plainly, because "the budget does not honour timing" would be
+the wrong conclusion from the numbers above.
+
+**Honoured exactly.** `totalbudget` is the exact sum of everything granted —
+measured as 2M, 4M, 6M, 8M, 10M, 12M ns across six 2 ms grants, with no drift.
+The guest never runs *less* than it was granted, overshoot does not
+accumulate, and guest execution is a deterministic function of the grant
+sequence. Cumulative virtual time is trustworthy.
+
+**Not honoured.** The instant of any individual stop. The guest halts at the
+first translation-block boundary at or after its deadline, ~150 µs late
+typically.
+
+That distinction is why tempo survives it. A conservative scheduler needs
+"this participant did not run past a time at which its inputs changed" — not
+"this participant stopped exactly at T". The guard band converts imprecision
+into *stopping early*, which is a first-class outcome (`EARLY_RETURN`), and a
+breach of the guard aborts the run rather than being absorbed. Correctness is
+preserved; resolution is spent.
+
+What it does rule out:
+
+| | |
+| --- | --- |
+| **Fine quanta** | A ~150 µs fixed cost per stop means a sub-millisecond quantum is mostly overshoot. Keep the quantum a couple of orders of magnitude above it. |
+| **Zero-delay coupling** | A same-time connection needs the source to stop *at* the producing instant and the destination to re-evaluate there. A guard band cannot do that, so a FastDyn participant cannot sit in an algebraic loop. Give every connection into or out of it a delay. |
+| **Repeatable exchange instants** | Guest *execution* is deterministic; where it stops is not. Two runs of the same grant sequence agree on what the firmware computed, not on where the master was allowed to look. |
+| **Unattended long runs** | The tail is real — one 1.3 ms outlier outside 40 samples that reached 289 µs. A guard sized to the median will abort eventually. Size it to the tail. |
+
+**The fix, if any of that becomes binding**, is the one FastDyn's own
+documentation names: stop on an icount deadline *inside* the TCG execution
+loop rather than on an asynchronous vmstop request. That would make the stop
+exact, let the guard band go to zero, and open up both fine quanta and
+same-time coupling. It is a change to
+`patches/qemu-fastdyn-plugin-icount.patch`, not to tempo or to this adapter —
+and nothing here would need to change to take advantage of it, because
+`advance_to` already permits stopping exactly on target.
 
 ### Why this participant does not advertise RESET
 
