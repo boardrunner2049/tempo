@@ -147,7 +147,7 @@ that *proves* from what it *observed* is where the limits live:
 | --- | --- |
 | **Guaranteed by construction** | tempo picks one horizon per window and logical time is the minimum over live participants. Neither guest can pass the horizon, and skew between them is bounded by the guard band. Holds regardless of the host. |
 | **Guaranteed by determinism** | `icount` makes guest execution a function of the time granted, and the model is deterministic. Same granted time → same voltage. The physics is a function of virtual time, not wall time. |
-| **Observed, not guaranteed** | Zero skew. Both guests happened to stop exactly on their deadlines; they need not. Each halts at a translation-block boundary at or *after* its deadline, and that pause is serviced by its own QEMU main loop, so a busy host moves it. |
+| **Observed, not guaranteed** | Zero skew. Both guests happened to stop exactly on their deadlines; they need not. Each halts at a translation-block boundary at or *after* its deadline, so they can stop at different instants — a later run at a 4 ms quantum measured 116 µs of skew. What is bounded is the guard band, not the skew within it. |
 | **Out of scope** | The two circuits are independent. Nothing couples them. |
 
 ---
@@ -246,23 +246,55 @@ Two consequences:
   500 µs guard leaves the guest at ~19.6 ms. That is honest, not a rounding
   error.
 
-### Overshoot is not a property of the guest
+### How big is the overshoot, and what drives it?
 
-The first attempt at the pair demo used the single-guest guard of 500 µs and
-failed at once:
+Measured on this machine, all with 2–2.5 ms slices:
+
+| Condition | Worst overshoot |
+| --- | --- |
+| One guest, idle host | 192 µs |
+| One guest, host saturated (8 busy loops) | 129 µs |
+| Two guests, both being granted time | 196 µs |
+
+So it sits in a 0–200 µs band, and **neither host CPU load nor a second guest
+moved it**. That is consistent with what the overshoot actually is: virtual
+time is derived from instructions retired, so the overshoot is the number of
+instructions the guest retires between its deadline timer firing and the stop
+landing at a translation-block boundary. 200 µs at `icount shift=5` is about
+6,000 instructions — roughly "finish the current block and drain the request".
+It is a virtual-time quantity, not a wall-clock one.
+
+An earlier version of this file claimed contention inflated the overshoot to
+~800 µs. That was wrong: it generalised from a single observation without
+testing it. What actually happened is recorded below, because the outlier is
+real even though the explanation was not.
+
+**The outlier.** The first two-guest attempt used the single-guest guard of
+500 µs and aborted at once:
 
 ```
 error: rlc_b: the guest reached 4800896 ns for a target of 4000000 ns,
 overshooting the 500000 ns guard band by 800896 ns.
 ```
 
-Two QEMU instances contend for host CPU, each main loop services its vmstop
-request later, and overshoot grew from roughly 300 µs alone to about 800 µs
-with a second instance running. So: **size the guard for the contention you
-actually run**, and keep the quantum well above it. `rlc_pair_demo.py`
-defaults to a 2 ms guard against a 6 ms quantum for that reason. Every
-nanosecond of guard is logical time the guests cannot be asked to execute, so
-this trades directly against resolution.
+That is 1.3 ms past the deadline — six times anything measured since, and it
+happened on the very first slice after `stop_on_start`. It has not reproduced.
+Cold-start effects (first-time block translation across the whole startup path,
+FMU load, page faults) are a plausible guess and nothing more; the cause is
+not established.
+
+**What to do about it.** Size the guard for the worst overshoot you actually
+observe, with margin for a rare outlier, and treat the first slice after
+resume as the place one is most likely to appear. The demos default to a guard
+well above the measured band for that reason — `rlc_pair_demo.py` uses 2 ms
+against a 6 ms quantum. What makes this safe rather than a guess is that the
+adapter *reports* a breach instead of absorbing it: an overshoot past the guard
+aborts the run, because a guest that ran past the horizon tempo granted has
+computed with inputs it should not have seen. A guard that turns out to be too
+small is a loud failure, not a quiet wrong answer.
+
+Every nanosecond of guard is logical time the guests cannot be asked to
+execute, so this trades directly against resolution.
 
 ### Why this participant does not advertise RESET
 

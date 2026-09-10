@@ -24,12 +24,13 @@ What holds:
 
 What does not hold, and this is the part worth seeing:
 
-  * **The two guests do not stop at the same instant.** Each halts at a
-    translation-block boundary at or after its own deadline, and that overshoot
-    jitters independently -- it is serviced by each QEMU's main loop. So at any
-    window boundary the two are at slightly different virtual times, bounded by
-    the guard band. If a firmware sample falls inside that gap, one guest has
-    printed it and the other has not yet.
+  * **The two guests need not stop at the same instant.** Each halts at a
+    translation-block boundary at or after its own deadline, and the overshoot
+    -- the instructions retired between the deadline timer firing and the stop
+    landing -- varies independently. So the two can sit at different virtual
+    times at the same window boundary, bounded by the guard band. If a firmware
+    sample falls inside that gap, one guest has printed it and the other has
+    not yet. Measured skew here: 0 ns at a 6 ms quantum, 116 us at 4 ms.
 
 That is the distinction FastDyn's own documentation draws: guest execution is
 deterministic, observation instants are not. tempo makes the *schedule*
@@ -95,10 +96,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--guard",
         default="2ms",
-        help="guard band per guest (default: %(default)s). Larger than the "
-             "single-guest demo on purpose: two QEMU instances contend for "
-             "host CPU, the vmstop request is serviced later, and the guests "
-             "overshoot further -- about 800us with two against 300us alone.",
+        help="guard band per guest (default: %(default)s). Comfortably above "
+             "the 0-200us overshoot band measured here, with margin for the "
+             "rare outlier -- one 1.3ms overshoot was seen on a first slice "
+             "and never reproduced. A breach aborts the run rather than being "
+             "absorbed, so too small is loud rather than silently wrong.",
     )
     parser.add_argument("--names", default="a,b", help="instance names (default: %(default)s)")
     parser.add_argument("--save", metavar="DIR", default="rlc_pair_run",

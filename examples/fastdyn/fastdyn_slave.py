@@ -265,12 +265,13 @@ class FastDynSlave(ExternalParticipant):
                 f"{reached - target_ns} ns.\n"
                 "Increase guard= (and keep it well below the federation's "
                 "quantum).\n"
-                "Note that overshoot is not a fixed property of the guest: the "
-                "pause is requested from a virtual-clock timer and serviced by "
-                "QEMU's main loop, so a busy host services it later. Several "
-                "guests contending for CPU overshoot substantially more than one "
-                "does -- measured here at roughly 300 us alone against 800 us "
-                "with a second instance running."
+                "Overshoot is the instructions the guest retires between its "
+                "deadline timer firing and the stop landing at a "
+                "translation-block boundary. Measured on one machine it sits in "
+                "a 0-200 us band, insensitive to host load and to a second guest "
+                "-- but a 1.3 ms outlier was seen once, on the first slice after "
+                "resume, and never reproduced. Size the guard for the worst you "
+                "observe plus margin."
             )
 
         if self.verbose:
