@@ -349,6 +349,24 @@ same-time coupling. It is a change to
 and nothing here would need to change to take advantage of it, because
 `advance_to` already permits stopping exactly on target.
 
+[`fastdyn-request-exact-stop.md`](fastdyn-request-exact-stop.md) writes that
+up as a request to the FastDyn developers, with the measurements, the code
+path, and an acceptance test. [`budget_probe.py`](budget_probe.py) reproduces
+every number in it, using FastDyn's own `BudgetMaster` so that nothing about
+tempo is in the measurement path:
+
+```console
+$ python examples/fastdyn/budget_probe.py --slice 500us --slices 40 --verbose
+```
+
+The diagnosis it lands on is worth stating here too, because it is not what
+the jitter looks like at first: **the deadline is detected exactly, and only
+the stop is delivered late.** `budget_exhausted()` snaps `total_budget`
+forward to the time actually reached, so a late-firing timer would show up as
+`totalbudget` drifting past the sum of the grants — and it never does. The
+overshoot is entirely the instructions the guest retires between the
+virtual-clock timer firing and `qemu_system_vmstop_request()` taking effect.
+
 ### Why this participant does not advertise RESET
 
 FastDyn's budget only moves forward — no rewind, and a slice cannot be
@@ -457,5 +475,7 @@ asynchronous vmstop request.
 | `rlc_plot.py` | Save and plot a run; also a standalone replotter |
 | `rlc_slave.toml` | Slave-mode RLC config, pointing at the world-enabled plugin |
 | `fake_slave.py` | The budget protocol without QEMU, for running and testing without FastDyn |
+| `budget_probe.py` | Measures the budget interface's stop precision, via FastDyn's own client |
+| `fastdyn-request-exact-stop.md` | A written request to the FastDyn developers for an exact-stop option, with the evidence |
 | `../../tests/test_fastdyn_slave.py` | Adapter tests against the fake server |
 | `../../python/tempo/external.py` | `ExternalParticipant`, the Python participant base |
