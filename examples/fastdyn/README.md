@@ -26,6 +26,7 @@ Every command is run from the tempo checkout with the venv active.
 | Drive one real guest | `python examples/fastdyn/demo.py` *(needs a slave you started)* |
 | **Real firmware driving real physics** | `python examples/fastdyn/rlc_demo.py --exact --plot` |
 | **Two guests on one clock** | `python examples/fastdyn/rlc_pair_demo.py --exact --quantum 1ms --end 10ms --plot` |
+| **tempo owning the physics too** | `python examples/fastdyn/rlc_tempo_demo.py --plot` |
 | The same, in FastDyn's default budget mode | `python examples/fastdyn/rlc_pair_demo.py --plot` |
 | Measure the budget interface itself | `python examples/fastdyn/budget_probe.py --slice 500us --slices 40 --exact` |
 | Replot a finished run | `python examples/fastdyn/rlc_plot.py rlc_pair_run` |
@@ -203,6 +204,116 @@ that *proves* from what it *observed* is where the limits live:
 | **Guaranteed by determinism** | `icount` makes guest execution a function of the time granted, and the model is deterministic. Same granted time → same voltage. The physics is a function of virtual time, not wall time. |
 | **Observed, not guaranteed** | Zero skew. Both guests happened to stop exactly on their deadlines; they need not. Each halts at a translation-block boundary at or *after* its deadline, so they can stop at different instants — a later run at a 4 ms quantum measured 116 µs of skew. What is bounded is the guard band, not the skew within it. |
 | **Out of scope** | The two circuits are independent. Nothing couples them. |
+
+### `rlc_tempo_demo.py` — tempo owns the physics
+
+In the demos above, the circuit is an FMU *inside* FastDyn, advanced by the
+`world` plugin whenever the firmware touches a pin. tempo owns the clock, and
+therefore the physics clock transitively — but FastDyn owns the coupling.
+
+This one moves the model. There is **no world plugin at all**.
+
+```
+        tempo scheduler
+             |
+             +-- firmware : FastDyn/QEMU, granted virtual time over QMP
+             |      pin  --------------->  supply
+             |      sensor <-------------  voltage
+             +-- rlc      : a series RLC integrated by tempo
+```
+
+```console
+$ python examples/fastdyn/rlc_tempo_demo.py --plot
+```
+
+#### The channel: a mailbox in shared SRAM
+
+The other demos' pins are naked stubs whose entry addresses FastDyn binds to
+world virtuals, so their values live in registers — unreachable from outside
+QEMU. This demo uses different firmware
+([`firmware/rlc_mailbox/`](firmware/rlc_mailbox/)) that writes the pin level
+and reads the sensor value from a struct at guest `0x20040000`. The RAM region
+is `backend = "file"` with `share = true`, so QEMU maps it `MAP_SHARED` and
+this process maps the same file and sees the guest's writes directly.
+
+**No locking is involved**, and that is a property of slave mode rather than
+luck: the guest only runs when tempo has granted it virtual time, and tempo
+only touches the mailbox once it has stopped. The two never execute at the same
+moment.
+
+Build the firmware once:
+
+```bash
+PATH=/data/arm-gnu-toolchain-13.3.rel1-x86_64-arm-none-eabi/bin:$PATH \
+    examples/fastdyn/firmware/rlc_mailbox/build.sh
+```
+
+#### The loop is closed
+
+```
+window    tempo now     pin   capacitor        guest   firmware samples
+     0        100us    3.30    0.0000 V       100000   -
+    28       2900us    3.30    0.5553 V      2900000   #0 pin=1 500 mV
+    57       5800us    3.30    1.2923 V      5800000   #1 pin=1 1247 mV
+    86       8700us    3.30    1.8499 V      8700000   #2 pin=1 1817 mV
+   115      11600us    3.30    2.2540 V     11600000   #3 pin=1 2230 mV
+
+  firmware: 120 slices, guard 0 ns (exact stops), 0 window(s) too narrow
+  firmware: mailbox live, pin=1, last sensor write 2289 mV, 117 writes
+  rlc: 1200 integration steps to 12000000 ns, vc=2.3001 V, i=0.1127 A
+```
+
+Every link is doing something: the firmware drove the pin, tempo's model
+integrated it, tempo wrote the capacitor voltage back into guest memory, and
+the firmware read it. "mailbox live" means the firmware stamped its magic word,
+which confirms both that it booted and that its linker script and the adapter
+agree on the address.
+
+#### What changes by moving the model
+
+**The coupling becomes explicit and delayed.** Each hop is a compiled tempo
+connection with a delay, so the firmware reads a capacitor voltage a window or
+two old; FastDyn's advance-on-access is implicitly instantaneous instead. The
+demo measures the difference against a recorded FastDyn-owned run:
+
+```
+        time    tempo-owned   FastDyn-owned    difference
+     4803824       1.0572 V        1.1061 V        4.89e-02 V
+     9607648       1.9897 V        2.0198 V        3.02e-02 V
+```
+
+The tempo-owned curve sits *below*, because its model sees the supply one delay
+late and is shifted right. The residual scales linearly with the delay, which
+is what identifies it as the delay rather than a model disagreement:
+
+| coupling delay | offset at 9.6 ms |
+| --- | --- |
+| 400 µs | 121 mV |
+| 200 µs | 59 mV |
+| 100 µs | 29 mV |
+| 50 µs | 15 mV |
+| 25 µs | 7 mV |
+| 0 (extrapolated) | 2.0189 V, against the FMU's 2.0198 V |
+
+So the two models agree to about 1 mV once the delay is removed, and
+`--quantum` controls it. They were also compared directly: RK4 against 100 rows
+of a recorded `rlc_trace.csv` agrees to 2.3 × 10⁻⁴ V — the difference being
+that `RlcModel` substeps at 10 µs while the bundled FMU takes one step per
+100 µs call.
+
+**The physics becomes schedulable.** The circuit is a participant with its own
+logical time, capabilities and trace. It advertises `RESET` and
+`SAME_TIME_ITER` — the latter honestly, since neither output depends
+instantaneously on the supply, so a zero-delay connection into it settles in
+one microstep. And a *second* firmware could be connected to the same circuit,
+which the private-FMU arrangement structurally cannot do.
+
+**The model is Python**, which for an in-process participant is normally the
+wrong answer. It is defensible here because it is advanced once per window in a
+federation whose other participant costs seconds of wall time per virtual
+millisecond. A model that mattered for throughput belongs in C.
+
+---
 
 ---
 
@@ -559,12 +670,13 @@ long run does not trigger it; a small window does.
 
 ## Limits
 
-**No coupling between guests.** Each FastDyn owns its own FMU, so the pair demo
-demonstrates *synchronization*, not *interaction*. Two firmwares meeting in one
-shared physical model needs tempo to own the physics rather than each FastDyn
-owning a private copy — otherwise there is no shared state for them to meet in.
-That is the next real step, and it is what the design document's motivating
-configuration actually asks for.
+**No coupling between guests yet — but the obstacle is gone.** The pair demo
+gives each FastDyn its own FMU, so it demonstrates *synchronization*, not
+*interaction*. What was missing was a model tempo owned, and
+[`rlc_tempo_demo.py`](rlc_tempo_demo.py) now provides one. Connecting a second
+mailbox firmware to the same `RlcModel` is the remaining step, and it is
+federation wiring rather than new mechanism — which is what the design
+document's motivating configuration actually asks for.
 
 **Wall time is the binding constraint.** tempo's scheduler is single-threaded:
 within a window it advances participants one after another, in the compiled
@@ -591,7 +703,13 @@ asynchronous vmstop request.
 | `rlc_demo.py` | One guest, real firmware and real physics |
 | `rlc_pair_demo.py` | Two guests on one clock, with skew and physics comparison |
 | `rlc_plot.py` | Save and plot a run; also a standalone replotter |
+| `rlc_tempo_demo.py` | tempo owning the clock, the model and the coupling |
+| `rlc_model.py` | A series RLC as a tempo participant, RK4 with internal substeps |
+| `mailbox.py` | The shared-SRAM mailbox, mapped from the guest's RAM file |
+| `fastdyn_mailbox.py` | `FastDynSlave` plus the mailbox data path |
+| `firmware/rlc_mailbox/` | Firmware that exchanges through the mailbox, and its build script |
 | `rlc_slave.toml` | Slave-mode RLC config, pointing at the world-enabled plugin |
+| `rlc_tempo_slave.toml` | Slave-mode config with no world plugin, for the tempo-owned demo |
 | `fake_slave.py` | The budget protocol without QEMU, for running and testing without FastDyn |
 | `budget_probe.py` | Measures the budget interface's stop precision, via FastDyn's own client |
 | `fastdyn-request-exact-stop.md` | The request to the FastDyn developers for an exact-stop option, with the evidence |

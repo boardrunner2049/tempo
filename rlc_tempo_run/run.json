@@ -1,0 +1,12 @@
+{
+  "demo": "rlc_tempo_owned",
+  "instances": [
+    "rlc"
+  ],
+  "end_time_ns": 12000000,
+  "quantum_ns": 100000,
+  "guard_ns": 0,
+  "exact": true,
+  "logical_time_reached_ns": 12000000,
+  "owner_of_physics": "tempo"
+}

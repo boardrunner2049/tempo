@@ -1,0 +1,70 @@
+# ============================================================================
+# A FastDyn guest whose physical environment lives in tempo.
+#
+# Compare with rlc_slave.toml, which uses FastDyn's `world` plugin: there the
+# RLC circuit is an FMU inside FastDyn, advanced on access. Here there is **no
+# world plugin at all**. The firmware exchanges values through a mailbox in
+# SRAM, the RAM region is file-backed and shared, and tempo maps the same file
+# and owns the model.
+#
+#   cd /path/to/fastdyn
+#   ./fastdyn-env/bin/fastdyn run \
+#       -c /path/to/tempo/examples/fastdyn/rlc_tempo_slave.toml \
+#       -o fastdyn_work_tempo_owned
+#
+# Or let the demo do it:  python examples/fastdyn/rlc_tempo_demo.py
+# ============================================================================
+
+[Machine]
+platform = "generic-cortexm"
+qemu_path = "qemu/build/qemu-system-arm"
+display = "none"
+monitor_port = 0
+qmp_socket = "/tmp/tempo-owned-rlc.qmp"
+# tempo owns the clock from the first instruction.
+stop_on_start = true
+# Halt precisely on each deadline. Without this the guest overshoots by
+# ~150 us, which a guard band absorbs at the cost of resolution.
+exact_budget_stop = true
+log_options = "none"
+# Zero the RAM image at start, so the mailbox begins clean.
+reset_memory_files = true
+semihosting = true
+semihosting_config = "enable=on,target=native"
+icount = { shift = 5, sleep = false, align = false }
+
+[Device]
+[Device.Models]
+
+# ---------------------------------------------------------------------------
+# The channel.
+#
+# `backend = "file"` with `share = true` is what makes this work: QEMU maps
+# the region MAP_SHARED, so a process outside QEMU that maps the same file
+# sees the guest's writes. The firmware's mailbox sits at guest 0x20040000,
+# which is file offset 0x40000 -- past the 192K the firmware's linker script
+# uses, and inside the 8M declared here.
+# ---------------------------------------------------------------------------
+
+[Memory.main]
+id = "ram0"
+base_address = "0x20000000"
+memory_size = "8M"
+memory_type = "SRAM"
+backend = "file"
+memory_file = "/tmp/tempo-owned-rlc.ram"
+share = true
+
+[CPU]
+[[CPU.cpu0]]
+arch = "arm"
+machine = "cortexm"
+cpu = "cortex-m3"
+# Built by examples/fastdyn/firmware/rlc_mailbox/build.sh. The path assumes
+# tempo and fastdyn are siblings; the demo rewrites it to an absolute path, so
+# only a by-hand run depends on the layout.
+binary = "../tempo/examples/fastdyn/binaries/rlc_mailbox.elf"
+# No world plugin is used here. build-world/ is named for how it was
+# configured, and is simply the build that carries exact_budget_stop.
+plugin_library = "build-world/libfastdyn.so"
+init_nsvtor = "0x08000000"

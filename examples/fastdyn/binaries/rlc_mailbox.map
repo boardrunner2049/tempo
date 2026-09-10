@@ -1,0 +1,119 @@
+
+Discarded input sections
+
+ .group         0x00000000        0xc /tmp/cc8uxkEC.o
+ .group         0x00000000        0xc /tmp/cc8uxkEC.o
+ .text          0x00000000        0x0 /tmp/cc8uxkEC.o
+ .data          0x00000000        0x0 /tmp/cc8uxkEC.o
+ .bss           0x00000000        0x0 /tmp/cc8uxkEC.o
+
+Memory Configuration
+
+Name             Origin             Length             Attributes
+FLASH            0x08000000         0x00100000         xr
+RAM              0x20000000         0x00030000         xrw
+*default*        0x00000000         0xffffffff
+
+Linker script and memory map
+
+LOAD /tmp/cc8uxkEC.o
+                0x20030000                        _estack = (ORIGIN (RAM) + LENGTH (RAM))
+
+.isr_vector     0x08000000        0x8
+ *(.isr_vector)
+ .isr_vector    0x08000000        0x8 /tmp/cc8uxkEC.o
+
+.text           0x08000008      0x21c
+ *(.text*)
+ .text.u32_to_dec
+                0x08000008       0x70 /tmp/cc8uxkEC.o
+ .text.main     0x08000078       0xe0 /tmp/cc8uxkEC.o
+                0x08000078                main
+ .text.Reset_Handler
+                0x08000158       0x60 /tmp/cc8uxkEC.o
+                0x08000158                Reset_Handler
+ *(.rodata*)
+ .rodata.main.str1.4
+                0x080001b8       0x6c /tmp/cc8uxkEC.o
+                0x08000224                        _sidata = LOADADDR (.data)
+
+.glue_7         0x08000224        0x0
+ .glue_7        0x08000224        0x0 linker stubs
+
+.glue_7t        0x08000224        0x0
+ .glue_7t       0x08000224        0x0 linker stubs
+
+.vfp11_veneer   0x08000224        0x0
+ .vfp11_veneer  0x08000224        0x0 linker stubs
+
+.v4_bx          0x08000224        0x0
+ .v4_bx         0x08000224        0x0 linker stubs
+
+.iplt           0x08000224        0x0
+ .iplt          0x08000224        0x0 /tmp/cc8uxkEC.o
+
+.rel.dyn        0x08000224        0x0
+ .rel.iplt      0x08000224        0x0 /tmp/cc8uxkEC.o
+
+.data           0x20000000        0x0 load address 0x08000224
+                0x20000000                        _sdata = .
+ *(.data*)
+                0x20000000                        . = ALIGN (0x4)
+                0x20000000                        _edata = .
+
+.igot.plt       0x20000000        0x0 load address 0x08000224
+ .igot.plt      0x20000000        0x0 /tmp/cc8uxkEC.o
+
+.bss            0x20000000        0x0 load address 0x08000224
+                0x20000000                        _sbss = .
+ *(.bss*)
+ *(COMMON)
+                0x20000000                        . = ALIGN (0x4)
+                0x20000000                        _ebss = .
+LOAD /data/arm-gnu-toolchain-13.3.rel1-x86_64-arm-none-eabi/bin/../lib/gcc/arm-none-eabi/13.3.1/thumb/v7-m/nofp/libgcc.a
+OUTPUT(/home/faculty/abk6349/data/tempo/examples/fastdyn/firmware/rlc_mailbox/../../binaries/rlc_mailbox.elf elf32-littlearm)
+LOAD linker stubs
+
+.debug_info     0x00000000      0x4de
+ .debug_info    0x00000000      0x4de /tmp/cc8uxkEC.o
+
+.debug_abbrev   0x00000000      0x274
+ .debug_abbrev  0x00000000      0x274 /tmp/cc8uxkEC.o
+
+.debug_loclists
+                0x00000000      0x331
+ .debug_loclists
+                0x00000000      0x331 /tmp/cc8uxkEC.o
+
+.debug_aranges  0x00000000       0x30
+ .debug_aranges
+                0x00000000       0x30 /tmp/cc8uxkEC.o
+
+.debug_rnglists
+                0x00000000       0x7b
+ .debug_rnglists
+                0x00000000       0x7b /tmp/cc8uxkEC.o
+
+.debug_macro    0x00000000      0xe50
+ .debug_macro   0x00000000       0x48 /tmp/cc8uxkEC.o
+ .debug_macro   0x00000048      0xaba /tmp/cc8uxkEC.o
+ .debug_macro   0x00000b02      0x34e /tmp/cc8uxkEC.o
+
+.debug_line     0x00000000      0x3d7
+ .debug_line    0x00000000      0x3d7 /tmp/cc8uxkEC.o
+
+.debug_str      0x00000000     0x38f0
+ .debug_str     0x00000000     0x38f0 /tmp/cc8uxkEC.o
+                               0x3a66 (size before relaxing)
+
+.comment        0x00000000       0x45
+ .comment       0x00000000       0x45 /tmp/cc8uxkEC.o
+                                 0x46 (size before relaxing)
+
+.ARM.attributes
+                0x00000000       0x2d
+ .ARM.attributes
+                0x00000000       0x2d /tmp/cc8uxkEC.o
+
+.debug_frame    0x00000000       0x78
+ .debug_frame   0x00000000       0x78 /tmp/cc8uxkEC.o

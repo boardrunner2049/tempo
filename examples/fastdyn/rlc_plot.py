@@ -58,8 +58,14 @@ def save_run(
         writer.writerows(samples)
 
     for name, path in traces.items():
-        if path and Path(path).is_file():
-            shutil.copyfile(path, out / f"world_{name}.csv")
+        if not path or not Path(path).is_file():
+            continue
+        destination = out / f"world_{name}.csv"
+        # A caller that already wrote its trace into the run directory hands
+        # us the same path we would copy to; that is fine, not an error.
+        if Path(path).resolve() == destination.resolve():
+            continue
+        shutil.copyfile(path, destination)
 
     return out
 
@@ -141,10 +147,14 @@ def plot_run(run_dir: "str | Path", out_path: "str | Path | None" = None) -> Pat
             boundaries.append(int(row["tempo_now_ns"]) / 1e6)
         except (KeyError, ValueError):
             continue
+    # Past a few dozen windows the rules stop being information and become a
+    # grey wash, so they are drawn only when they can still be counted.
+    show_rules = 0 < len(boundaries) <= 40
     for axis in (ax_v, ax_i):
         axis.set_facecolor(SURFACE)
-        for edge in boundaries:
-            axis.axvline(edge, color="#c9c8c2", linewidth=0.9, zorder=1)
+        if show_rules:
+            for edge in boundaries:
+                axis.axvline(edge, color="#c9c8c2", linewidth=0.9, zorder=1)
         axis.grid(axis="y", color=RULE, linewidth=0.6, zorder=0)
         axis.set_axisbelow(True)
         for side in ("top", "right"):
@@ -214,7 +224,9 @@ def plot_run(run_dir: "str | Path", out_path: "str | Path | None" = None) -> Pat
     guard_ns = meta.get("guard_ns")
     quantum_ns = meta.get("quantum_ns")
     title = "RLC circuit under tempo's clock"
-    if len(names) > 1:
+    if meta.get("owner_of_physics") == "tempo":
+        title = "RLC circuit owned by tempo: clock, model and coupling"
+    elif len(names) > 1:
         title = f"{len(names)} RLC guests on one tempo clock"
     ax_v.set_title(title, color=INK, fontsize=13, pad=26, loc="left")
 
@@ -239,7 +251,10 @@ def plot_run(run_dir: "str | Path", out_path: "str | Path | None" = None) -> Pat
     ax_v.set_ylabel("capacitor (V)", color=INK_MUTED, fontsize=10)
     ax_i.set_ylabel("current (A)", color=INK_MUTED, fontsize=10)
     ax_i.set_xlabel(
-        "logical time (ms) — vertical rules are tempo's communication windows",
+        "logical time (ms) — vertical rules are tempo's communication windows"
+        if show_rules
+        else f"logical time (ms) — {len(boundaries)} communication windows, "
+             "too many to draw",
         color=INK_MUTED, fontsize=10,
     )
 
