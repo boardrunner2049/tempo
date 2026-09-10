@@ -35,9 +35,10 @@ Status: **phases 1 and 2 are implemented** — the core scheduler and the
 federation compiler, tested against synthetic participants. One real simulator
 is driven end to end: [`examples/fastdyn/`](examples/fastdyn/) schedules a
 FastDyn/QEMU guest as a co-simulation slave over its QMP virtual-time budget,
-and in the last of those demos tempo owns the clock, the physical model **and**
-the coupling between them — firmware and circuit as two scheduled
-participants. FMI is the next adapter. See
+and in the last of those demos **two firmware instances interact through one
+physical model that tempo owns** — one actuating, one observing, with the
+causal chain recoverable from the trace. That is the configuration the design
+document opens with. FMI is the next adapter. See
 [`docs/roadmap.md`](docs/roadmap.md) for what is and is not there.
 
 ## Build
@@ -95,7 +96,10 @@ $ python examples/fastdyn/demo.py            # against a real slave
 $ python examples/fastdyn/rlc_demo.py        # real firmware + real physics
 $ python examples/fastdyn/rlc_pair_demo.py --plot   # two guests, one clock
 $ python examples/fastdyn/rlc_tempo_demo.py --plot  # tempo owns the physics too
+$ python examples/fastdyn/rlc_shared_demo.py --plot # two firmwares, one circuit
 ```
+
+![Two firmwares through one tempo-owned circuit](examples/fastdyn/rlc_shared_example.png)
 
 ![Two RLC guests on one tempo clock](examples/fastdyn/rlc_pair_example.png)
 

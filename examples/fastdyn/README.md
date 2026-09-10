@@ -27,6 +27,7 @@ Every command is run from the tempo checkout with the venv active.
 | **Real firmware driving real physics** | `python examples/fastdyn/rlc_demo.py --exact --plot` |
 | **Two guests on one clock** | `python examples/fastdyn/rlc_pair_demo.py --exact --quantum 1ms --end 10ms --plot` |
 | **tempo owning the physics too** | `python examples/fastdyn/rlc_tempo_demo.py --plot` |
+| **Two firmwares through one circuit** | `python examples/fastdyn/rlc_shared_demo.py --plot` |
 | The same, in FastDyn's default budget mode | `python examples/fastdyn/rlc_pair_demo.py --plot` |
 | Measure the budget interface itself | `python examples/fastdyn/budget_probe.py --slice 500us --slices 40 --exact` |
 | Replot a finished run | `python examples/fastdyn/rlc_plot.py rlc_pair_run` |
@@ -330,6 +331,77 @@ which the private-FMU arrangement structurally cannot do.
 wrong answer. It is defensible here because it is advanced once per window in a
 federation whose other participant costs seconds of wall time per virtual
 millisecond. A model that mattered for throughput belongs in C.
+
+---
+
+### `rlc_shared_demo.py` — two firmwares, one circuit
+
+The configuration the design document opens with:
+
+```
+    Firmware A writes an actuator command  ->  the model changes
+        ->  the sensor value changes  ->  Firmware B observes it
+```
+
+Two independent FastDyn guests, one RLC circuit, and tempo owning the clock,
+the model and the coupling:
+
+```
+        tempo scheduler
+             |
+             +-- firmware_a : drives the pin  ------>  rlc.supply
+             +-- rlc        : one series RLC, integrated by tempo
+             +-- firmware_b : reads the capacitor <--  rlc.voltage
+```
+
+```console
+$ python examples/fastdyn/rlc_shared_demo.py --plot
+```
+
+![Two firmwares through one tempo-owned circuit](rlc_shared_example.png)
+
+#### Why this is interaction, not just a shared clock
+
+`firmware_b`'s own pin is left **unconnected**. B physically cannot drive the
+circuit, so every change B reads was caused by A through the physics. The demo
+states that and shows the readings:
+
+```
+did B observe A?
+  firmware_b's pin is unconnected, so B cannot drive the circuit.
+  firmware_b read: [418, 1154, 1766, 2181]
+```
+
+[`rlc_pair_demo.py`](rlc_pair_demo.py) could not do this: there each FastDyn
+owns a private FMU, so two guests share a clock but have no shared *state* to
+meet in. Moving the model into tempo removed that obstacle.
+
+#### One command's journey, recovered from the trace
+
+```
+       200us  firmware_a   wrote     pin = 3.3000 V
+       400us  rlc          received  firmware_a.pin -> rlc.supply
+       600us  rlc          wrote     voltage = 0.0062 V
+       800us  firmware_b   received  rlc.voltage -> firmware_b.sensor
+```
+
+Four records, three participants, one logical timeline. Nothing printed this
+while it happened: each record carries a logical time, a stable participant id
+and a global sequence number, so the chain is reconstructable afterwards. The
+connection ids are resolved from the compiled plan by port path rather than
+assumed from the order they were added, so rewiring cannot silently produce a
+wrong chain.
+
+The 200 µs gaps are the connection delays. Because the coupling is explicit,
+the latency from actuation to observation is a property of the compiled plan
+rather than an accident of scheduling — the difference from advance-on-access,
+where it is whatever the firmware's access pattern happened to make it.
+
+#### What it costs
+
+tempo advances participants one after another within a window, so two guests
+plus a model cost roughly twice the wall time of one guest. `--end 18ms` runs
+long enough for A's pin to go low and for B to watch the capacitor discharge.
 
 ---
 
@@ -688,13 +760,10 @@ long run does not trigger it; a small window does.
 
 ## Limits
 
-**No coupling between guests yet — but the obstacle is gone.** The pair demo
-gives each FastDyn its own FMU, so it demonstrates *synchronization*, not
-*interaction*. What was missing was a model tempo owned, and
-[`rlc_tempo_demo.py`](rlc_tempo_demo.py) now provides one. Connecting a second
-mailbox firmware to the same `RlcModel` is the remaining step, and it is
-federation wiring rather than new mechanism — which is what the design
-document's motivating configuration actually asks for.
+**Coupling between guests works** — see
+[`rlc_shared_demo.py`](rlc_shared_demo.py). What remains on that axis is scale
+rather than mechanism: more than two guests, and something more interesting
+than a two-state circuit between them.
 
 **Wall time is the binding constraint.** tempo's scheduler is single-threaded:
 within a window it advances participants one after another, in the compiled
@@ -722,6 +791,7 @@ asynchronous vmstop request.
 | `rlc_pair_demo.py` | Two guests on one clock, with skew and physics comparison |
 | `rlc_plot.py` | Save and plot a run; also a standalone replotter |
 | `rlc_tempo_demo.py` | tempo owning the clock, the model and the coupling |
+| `rlc_shared_demo.py` | Two firmwares interacting through one tempo-owned circuit |
 | `rlc_model.py` | A series RLC as a tempo participant, RK4 with internal substeps |
 | `mailbox.py` | The shared-SRAM mailbox, mapped from the guest's RAM file |
 | `fastdyn_mailbox.py` | `FastDynSlave` plus the mailbox data path |

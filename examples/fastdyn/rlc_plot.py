@@ -21,9 +21,14 @@ import json
 import shutil
 from pathlib import Path
 
-# Validated categorical slots 1 and 2 on the light chart surface: worst
-# adjacent CVD deltaE 24.7, normal-vision 33.6, both clear of the floors.
-SERIES = ["#2a78d6", "#eb6834"]
+# Validated categorical slots 1-3 on the light chart surface. Checked with the
+# all-pairs list, because markers and lines can sit anywhere relative to each
+# other: worst CVD deltaE 9.2, worst normal-vision 24.0, both clear.
+#
+# Slot 3 (aqua) warns on contrast against the surface at 2.74:1, which the
+# relief rule covers here: every series carries a legend label and a distinct
+# marker shape, so identity is never colour alone.
+SERIES = ["#2a78d6", "#eb6834", "#1baf7a"]
 SURFACE = "#fcfcfb"
 INK = "#0b0b0b"
 INK_MUTED = "#52514e"
@@ -191,12 +196,27 @@ def plot_run(run_dir: "str | Path", out_path: "str | Path | None" = None) -> Pat
     # recovered: search the trace inside that window for the closest voltage.
     # Bounding the search to the window keeps it unambiguous even when the
     # transient is not monotonic.
-    markers = ["o", "s"]
-    for index, name in enumerate(names):
-        rows = traces[name]
+    # Which participants sampled the circuit? Read that from the samples
+    # themselves rather than from the trace names: several firmwares can share
+    # one circuit, in which case the samplers are not the traces.
+    samplers: list[str] = []
+    for row in data["samples"]:
+        who = row.get("instance")
+        if who and who not in samplers:
+            samplers.append(who)
+
+    markers = ["o", "s", "D", "^"]
+    for index, who in enumerate(samplers):
+        if who in traces:
+            rows = traces[who]
+            colour = SERIES[list(traces).index(who) % len(SERIES)]
+        else:
+            # A sampler with no trace of its own reads the shared circuit.
+            rows = next(iter(traces.values()))
+            colour = SERIES[(len(traces) + index) % len(SERIES)]
         xs, ys = [], []
         for row in data["samples"]:
-            if row.get("instance") != name:
+            if row.get("instance") != who:
                 continue
             try:
                 millivolts = int(row["millivolts"])
@@ -213,18 +233,22 @@ def plot_run(run_dir: "str | Path", out_path: "str | Path | None" = None) -> Pat
             xs.append(when / 1e6)
             ys.append(volts)
         if xs:
+            label = (
+                "firmware sample" if len(samplers) == 1
+                else f"{who} read"
+            )
             ax_v.scatter(
                 xs, ys, s=54, marker=markers[index % len(markers)],
-                facecolors="none", edgecolors=SERIES[index % len(SERIES)],
-                linewidths=1.5, zorder=6,
-                label=f"firmware sample ({name})" if len(names) > 1
-                else "firmware sample",
+                facecolors="none", edgecolors=colour,
+                linewidths=1.5, zorder=6, label=label,
             )
 
     guard_ns = meta.get("guard_ns")
     quantum_ns = meta.get("quantum_ns")
     title = "RLC circuit under tempo's clock"
-    if meta.get("owner_of_physics") == "tempo":
+    if meta.get("shared_circuit"):
+        title = "Two firmwares interacting through one tempo-owned circuit"
+    elif meta.get("owner_of_physics") == "tempo":
         title = "RLC circuit owned by tempo: clock, model and coupling"
     elif len(names) > 1:
         title = f"{len(names)} RLC guests on one tempo clock"

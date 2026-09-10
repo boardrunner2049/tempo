@@ -1,0 +1,17 @@
+{
+  "demo": "rlc_shared",
+  "instances": [
+    "rlc"
+  ],
+  "samplers": [
+    "firmware_a",
+    "firmware_b"
+  ],
+  "shared_circuit": true,
+  "owner_of_physics": "tempo",
+  "end_time_ns": 12000000,
+  "quantum_ns": 200000,
+  "guard_ns": 0,
+  "exact": true,
+  "logical_time_reached_ns": 12000000
+}

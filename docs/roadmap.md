@@ -114,22 +114,35 @@ Still missing for a real adapter:
   jitter by roughly ±150 us, so exchange instants are no tighter than the
   guard band.
 
-## Phase 7 — Multi-firmware demonstration
+## Phase 7 — Multi-firmware demonstration ✅
 
-Two firmware instances interacting through a shared physical model, with the
-result deterministic even when host scheduling changes.
+`examples/fastdyn/rlc_shared_demo.py`: two independent FastDyn guests and one
+RLC circuit that tempo owns, with A driving the pin and B reading the
+capacitor. B's own pin is left unconnected, so B physically cannot influence
+the circuit — which is what makes everything B observes attributable to A
+through the physics. Measured: B read 418, 1154, 1766, 2181 mV over 12 ms.
 
-The pieces now exist separately. `rlc_pair_demo.py` schedules two guests on one
-clock with zero skew, and `rlc_tempo_demo.py` provides a model tempo owns, which
-is the shared state two guests could meet in — the pair demo's guests each have
-a private FMU and so cannot interact. Connecting a second mailbox firmware to
-one `RlcModel` is federation wiring rather than new mechanism, and it is the
-obvious next step.
+This is the configuration the design document opens with, and it needed the
+two preceding pieces. `rlc_pair_demo.py` established that two guests hold one
+logical clock with zero skew; `rlc_tempo_demo.py` provided a model tempo owns.
+Neither alone is enough — two guests with private FMUs share a clock but have
+no shared state to meet in.
 
-What it would still need care over: tempo advances participants sequentially
-within a window, so two guests cost twice the wall time (see the demo's README
-on why overlapping them is safe but needs a split-phase `advance_to`), and the
-two firmwares would have to be given distinct mailbox files and sockets.
+The causal chain is recovered from the trace afterwards rather than printed as
+it happens, which is what phase 8 is really about:
+
+```
+   200us  firmware_a   wrote     pin = 3.3000 V
+   400us  rlc          received  firmware_a.pin -> rlc.supply
+   600us  rlc          wrote     voltage = 0.0062 V
+   800us  firmware_b   received  rlc.voltage -> firmware_b.sensor
+```
+
+What remains on this axis is scale rather than mechanism: more than two guests,
+and a model more interesting than two states. The binding cost is that tempo
+advances participants sequentially within a window, so N guests cost N times
+the wall time — see phase 4 and the split-phase `advance_to` note in the demo's
+README.
 
 ## Phase 8 — Dynamic analysis demonstration
 

@@ -13,6 +13,7 @@ Run these from the repository root, with the library built
 | [`fastdyn/rlc_demo.py`](fastdyn/rlc_demo.py) | **Real firmware, real physics.** The guest drives an RLC circuit through a GPIO pin and reads the capacitor back, with tempo owning the clock for both. Add `--plot` for a figure. |
 | [`fastdyn/rlc_pair_demo.py`](fastdyn/rlc_pair_demo.py) | **Two guests on one clock.** Do two independently emulated firmwares land on the same time axis? Measured answer, with a plot. |
 | [`fastdyn/rlc_tempo_demo.py`](fastdyn/rlc_tempo_demo.py) | **tempo owns the physics.** No FastDyn world plugin: the circuit is a tempo participant, and the firmware reaches it through a shared-memory mailbox. |
+| [`fastdyn/rlc_shared_demo.py`](fastdyn/rlc_shared_demo.py) | **Two firmwares, one circuit.** A actuates, B observes, B cannot touch the circuit. The design document's motivating configuration. |
 
 ```console
 $ python examples/motor_and_sensor.py
