@@ -18,18 +18,71 @@ logical clock.
 
 ## Quick start
 
+Every command is run from the tempo checkout with the venv active.
+
 | I want to… | Run |
 | --- | --- |
 | See it work, with nothing installed | `python examples/fastdyn/demo.py --fake` |
-| Drive one real guest | `python examples/fastdyn/demo.py` *(needs a slave running)* |
-| **Real firmware driving real physics** | `python examples/fastdyn/rlc_demo.py --plot` |
-| **Two guests on one clock** | `python examples/fastdyn/rlc_pair_demo.py --plot` |
-| Any of the above with exact stops | add `--exact` (see below — it changes the numbers a lot) |
+| Drive one real guest | `python examples/fastdyn/demo.py` *(needs a slave you started)* |
+| **Real firmware driving real physics** | `python examples/fastdyn/rlc_demo.py --exact --plot` |
+| **Two guests on one clock** | `python examples/fastdyn/rlc_pair_demo.py --exact --quantum 1ms --end 10ms --plot` |
+| The same, in FastDyn's default budget mode | `python examples/fastdyn/rlc_pair_demo.py --plot` |
+| Measure the budget interface itself | `python examples/fastdyn/budget_probe.py --slice 500us --slices 40 --exact` |
 | Replot a finished run | `python examples/fastdyn/rlc_plot.py rlc_pair_run` |
+| See every option | any of them with `--help` |
 
-The two RLC demos start their own FastDyn slaves, so they are one command.
-`demo.py` attaches to a slave you start yourself and tells you how if it
-cannot find one.
+The RLC demos and the probe start their own FastDyn slaves, so they are one
+command each. `demo.py` is the exception: it attaches to a slave you start
+yourself, and tells you how if it cannot find one.
+
+**Use `--exact` if your FastDyn has it.** It needs `exact_budget_stop`, which
+requires the QEMU patch and plugin rebuilt — see
+[Exact-stop mode](#exact-stop-mode-prefer-it-if-your-fastdyn-has-it). Without
+it the demos still work, in default mode, with a guard band. `--exact` fails
+with a message rather than silently falling back.
+
+### Choosing `--quantum` and `--end`
+
+These matter more than anything else you can pass, and the right values differ
+by mode.
+
+| | Default mode | With `--exact` |
+| --- | --- | --- |
+| Quantum floor | The guard band is subtracted from every window, so the quantum must comfortably exceed it. 6 ms against a 2 ms guard. | None. 1 ms works; 100 µs slices land exactly. |
+| Guard | `--guard 2ms` for two guests, `1ms` for one. Sized for the tail, not the median. | Zero, automatically. |
+| End of run | The last `guard` is not executable, so the guest stops short of `--end`. | Reaches `--end` exactly. |
+
+**`--end` is what costs wall time.** The demo firmware busy-waits and `icount`
+charges virtual time per instruction, so a virtual millisecond costs seconds of
+host time — and tempo advances participants one after another, so two guests
+cost roughly twice one. Rough budget on this machine:
+
+| Configuration | Virtual time | Wall time |
+| --- | --- | --- |
+| `rlc_demo.py --end 12ms` | 12 ms, 1 guest | 2–3 min |
+| `rlc_pair_demo.py --exact --end 10ms` | 10 ms, 2 guests | 4–6 min |
+| `demo.py --fake` | 20 ms, no QEMU | under a second |
+
+Iterate with `demo.py --fake`, which exercises the same adapter and guard-band
+logic against a fake budget server, and only reach for a real guest when you
+need real physics.
+
+### What to look for in the output
+
+For the two-guest run, three things answer "are they on the same time axis?":
+
+```
+window     tempo now        guest a        guest b       skew
+     0           1ms        1000000        1000000          0     <- skew
+     ...
+  worst skew between guests: 0 ns                                 <- summary
+          time         V(a)         V(b)    difference
+        960764     0.1005 V     0.1005 V    0.00e+00 V            <- physics
+```
+
+and the demo closes with an explicit "what this run does and does not
+establish" section, because zero skew in `--exact` is a guarantee while zero
+skew in default mode is only an observation.
 
 ### Setup
 

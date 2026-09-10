@@ -221,7 +221,9 @@ def plot_run(run_dir: "str | Path", out_path: "str | Path | None" = None) -> Pat
     subtitle_bits = []
     if quantum_ns:
         subtitle_bits.append(f"quantum {quantum_ns / 1e6:g} ms")
-    if guard_ns:
+    if meta.get("exact"):
+        subtitle_bits.append("exact stops, no guard band")
+    elif guard_ns:
         subtitle_bits.append(f"guard {guard_ns / 1e6:g} ms")
     if meta.get("worst_skew_ns") is not None:
         subtitle_bits.append(f"worst skew {meta['worst_skew_ns']} ns")

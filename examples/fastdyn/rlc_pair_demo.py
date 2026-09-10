@@ -284,7 +284,10 @@ def main(argv: list[str] | None = None) -> int:
                 "instances": names,
                 "end_time_ns": tempo.parse_duration(args.end),
                 "quantum_ns": tempo.parse_duration(args.quantum),
-                "guard_ns": tempo.parse_duration(args.guard),
+                # The *effective* guard, which exact mode drives to zero --
+                # not whatever --guard defaulted to.
+                "guard_ns": guests[0].guard if guests else 0,
+                "exact": bool(args.exact),
                 "worst_skew_ns": max_skew,
                 "worst_voltage_difference": worst_difference,
                 "logical_time_reached_ns": logical_reached,

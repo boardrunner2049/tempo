@@ -366,7 +366,8 @@ def main(argv: list[str] | None = None) -> int:
                 "instances": ["rlc"],
                 "end_time_ns": tempo.parse_duration(args.end),
                 "quantum_ns": tempo.parse_duration(args.quantum),
-                "guard_ns": tempo.parse_duration(args.guard),
+                "guard_ns": firmware.guard,
+                "exact": bool(args.exact),
                 "logical_time_reached_ns": logical_reached,
                 "guests": {
                     "rlc": {
