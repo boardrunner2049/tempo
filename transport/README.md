@@ -173,10 +173,7 @@ Provisional flags/trial IDs are rejected, not interpreted as committed work.
 Pack copies data. An unpacked event's byte pointer borrows its frame's lifetime;
 retain or copy the frame/data before handing it to a longer-lived service.
 Unpack zeroes its output on error. No payload decoder authorizes a grant,
-applies a bound, deduplicates input, or checks a model ID against a plan. Those
-are coordinator/worker state-machine duties. Batched effects, registration,
-initialization and failure-message payloads remain to be added; their envelope
-categories alone are not implemented worker support.
+applies a bound, deduplicates input, or checks a model ID against a plan. Those are coordinator/worker state-machine duties. Batched effects, registration, initialization and failure payloads are implemented by the worker wire/session profiles described below; an envelope category alone never authorizes participant execution.
 
 The `wire_records` test uses byte-fragmented encode/decode for all these schemas,
 checks exact time/microstep and identity preservation, scalar bit patterns and
@@ -258,8 +255,7 @@ before recording it with `authorize`, and validate/apply a ready result before
 calling `accept`.
 
 The current operation-stream profile starts its sequence at 1 and accepts
-TIME_REQUEST, EVENT, OUTPUT_BATCH and REACHED. Registration, initialization and other control
-state machines are not yet integrated with this ledger. One request is active
+TIME_REQUEST, EVENT, OUTPUT_BATCH and REACHED. Registration, initialization and other control states are owned by the session/process bridge below; the ledger accounts their validated sequence coverage. One request is active
 at a time; IDs increase after acceptance. A pending request cannot authorize
 work until its preceding frame prefix is registered. An effect must follow its
 request and precede the completion in original stream order. Reached tags must
@@ -390,7 +386,7 @@ equal occurrences, empty batches, malformed final records, length/count limits,
 nonfinite data and completion arriving before a batch. The native worker timing
 test now encodes/decodes its captured effects before authority registration and
 still checks all three delays in both registration orders. This is wire-format
-and local-authority evidence; a full distributed simulator run is not yet claimed.
+and local-authority evidence; the separate `process` test below supplies the full distributed simulator evidence.
 
 ### Native worker session (preconfigured profile 2)
 
@@ -522,6 +518,4 @@ old-epoch frames are discarded. The transport uses 3–11-byte IO budgets and
 deterministic broker delays. A worker exiting in an advance fails the authority;
 every child is reaped. Only loopback TCP on one Linux host has been tested.
 
-Deployment TOML/CLI integration, automatic remote provisioning and multi-host
-measurements remain delivery work. This evidence does not enable distributed
-numerical iteration or distributed Time Warp.
+The [V2 TOML/CLI deployment](../docs/runtime_configuration.md) now launches/reaps configured reference workers and independent broker trees (`examples/runtime/process.toml`). Native blocking session/broker entry points execute all protocol loops; Python only provisions local processes. Automatic cross-host provisioning and two-host measurements are unavailable. This evidence does not enable distributed numerical iteration or distributed Time Warp.

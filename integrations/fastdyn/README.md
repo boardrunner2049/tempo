@@ -1,8 +1,8 @@
 # FastDyn-owned native integration
 
-Apply the four numbered patches in `patches/` to FastDyn base
+Apply the five numbered patches in `patches/` to FastDyn base
 `dd2205ca74d04f9de52aa25f97e23651fa279a24` with `git am`. They reproduce FastDyn
-branch `tempo-native-adapter`, commits `743b726`, `b7122d8`, `fd93393` and `7f6d240`. The adapter source
+branch `tempo-native-adapter`, commits `743b726`, `b7122d8`, `fd93393`, `7f6d240` and `a6a21d6`. The adapter source
 belongs to FastDyn; these are delivery patches, not a second adapter in Tempo.
 FastDyn's resulting `docs/TempoNative.md` supplies complete build, firmware,
 configuration-template, launch and test commands. Its optional Meson target
@@ -81,3 +81,10 @@ outside initialization. [Repeated measurements](../../docs/benchmarks.md) includ
 raw output and binary/firmware hashes for both modes. Native protocol/plugin
 tests now include the budget mode (18 cases). The measured ranges overlap; no
 speedup or general sub-5% overhead guarantee is claimed.
+
+
+The fifth patch moves baseline output formatting outside the measured loop.
+The measurement script selects the current Tempo shared library with
+`LD_LIBRARY_PATH` and records its hash; `TEMPO_LIB` alone cannot change a C
+executable's SDK runtime path. Final full FastDyn units passed 370 tests with
+21 skips; the final probe was rechecked in all 18 native/plugin cases.

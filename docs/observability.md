@@ -40,9 +40,29 @@ that made integrating with it worthwhile in the first place.
 In a trace, `tempo-trace dump` marks these `[obs]` and `[sync]`, and in Python
 `Event.synchronizing` tells them apart.
 
-## The event record
+## V2 diagnostics and committed records
 
-One fixed-size 48-byte record, for everything:
+The versioned runtime has two views. `tempo_runtime_observations` returns bounded
+structured diagnostic records (kind, participant, logical tag, instance/trial
+and value). Request, grant, reached, bound, trial, rollback, cancellation and GVT
+operations emit their own kinds. Dropped diagnostics are counted explicitly.
+`tempo_runtime_committed_event` returns owned accepted message records, including
+source/destination ports, production/receive tags, full semantic key, causal
+identity and typed payload. Time Warp releases these only below GVT; numerical
+trials keep candidate effects private until acceptance by every enclosing scope.
+
+The V2 Python trace JSON separates `diagnostics` and `committed`. Committed
+records normalize transmission IDs and use stable ordering identities and
+causal record references, permitting flat/nested and dispatch-order comparisons.
+Transport epoch/sequence diagnostics remain implementation details and are not
+used as semantic order. See [runtime API](runtime_api.md), [model results](results.md)
+and [transport](../transport/README.md). Enabling observation does not authorize
+progress or force an adapter stop. Trace-on/off/reset comparisons are acceptance
+checks; [measurements](benchmarks.md) include observed buffer loss.
+
+## The legacy event record
+
+The legacy trace format uses a fixed-size 48-byte diagnostic record:
 
 ```c
 struct tempo_event_header {

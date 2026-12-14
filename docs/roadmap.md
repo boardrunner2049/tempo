@@ -9,7 +9,8 @@ loopback multi-worker and broker-hierarchy evidence; the V2 configuration layer 
 loopback deployment has been tested; multi-host measurements are unavailable. The local Time Warp event profile
 now demonstrates rollback/cancellation/GVT and provisional model outcomes;
 real FMI/FastDyn profiles and public external-policy builds have executable
-evidence. Final acceptance/support audit and delivery measurements remain required; they are not excluded from scope.
+evidence. The [acceptance map](acceptance.md), [support matrix](support_matrix.md) and
+[raw measurements](benchmarks.md) document the delivery evidence.
 
 The phase descriptions below preserve the earlier project history. Historical
 Python-driven FastDyn demonstrations are not evidence for the assignment's

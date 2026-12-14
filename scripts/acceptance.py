@@ -44,15 +44,17 @@ if not any(t['name'] == 'python' for t in tests):
     raise RuntimeError('Meson selected a Python without cffi/pytest; use the development virtual environment')
 run([meson,'compile','-C',build])
 run([meson,'test','-C',build,'--print-errorlogs'])
+adapter_env = dict(os.environ, TEMPO_LIB=str(build/'libtempo.so'),
+                   LD_LIBRARY_PATH=str(build) + os.pathsep + os.environ.get('LD_LIBRARY_PATH', ''))
 if a.fastdyn:
     # Installed Tempo SDK/json-c must be visible through PKG_CONFIG_PATH.
     run(['pkg-config', '--exists', 'tempo', 'json-c'])
     run([a.fastdyn_python, '-c', 'import pytest, tempo.native, fastdyn'])
     run([a.fastdyn_python,'-m','pytest','-q',a.fastdyn.resolve()/'tests/unit/test_tempo_native.py'],
-        env=dict(os.environ, TEMPO_LIB=str(build/'libtempo.so')))
+        env=adapter_env)
 if a.fastdyn_config:
     with tempfile.TemporaryDirectory(prefix='tempo-acceptance-') as temporary:
         run([a.fastdyn_python,a.fastdyn.resolve()/'adapters/tempo/smoke.py',
              '--config',a.fastdyn_config.resolve(),'--probe',a.fastdyn_probe.resolve(),
-             '--work-dir',Path(temporary)/'live','--mode','runtime'])
+             '--work-dir',Path(temporary)/'live','--mode','runtime'], env=adapter_env)
 print('Acceptance passed. Optional external jobs run only when explicitly supplied; see docs/acceptance.md.')

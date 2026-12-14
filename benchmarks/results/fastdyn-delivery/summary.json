@@ -1,0 +1,13 @@
+{
+  "budget": {
+    "median": 0.009313615,
+    "minimum": 0.008434233,
+    "maximum": 0.010284482
+  },
+  "runtime": {
+    "median": 0.009826277,
+    "minimum": 0.009244439,
+    "maximum": 0.010976619
+  },
+  "runtime_to_budget_ratio": 1.0550443624736474
+}

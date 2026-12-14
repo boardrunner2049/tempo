@@ -86,9 +86,7 @@ periodic and conservative-clock services cannot both own one runtime.
 No claim of complete composition restoration follows from leaf snapshots:
 periodic director state, frozen views and its pending ticks must also be saved
 before a future composite can advertise that contract. The current periodic
-policy runs irreversibly and allocates no such snapshots. Native public setup
-and CFFI declarations exist; high-level TOML/Python policy selection remains
-part of the configuration-delivery work.
+policy runs irreversibly and allocates no such snapshots. Native public setup and [V2 TOML/Python selection](runtime_configuration.md) are supported; `examples/runtime/periodic.toml` is runnable.
 
 ## Run the example and tests
 

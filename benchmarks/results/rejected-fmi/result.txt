@@ -1,0 +1,9 @@
+Exploratory input: config.json
+External Reference-FMUs v0.0.39, c8d4e6d90fa14be49d7622badf30e38eebea5e0a,
+Dahlquist built at /tmp/tempo-reference-fmus-build/temp/Dahlquist.
+The native adapter reports actual lastSuccessfulTime; with requested h=0.05 s
+and the FMU's fixed 0.1 s internal solver, no positive interval was completed.
+Observed run result (not accepted as a successful benchmark):
+  tempo.errors.TempoError: <dict>: run: numerical policy: early boundary requires supported hybrid event recovery
+Successful 0.1 s stepping and separate short-return fixture evidence are in the
+runtime-delivery data and normal FMI tests. No timestamp was rounded to target.

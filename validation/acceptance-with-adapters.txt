@@ -1,0 +1,136 @@
++ git rev-parse HEAD
+e00cdf0a4fd58e74de5e93a97dbb1de483d33ff4
++ /data/tempo/.venv/bin/meson --version
+1.12.0
+3.12.3 (main, Nov 25 2026, 18:13:16) [GCC 13.3.0]
++ /data/tempo/.venv/bin/meson setup /tmp/tempo-delivery-clean /data/tempo --buildtype=debugoptimized -Dfmi=auto -Dfmi_reference=/tmp/tempo-reference-fmus-build/temp/Dahlquist --reconfigure
+Cleaning... 0 files.
+The Meson build system
+Version: 1.12.0
+Source dir: /data/tempo
+Build dir: /tmp/tempo-delivery-clean
+Build type: native build
+Project name: tempo
+Project version: 0.1.0
+C compiler for the host machine: /usr/bin/ccache cc (gcc 9.5.0 "cc (Ubuntu 9.5.0-6ubuntu2.1) 9.5.0")
+C linker for the host machine: cc ld.bfd 2.42
+Host machine cpu family: x86_64
+Host machine cpu: x86_64
+Library m found: YES
+Compiler for C supports arguments -Wno-unused-parameter: YES (cached)
+Compiler for C supports arguments -Wstrict-prototypes: YES (cached)
+Compiler for C supports arguments -Wmissing-prototypes: YES (cached)
+Compiler for C supports arguments -Wshadow: YES (cached)
+Compiler for C supports arguments -Wpointer-arith: YES (cached)
+Compiler for C supports arguments -Wwrite-strings: YES (cached)
+Compiler for C supports arguments -Wvla: YES (cached)
+Compiler for C supports arguments -fvisibility=hidden: YES (cached)
+Found pkg-config: YES (/usr/bin/pkg-config) 1.8.1
+Dependency libxml-2.0 for host machine found: YES 2.9.14 (cached)
+Library dl found: YES
+Program python3 found: YES (/data/tempo/.venv/bin/python3)
+Program meson found: YES
+Build targets in project: 42
+
+tempo 0.1.0
+
+  tempo
+    C compiler   : gcc 9.5.0
+    C standard   : c11
+    build type   : debugoptimized
+    library      : shared
+
+  User defined options
+    buildtype    : debugoptimized
+    fmi          : auto
+    fmi_reference: /tmp/tempo-reference-fmus-build/temp/Dahlquist
+
+Found ninja-1.13.2.git.kitware.jobserver-pipe-1 at /data/tempo/.venv/bin/ninja
++ /data/tempo/.venv/bin/meson compile -C /tmp/tempo-delivery-clean
+ninja: Entering directory `/tmp/tempo-delivery-clean'
+ninja: no work to do.
+INFO: autodetecting backend as ninja
+INFO: calculating backend command to run: /data/tempo/.venv/bin/ninja -C /tmp/tempo-delivery-clean
++ /data/tempo/.venv/bin/meson test -C /tmp/tempo-delivery-clean --print-errorlogs
+ninja: Entering directory `/tmp/tempo-delivery-clean'
+ninja: no work to do.
+ 1/54 tempo:time                                     OK               0.07s
+ 2/54 tempo:trace                                    OK               0.07s
+ 3/54 tempo:compile                                  OK               0.07s
+ 4/54 tempo:graph                                    OK               0.07s
+ 5/54 tempo:scheduler                                OK               0.06s
+ 6/54 tempo:causality                                OK               0.06s
+ 7/54 tempo:runtime                                  OK               0.06s
+ 8/54 tempo:coordination                             OK               0.06s
+ 9/54 tempo:numerical                                OK               0.05s
+10/54 tempo:periodic                                 OK               0.05s
+11/54 tempo:hybrid                                   OK               0.05s
+12/54 tempo:limits                                   OK               0.05s
+13/54 tempo:scopes                                   OK               0.05s
+14/54 tempo:composition                              OK               0.05s
+15/54 tempo:ingress                                  OK               0.04s
+16/54 tempo:event_composition                        OK               0.04s
+17/54 tempo:wire                                     OK               0.04s
+18/54 tempo:wire_records                             OK               0.04s
+19/54 tempo:request_ledger                           OK               0.04s
+20/54 tempo:worker                                   OK               0.03s
+21/54 tempo:worker_wire                              OK               0.03s
+22/54 tempo:speculation                              OK               0.02s
+23/54 tempo:timewarp                                 OK               0.02s
+24/54 tempo:results                                  OK               0.02s
+25/54 tempo:fmi                                      OK               0.02s
+26/54 tempo:worker_session                           OK               0.24s
+27/54 tempo:broker                                   OK               0.75s
+28/54 tempo:process                                  OK              12.60s
+29/54 tempo:python                                   OK              43.50s
+30/54 tempo:external_policy_installed                OK               0.32s
+31/54 tempo:native_events_example                    OK               0.06s
+32/54 tempo:native_conservative_example              OK               0.06s
+33/54 tempo:native_jacobi_example                    OK               0.06s
+34/54 tempo:native_gauss_seidel_example              OK               0.05s
+35/54 tempo:native_iterative_jacobi_example          OK               0.05s
+36/54 tempo:native_iterative_gauss_seidel_example    OK               0.05s
+37/54 tempo:native_adaptive_example                  OK               0.05s
+38/54 tempo:native_adaptive_iterative_example        OK               0.05s
+39/54 tempo:native_periodic_example                  OK               0.04s
+40/54 tempo:native_hybrid_example                    OK               0.04s
+41/54 tempo:native_adaptive_hybrid_example           OK               0.04s
+42/54 tempo:native_nested_hybrid_example             OK               0.04s
+43/54 tempo:native_nested_adaptive_hybrid_example    OK               0.03s
+44/54 tempo:native_composition_jacobi_example        OK               0.03s
+45/54 tempo:native_composition_gauss_seidel_example  OK               0.03s
+46/54 tempo:native_mixed_hybrid_example              OK               0.03s
+47/54 tempo:native_mixed_adaptive_hybrid_example     OK               0.02s
+48/54 tempo:native_nested_conservative_example       OK               0.02s
+49/54 tempo:native_timewarp_example                  OK               0.02s
+50/54 tempo:native_timewarp_anti_first_example       OK               0.02s
+51/54 tempo:native_timewarp_event_reference          OK               0.02s
+52/54 integration - tempo:fmi_reference              OK               0.01s
+53/54 integration - tempo:fmi_reference_replay       OK               0.01s
+54/54 integration - tempo:fmi_reference_conservative OK               0.01s
+
+Ok:                54  
+Fail:              0   
+
+Full log written to /tmp/tempo-delivery-clean/meson-logs/testlog.txt
++ pkg-config --exists tempo json-c
++ /tmp/tempo-fastdyn-env/bin/python -c import pytest, tempo.native, fastdyn
++ /tmp/tempo-fastdyn-env/bin/python -m pytest -q /data/fastdyn/tests/unit/test_tempo_native.py
+..................                                                       [100%]
+18 passed in 3.04s
++ /tmp/tempo-fastdyn-env/bin/python /data/fastdyn/adapters/tempo/smoke.py --config /tmp/tempo-fastdyn-live/delivery-acceptance.toml --probe /tmp/tempo-fastdyn-build/adapters/tempo/fastdyn_tempo_probe --work-dir /tmp/tempo-acceptance-stsj9fs1/live --mode runtime
+run_wall_seconds=0.011048906
+grant_ns=500000 reached_ns=500000
+grant_ns=1000000 reached_ns=1000000
+grant_ns=1500000 reached_ns=1500000
+grant_ns=2000000 reached_ns=2000000
+grant_ns=2500000 reached_ns=2500000
+grant_ns=3000000 reached_ns=3000000
+grant_ns=3500000 reached_ns=3500000
+grant_ns=4000000 reached_ns=4000000
+grant_ns=4500000 reached_ns=4500000
+grant_ns=5000000 reached_ns=5000000
+grant_ns=5500000 reached_ns=5500000
+grant_ns=6000000 reached_ns=6000000
+advance_calls=12 grants=12 capabilities=0x102c
+Acceptance passed. Optional external jobs run only when explicitly supplied; see docs/acceptance.md.

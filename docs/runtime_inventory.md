@@ -1323,3 +1323,62 @@ suite passed 369 with 21 skipped; all 17 native/plugin cases passed normally and
 under address/undefined sanitizers. Its plugin commit is `fd93393`, delivered as
 the third patch in integrations/fastdyn. Live configured output/diagnostic JSON
 are retained there. Guest teardown was verified after the configuration smoke.
+
+
+## M8 delivery audit and acceptance launcher
+
+The current test-to-requirement map is `docs/acceptance.md`; the profile and
+rejection matrix is `docs/support_matrix.md`. Removed obsolete “API only”,
+“one policy”, unwired-FMI and unfinished-process statements from current docs.
+Historical milestones remain identified as history. `scripts/acceptance.py`
+builds a separate directory, runs the normal suite and can include external FMI
+and downstream FastDyn jobs. It selects Meson from its own Python environment
+and verifies that Meson actually registered the Python aggregate. An initial
+launcher check selected system Meson/Python and skipped that aggregate; this
+was recorded as 53 native/example tests, not accepted as full acceptance.
+The corrected fresh `/tmp/tempo-delivery-clean` build used Meson 1.12.0,
+GCC 9.5.0, C11 debugoptimized and Python 3.12.3: 54/54 passed, including the
+external Reference-FMUs ordinary/replay/conservative cases and installed policy.
+
+Address/undefined sanitizer validation: 22 native V2 mechanism/policy/adapter
+executables passed with leak detection enabled; 45 Python configuration,
+process, nested, FMI and downstream-factory cases passed (Python host leak
+detection disabled). FastDyn `7f6d240` full units: 370 passed, 21 skipped;
+18 native protocol/plugin/probe cases passed. The fourth downstream patch adds
+an identical-deadline native budget baseline for measurements; it changes no
+adapter scheduling contract. Performance scripts record input/library hashes,
+repetitions, ranges, counters and fidelity. Python configures each run and calls
+the native runtime once; it never implements the grant/event loop.
+
+
+The independent clean core-only build `/tmp/tempo-delivery-core` used
+`-Dfmi=disabled` and passed all 50 registered tests. Its Python aggregate skips
+only the six optional FMI cases; Tempo core has no QEMU/FastDyn dependencies.
+No active guest/worker from the Tempo launchers remained after validation.
+
+
+Final measurements use Tempo core hash
+`6d292d22678f3c7955abbf7b9cd1e7827da3a69bf90c650ab5cf096b84569b15`
+in both the runtime runner and native firmware probe. Final FastDyn
+`a6a21d6` moves baseline formatting outside timing; its fifth delivery patch
+is included. An early firmware measurement accidentally used the installed SDK's
+library through native RPATH; that exploratory data was excluded. The final
+script explicitly selects the measured build via LD_LIBRARY_PATH and records
+its hash. Five repetitions plus warmup: firmware direct-budget median 9.314 ms,
+Tempo median 9.826 ms (5.5% slower), with overlapping ranges. No speedup or
+sub-5% guarantee is claimed. The 0.05 s external Dahlquist experiment failed
+because actual short progress was incompatible with the selected numerical
+profile; its configuration/diagnostic is retained, not reported as success.
+All numerical decreasing-step sequences reduce continuous endpoint error;
+convergence residuals are reported as a separate property. The benchmark
+rollback workload requires nonzero rollback; diagnostic drops are explicit.
+
+The final combined command in `validation/acceptance-with-adapters.txt` passed
+54 Tempo tests, 18 downstream native/plugin tests, and the actual patched-QEMU
+firmware probe with all twelve reached deadlines correct. `validation/` retains
+the clean core-only, sanitizer and downstream unit outputs. The final support
+matrix distinguishes local profiles, hierarchy, restoration and process support;
+distributed Time Warp and unsupported mixed/numerical transport remain explicit
+rejections. All M0–M8 families now have executable reference evidence; the
+T01–T35 map points to their tests and separate real-adapter jobs. Two-host
+measurements were unavailable, and no hardware-cycle timing claim is made.

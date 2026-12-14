@@ -1,0 +1,28 @@
+tempo 0.1.0 -- end=200000000 ns quantum=1000 ns
+
+scenario                                   wall           windows/s   per window      advances/s
+bare scheduler, no ports (1 parts)       5.2 ms       38.15 Mwin/s      26.2 ns/win       38.15 Madv/s  trace=0
+counters wall_seconds=0.005242354 windows=200000 advances=200000 deliveries=0 early_returns=0 microsteps=0
+diagnostic_dropped=0
+bare scheduler, no ports (8 parts)      44.1 ms        4.53 Mwin/s     220.6 ns/win       36.26 Madv/s  trace=0
+counters wall_seconds=0.044128102 windows=200000 advances=1600000 deliveries=0 early_returns=0 microsteps=0
+diagnostic_dropped=0
+bare scheduler, no ports (64 parts)    1585.2 ms        0.13 Mwin/s    7926.1 ns/win        8.07 Madv/s  trace=0
+counters wall_seconds=1.585229869 windows=200000 advances=12800000 deliveries=0 early_returns=0 microsteps=0
+diagnostic_dropped=0
+connected, values unchanged (8 parts)      62.2 ms        3.22 Mwin/s     310.8 ns/win       25.74 Madv/s  trace=0
+counters wall_seconds=0.062150613 windows=200000 advances=1600000 deliveries=0 early_returns=0 microsteps=0
+diagnostic_dropped=0
+connected, value every window (8 parts)     152.9 ms        1.31 Mwin/s     764.6 ns/win       10.46 Madv/s  trace=0
+counters wall_seconds=0.152916349 windows=200000 advances=1600000 deliveries=1399993 early_returns=0 microsteps=0
+diagnostic_dropped=0
+connected, selective trace (8 parts)     265.4 ms        0.75 Mwin/s    1326.9 ns/win        6.03 Madv/s  trace=6599994
+counters wall_seconds=0.265388391 windows=200000 advances=1600000 deliveries=1399993 early_returns=0 microsteps=0
+diagnostic_dropped=2405690
+connected, full trace (8 parts)        268.7 ms        0.74 Mwin/s    1343.6 ns/win        5.95 Madv/s  trace=6599994
+counters wall_seconds=0.268710243 windows=200000 advances=1600000 deliveries=1399993 early_returns=0 microsteps=0
+diagnostic_dropped=2405690
+
+The first three rows are the scheduler's own cost. The gap between
+"values unchanged" and "value every window" is routing; the gap to
+the trace rows is observability (S45, S46).

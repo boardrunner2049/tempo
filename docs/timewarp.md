@@ -42,10 +42,7 @@ variant holds B's original output until after its cancellation, so the canceled
 positive never executes. `--reference` runs unchanged adapters under the event
 policy and reaches the same committed result without rollback.
 
-The high-level Python Simulation/TOML runner still uses the legacy scheduler and
-rejects `time_warp` with the versioned-runtime diagnostic. CFFI exposes the native
-configuration and policy functions for setup only. Complete high-level
-configuration/explain parity remains required M8 work.
+The [V2 Python/TOML runner](runtime_configuration.md) selects this native policy with `coordination.mode="optimistic"`; see `examples/runtime/optimistic.toml`. Legacy scheduler configurations still reject it. Python configures the run and reads results; every event, rollback and commitment executes natively.
 
 ## Work, transport and cancellation
 
@@ -143,10 +140,8 @@ and reset/repeat. They compare committed semantic records with the ordinary even
 reference. `speculation` separately tests the execution/state service.
 
 Provisional assertions and FINISHED reports now use the explicit
-[model result contract](results.md), distinct from fatal callback errors. M6 is
-now includes generated-timer cancellation/replay evidence and fatal positive/
+[model result contract](results.md), distinct from fatal callback errors. M6
+includes generated-timer cancellation/replay evidence and fatal positive/
 negative frontier violations at equal physical time with an earlier microstep.
 The public history service checks these violations independently of the built-in
-policy. The final assignment-wide acceptance/support matrix remains required.
-Distributed optimism remains explicitly unsupported. M7 real adapters and M8
-configuration, external-policy demonstration and measurements remain required.
+policy. See the [acceptance map](acceptance.md), [support matrix](support_matrix.md) and [measurements](benchmarks.md) for final evidence. Distributed optimism remains explicitly unsupported.

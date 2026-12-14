@@ -1,0 +1,19 @@
+{
+  "participants": [
+    {
+      "directory": "/tmp/tempo-reference-fmus-build/temp/Dahlquist",
+      "name": "FMU",
+      "replay_safe": true,
+      "type": "fmi3"
+    }
+  ],
+  "regions": [
+    {
+      "execution": "time_stepped",
+      "step": 50000000
+    }
+  ],
+  "runtime": {
+    "end_time": "1s"
+  }
+}

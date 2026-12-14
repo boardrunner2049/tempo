@@ -42,16 +42,19 @@ document opens with. A [native FMI 3 scalar adapter](adapters/fmi/README.md) now
 numerical profiles with optional state restoration. See
 [`docs/roadmap.md`](docs/roadmap.md) for what is and is not there.
 
-The runtime implementation assignment is in progress. A versioned native
+The versioned native
 exact-event runtime now preserves repeated occurrences, enforces causal
 microsteps, and exposes a public policy lifecycle and owned local checkpoints.
 Run `build/examples/native_events` after building. See
 [the current API contract](docs/runtime_api.md) and
 [the milestone inventory](docs/runtime_inventory.md) for implemented evidence
-and remaining work. Native numerical, adaptive, periodic, hybrid, composite,
+and capability limits. Native numerical, adaptive, periodic, hybrid, composite,
 conservative process and local Time Warp profiles now have executable tests.
 The [V2 configuration profile](docs/runtime_configuration.md) provides runnable
-Python/TOML examples; the final acceptance/support audit and performance delivery remain in progress. Real FMI and
+Python/TOML examples. The [support matrix](docs/support_matrix.md),
+[T01–T35 acceptance map](docs/acceptance.md), and [measurements](docs/benchmarks.md)
+describe the delivered profiles. Run `.venv/bin/python scripts/acceptance.py`
+for a clean native/Python acceptance build. Real FMI and
 [FastDyn-owned native integration](integrations/fastdyn/README.md) have documented
 capability limits and measured reached-time evidence.
 

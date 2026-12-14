@@ -17,8 +17,7 @@ end; it is never a connection delay. The initial interval profile requires
 variable stepping, pre-event stopping, constant input support, staged effects
 and complete restoration from every participant. It deliberately rejects even
 noniterative regions without complete restoration until their noninterruptible
-contract can be validated. The TOML/Python high-level configuration front end
-has not yet been connected to this director; CFFI exposes the native API.
+contract can be validated. The [V2 TOML/Python configuration](runtime_configuration.md) selects this director with separate coupling, iteration and step-control fields.
 
 ## Input views and publication
 

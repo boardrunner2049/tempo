@@ -1,0 +1,26 @@
+{
+  "revision": "e00cdf0a4fd58e74de5e93a97dbb1de483d33ff4",
+  "utc": "2026-12-14T09:07:13.941296+00:00",
+  "python": "3.12.3 (main, Nov 25 2026, 18:13:16) [GCC 13.3.0]",
+  "machine": "Linux-6.17.0-1033-oem-x86_64-with-glibc2.39",
+  "cpu": "Intel(R) Xeon(R) w5-3435X",
+  "logical_cpus": 32,
+  "compiler": "cc (Ubuntu 9.5.0-6ubuntu2.1) 9.5.0",
+  "build_options": {
+    "buildtype": "debugoptimized",
+    "debug": true,
+    "default_library": "shared",
+    "optimization": "2",
+    "b_sanitize": []
+  },
+  "library_sha256": "6d292d22678f3c7955abbf7b9cd1e7827da3a69bf90c650ab5cf096b84569b15",
+  "script_sha256": "0464c7e2373e6cd132259289dc13d04712be70837205999a8d3866d0589a0a79",
+  "repetitions": 5,
+  "warmup_runs": 1,
+  "timing": "setup excludes run; run includes native simulation and process shutdown; cleanup excluded",
+  "fmi_inputs": {
+    "modelDescription.xml": "c5411c49e51c73be8566cee2217472368815f9e5cb1ae9b81f56f08104cb1b9d",
+    "sources/buildDescription.xml": "69dc4d5e9005b471d17424eb50d608800d1b5beffb9f97210467d5d2d3cf354c",
+    "binaries/x86_64-linux/Dahlquist.so": "faa291ffb82ff94c5a748313b828a550411cfe1ebfff7e082fc690dba18c9f1f"
+  }
+}

@@ -1,0 +1,50 @@
+{
+  "connections": [
+    {
+      "delay": 0,
+      "from": "A.out",
+      "kind": "sampled",
+      "sampling": "constant",
+      "to": "B.in"
+    },
+    {
+      "delay": 0,
+      "from": "B.out",
+      "kind": "sampled",
+      "sampling": "constant",
+      "to": "A.in"
+    }
+  ],
+  "participants": [
+    {
+      "initial": 1,
+      "name": "A",
+      "type": "integrator"
+    },
+    {
+      "initial": 2,
+      "name": "B",
+      "type": "integrator"
+    }
+  ],
+  "regions": [
+    {
+      "absolute_tolerance": 1e-11,
+      "coupling": "jacobi",
+      "error_absolute_tolerance": 0.0001,
+      "execution": "time_stepped",
+      "iteration": "none",
+      "max_iterations": 100,
+      "order": [
+        "A",
+        "B"
+      ],
+      "relative_tolerance": 0,
+      "step": 500000000,
+      "step_control": "step_doubling"
+    }
+  ],
+  "runtime": {
+    "end_time": "1s"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "fastdyn_revision": "a6a21d6cf42e167c3050e959c2f66e2ae310b63d",
+  "probe_sha256": "72e8a24bcf7b91dd146f26988ab33283b462668cb6b1e4d1a11741246554751b",
+  "repetitions": 5,
+  "timing": "native monotonic time after initialization; separate launch-to-cleanup time; one warmup per mode",
+  "python": "3.12.3 (main, Nov 25 2026, 18:13:16) [GCC 13.3.0]",
+  "tempo_library": "/data/tempo/build/libtempo.so.0.1.0",
+  "tempo_library_sha256": "6d292d22678f3c7955abbf7b9cd1e7827da3a69bf90c650ab5cf096b84569b15",
+  "script_sha256": "e4baee6f134da2174b8651f4529355a1fce5fb3ada2fc1baef2b6a8668d33ea4",
+  "adapter_sha256": "ebb3dbec703e28b66874cb341b51011bc91004c8cd3722526fd9a41253782838",
+  "qemu_path": {
+    "path": "/tmp/tempo-qemu/build/qemu-system-arm",
+    "sha256": "a03d590310fe5c8d01ddc6b3073ff3f2319a9b390bb765a9b2e41c55686dee74"
+  },
+  "binary": {
+    "path": "/data/fastdyn/tests/binaries/world_rlc_gpio/world_rlc_gpio.elf",
+    "sha256": "4521c0b23de0752f28585d816ced108efb14caf64d326f95eab0ef60a0a149c9"
+  },
+  "plugin_library": {
+    "path": "/tmp/tempo-fastdyn-build/libfastdyn.so",
+    "sha256": "c12634ad6b4aa7f259dff55f9870234a0c7a3182defc686696b3e5c652a98099"
+  }
+}

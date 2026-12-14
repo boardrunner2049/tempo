@@ -1,0 +1,53 @@
+From a6a21d6cf42e167c3050e959c2f66e2ae310b63d Mon Sep 17 00:00:00 2001
+From: Arslan8 <arslankhan52@gmail.com>
+Date: Mon, 14 Dec 2026 04:10:18 -0500
+Subject: [PATCH] Exclude output formatting from the direct budget timing loop
+
+---
+ adapters/tempo/probe.c | 10 +++++++---
+ docs/TempoNative.md    |  5 +++++
+ 2 files changed, 12 insertions(+), 3 deletions(-)
+
+diff --git a/adapters/tempo/probe.c b/adapters/tempo/probe.c
+index 1e23349..d2c4f11 100644
+--- a/adapters/tempo/probe.c
++++ b/adapters/tempo/probe.c
+@@ -21,15 +21,19 @@ static int probe_budget(const char *socket_path) {
+     char error[512];
+     int rc = fastdyn_budget_open(socket_path, 10000, &client, error, sizeof(error));
+     if (rc < 0) { fprintf(stderr, "%s\n", error); return 1; }
++    uint64_t observed[12] = {0};
+     double started = wall_seconds();
+     for (unsigned tick = 1; !rc && tick <= 12; tick++) {
+         rc = fastdyn_budget_grant(client, tick * 500000);
+         if (!rc) rc = fastdyn_budget_wait(client, &state);
+         if (!rc && state.current_ns != tick * 500000) rc = FASTDYN_BUDGET_CONTRACT;
+-        if (!rc) printf("grant_ns=%u reached_ns=%llu\n", tick * 500000,
+-                        (unsigned long long)state.current_ns);
++        if (!rc) observed[tick - 1] = state.current_ns;
+     }
+-    printf("run_wall_seconds=%.9f\n", wall_seconds() - started);
++    double elapsed = wall_seconds() - started;
++    if (!rc) for (unsigned tick = 1; tick <= 12; tick++)
++        printf("grant_ns=%u reached_ns=%llu\n", tick * 500000,
++               (unsigned long long)observed[tick - 1]);
++    printf("run_wall_seconds=%.9f\n", elapsed);
+     if (rc < 0) fprintf(stderr, "budget: %s (%d)\n", fastdyn_budget_error(client), rc);
+     fastdyn_budget_close(client);
+     return rc < 0;
+diff --git a/docs/TempoNative.md b/docs/TempoNative.md
+index bfb1490..944f77c 100644
+--- a/docs/TempoNative.md
++++ b/docs/TempoNative.md
+@@ -270,3 +270,8 @@ time. Run each with a fresh paused guest using `smoke.py --mode budget` or
+ `--mode runtime`; all repeated control stays in C. This comparison includes
+ QMP round trips and exact-stop overhead in both modes, excludes guest startup,
+ and does not establish a general simulator throughput improvement.
++
++Both timing modes format their observation lines after the measured loop. To
++measure a particular Tempo build, set `LD_LIBRARY_PATH` to that build's library
++directory for the native probe; `TEMPO_LIB` alone selects only the Python CFFI
++loader and does not override a native executable's SDK runtime path.
+-- 
+2.43.0
+

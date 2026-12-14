@@ -1,0 +1,29 @@
+ninja: Entering directory `/tmp/tempo-v2-asan'
+ninja: no work to do.
+ 1/22 tempo:runtime           OK               0.06s
+ 2/22 tempo:coordination      OK               0.05s
+ 3/22 tempo:numerical         OK               0.05s
+ 4/22 tempo:periodic          OK               0.05s
+ 5/22 tempo:limits            OK               0.04s
+ 6/22 tempo:scopes            OK               0.04s
+ 7/22 tempo:ingress           OK               0.04s
+ 8/22 tempo:wire_records      OK               0.03s
+ 9/22 tempo:request_ledger    OK               0.03s
+10/22 tempo:worker            OK               0.02s
+11/22 tempo:worker_wire       OK               0.02s
+12/22 tempo:speculation       OK               0.02s
+13/22 tempo:event_composition OK               0.04s
+14/22 tempo:timewarp          OK               0.02s
+15/22 tempo:results           OK               0.02s
+16/22 tempo:wire              OK               0.04s
+17/22 tempo:fmi               OK               0.02s
+18/22 tempo:composition       OK               0.08s
+19/22 tempo:worker_session    OK               0.26s
+20/22 tempo:hybrid            OK               0.39s
+21/22 tempo:broker            OK               0.76s
+22/22 tempo:process           OK              12.74s
+
+Ok:                22  
+Fail:              0   
+
+Full log written to /tmp/tempo-v2-asan/meson-logs/testlog.txt

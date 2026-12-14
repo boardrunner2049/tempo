@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import statistics
@@ -16,16 +17,24 @@ p.add_argument('--fastdyn', type=Path, required=True)
 p.add_argument('--guest-config', type=Path, required=True, help='Fully rendered absolute-path guest TOML')
 p.add_argument('--probe', type=Path, required=True)
 p.add_argument('--output', type=Path, required=True)
+p.add_argument('--tempo-library', type=Path, default=Path(os.environ['TEMPO_LIB']) if os.environ.get('TEMPO_LIB') else None)
 p.add_argument('--repetitions', type=int, default=5)
 a = p.parse_args()
 if a.repetitions < 3: p.error('at least three repetitions')
+if not a.tempo_library or not a.tempo_library.is_file(): p.error('--tempo-library or TEMPO_LIB must select the native library')
+library = a.tempo_library.resolve()
+run_env = dict(os.environ)
+run_env['LD_LIBRARY_PATH'] = str(library.parent) + os.pathsep + run_env.get('LD_LIBRARY_PATH', '')
 a.output.mkdir(parents=True, exist_ok=False)
 configuration = a.guest_config.read_text()
 (a.output / 'guest-template.toml').write_text(configuration)
 metadata = {'fastdyn_revision': subprocess.check_output(['git', '-C', str(a.fastdyn), 'rev-parse', 'HEAD'], text=True).strip(),
             'probe_sha256': hashlib.sha256(a.probe.read_bytes()).hexdigest(), 'repetitions': a.repetitions,
             'timing': 'native monotonic time after initialization; separate launch-to-cleanup time; one warmup per mode',
-            'python': sys.version}
+            'python': sys.version, 'tempo_library': str(library),
+            'tempo_library_sha256': hashlib.sha256(library.read_bytes()).hexdigest(),
+            'script_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+            'adapter_sha256': hashlib.sha256((a.probe.parent/'libfastdyn_tempo.so').read_bytes()).hexdigest()}
 for key in ('qemu_path', 'binary', 'plugin_library'):
     path = Path(re.search(r'^'+key+r' = "([^"]+)"', configuration, re.M)[1])
     metadata[key] = {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
@@ -42,7 +51,7 @@ with tempfile.TemporaryDirectory(prefix='tempo-perf-') as temporary:
             start = time.perf_counter()
             result = subprocess.run([sys.executable, str(a.fastdyn/'adapters/tempo/smoke.py'), '--config', str(path),
                 '--probe', str(a.probe.resolve()), '--mode', mode, '--work-dir', str(base/name)],
-                text=True, capture_output=True, timeout=60)
+                text=True, capture_output=True, timeout=60, env=run_env)
             elapsed = time.perf_counter()-start
             (a.output / (name+'.txt')).write_text(result.stdout+result.stderr)
             if result.returncode: raise RuntimeError(result.stdout+result.stderr)
