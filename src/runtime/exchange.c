@@ -172,7 +172,7 @@ static tempo_runtime_t *callback_runtime(const tempo_adapter_context_t *ctx)
     return r;
 }
 
-int tempo_emit(const tempo_adapter_context_t *ctx, uint32_t output,
+static int runtime_emit(const tempo_adapter_context_t *ctx, uint32_t output,
                tempo_tag_t production, const tempo_payload_t *value)
 {
     tempo_runtime_t *r = callback_runtime(ctx);
@@ -231,7 +231,7 @@ int tempo_emit(const tempo_adapter_context_t *ctx, uint32_t output,
     }
     return TEMPO_OK;
 }
-int tempo_schedule_at(const tempo_adapter_context_t *ctx, uint32_t input,
+static int runtime_schedule_at(const tempo_adapter_context_t *ctx, uint32_t input,
                        tempo_tag_t production, tempo_tag_t receive, const tempo_payload_t *value)
 {
     tempo_runtime_t *r = callback_runtime(ctx);
@@ -256,12 +256,16 @@ int tempo_schedule_at(const tempo_adapter_context_t *ctx, uint32_t input,
     m.order.tag = receive; m.order.port = input; m.order.destination = r->parts[r->active].stable_id;
     return stage(r, &m);
 }
-int tempo_schedule(const tempo_adapter_context_t *ctx, uint32_t input,
-                   tempo_tag_t receive, const tempo_payload_t *value)
+static int runtime_schedule(const tempo_adapter_context_t *ctx,uint32_t input,
+                            const tempo_tag_t *production,tempo_tag_t receive,const tempo_payload_t *value)
 {
-    tempo_runtime_t *r = callback_runtime(ctx);
+    tempo_runtime_t *r=callback_runtime(ctx);
     if (!r) return TEMPO_ERR_STATE;
-    return tempo_schedule_at(ctx, input, r->callback_tag, receive, value);
+    return runtime_schedule_at(ctx,input,production?*production:r->callback_tag,receive,value);
+}
+void tempo__runtime_host_init(tempo_runtime_t *r)
+{
+    r->host=(tempo_adapter_host_t){.emit=runtime_emit,.schedule=runtime_schedule};
 }
 int tempo_runtime_inject(tempo_runtime_t *r, uint32_t destination, uint32_t input,
                          tempo_tag_t receive, const tempo_payload_t *value)

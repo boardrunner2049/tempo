@@ -288,3 +288,50 @@ data, duplicate registration, overshoot, conflicting completion, effects outside
 completion coverage, stale requests/epochs, explicit retirement and resource
 failure. This is additional M5 protocol evidence, not yet a distributed simulator
 run or a finished authoritative worker coordinator.
+
+### Native participant executor
+
+`tempo/worker.h` now hosts an unchanged native leaf adapter outside a local
+scheduler. `tempo_worker_start`, `event` and `advance` invoke its native callbacks;
+input slots and byte buffers are owned by the executor. `advance` accepts an
+already authorized grant and reports the actual reached tag, phase and reason.
+It checks step constraints, early-return capability, overshoot, emitted production
+tags and timer overruns. It never derives a safe grant from an empty local queue.
+
+An adapter's opaque context host now dispatches `tempo_emit` and
+`tempo_schedule[_at]` to the host's native services. The context ABI is unchanged.
+Local runtimes retain their existing routing/identity behavior. A worker instead
+captures owned copies of the adapter's emission/timer operations in call order.
+These are not routed event records: the authority applies connection delays and
+assigns event identities/causes exactly once when registering them through its
+normal runtime services. EMIT retains the production tag; TIMER retains both
+explicit tags. This also avoids inventing a delay or microstep for the worker
+placement itself.
+
+A completed callback's effects remain private until its result passes validation.
+The caller must register all effects or transfer them to durable ordered transport
+before acknowledging the operation. Another callback returns WAITING while that
+acknowledgement is outstanding, including for an operation with zero effects.
+Effects from failed callbacks are never exposed. Retained effect count and bytes
+have explicit limits; failure remains terminal and destruction frees all storage.
+An ignored emission error poisons the executor as it does the local runtime.
+
+The initial profile executes exact event reactions and conservative advancement
+of leaf adapters. Sampled/legacy routes touching the worker, composite directors,
+periodic activation and optimistic grants are rejected. Restoration, algebraic
+evaluation and reset capabilities are withheld from the projected worker profile;
+the underlying adapter having those callbacks does not enable their transport.
+Bounds and next-activity queries are available only after preceding effects have
+been acknowledged. Session epoch/request deduplication must precede executor
+calls; the executor does not treat duplicate frames as new model occurrences.
+A reset run currently needs a fresh executor/adapter instance.
+
+`meson test -C build worker --print-errorlogs` compares the unchanged leaf adapter
+running directly and through a test authority bridge. Both use the existing
+conservative policy and grant/routing services. All three source/integrator delay
+cases run in both registration orders. Byte/timer tests check copied payload
+ownership, two equal occurrences, ordered reactions, initialization failure and
+exactly-once destruction. Invalid grant/overshoot/ignored emission cases fail.
+This bridge is local test code: socket session dispatch, admission schemas and
+the reusable authoritative coordinator are still pending M5 integration. The
+existing broker process test remains a protocol fixture, not this simulator run.

@@ -785,3 +785,39 @@ Verification: all 39 Meson suites pass (Python suite 41.21 s). The ledger,
 wire, typed-record and broker suites also pass in the address/undefined-behavior
 sanitizer build. Generated CFFI declarations and whitespace checks pass. No test
 broker or worker remains after the process tests.
+
+### M5 increment: native leaf execution outside the scheduler
+
+Started from `585562c`, with a clean worktree. Separated the opaque adapter host
+service dispatch from the local-runtime implementation without changing the
+public adapter context layout. Added `worker.h` and `src/transport/worker.c`:
+a native leaf executor using the same adapter initialize/event/advance/bound
+callbacks. It receives already authorized grants, validates actual results and
+retains copied emission/timer operations until acknowledged after registration
+or transport ownership. No worker-generated safe grants or private scheduler
+were added. Candidate effects from failed callbacks are inaccessible, including
+when the adapter ignores an emission error. The executor owns local slots and
+payloads, bounds retained effects, and destroys an owned adapter at most once.
+
+The public-library worker test executes the same source/integrator descriptor
+directly and through a test bridge under the existing conservative policy. All
+three required delays in both registration orders preserve delivery tags and
+integrals. Additional tests exercise equal byte occurrences, initialization
+timers, copied stack payloads, acknowledgement gating, overshoot, incompatible
+grants, ignored callback errors, invalid ordering and failed initialization
+cleanup. Installed headers, generated CFFI and field-layout tests are updated.
+
+This is working native adapter execution, not yet the full wire session or a
+process-based conservative reference run. Socket dispatch/admission and the
+reusable authoritative coordinator remain M5 work. Numerical/periodic/composite
+worker profiles, distributed restoration/optimism and session reset are not
+advertised. M6–M8 remain active. See transport/README.md for exact ownership and
+capability boundaries.
+
+Verification: all 40 Meson suites pass (Python suite 40.73 s). ASan/UBSan passes
+for worker, runtime, coordination, numerical, periodic, hybrid, sampled composite
+and event composite suites. After allowing the adapter's optional destroy hook
+and adding the Python effect enum, worker tests pass again in both builds and
+all seven Python ABI/binding tests pass. Generated declaration and whitespace
+checks pass. No external simulator or distributed execution claim is based on
+these local executor tests.

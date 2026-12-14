@@ -28,15 +28,15 @@ inside the scheduler's loop.
 | Path | What lives there |
 | --- | --- |
 | `include/tempo/` | The public C API. Nothing outside this directory is part of the ABI. |
-| `src/runtime/`, `src/policies/` | Versioned registry/exchange services and public-only event/conservative policies; see [runtime_api.md](runtime_api.md). |
-| `src/state/`, `src/coordination/` | Owned local checkpoints, checked grants, replaceable bound discovery and coverage ledgers; region trials/transport remain in progress. |
+| `src/runtime/`, `src/policies/` | Versioned registry/exchange services and public-only event, conservative, numerical, periodic and hybrid policies; see [runtime_api.md](runtime_api.md). |
+| `src/state/`, `src/coordination/` | Owned local checkpoints and region trials, checked grants, replaceable bound discovery and coverage ledgers. |
 | `src/scheduler/` | The scheduler: windows, horizons, communication points, microsteps. |
 | `src/federation/` | The federation compiler: spec → validation → plan, plus dependency analysis. |
 | `src/routing/` | The delivery queue: values in flight between participants. |
 | `src/trace/` | The native trace ring buffer. |
 | `adapters/mock/` | A scriptable mock participant, and the reference for what an adapter looks like. |
 | `adapters/fmi/` | Reserved for the FMI adapter (phase 5). |
-| `transport/` | Reserved for out-of-process participants: control transport, then shared memory (phase 4). |
+| `src/transport/`, `transport/` | Native wire codecs, bounded stream peers, forwarding brokers, request ledgers and leaf worker executor; process-session integration remains in progress. |
 | `python/tempo/` | The control plane: cffi bindings, `Simulation`, TOML front end, trace reader. |
 | `tools/tempo-trace/` | Native trace converter: text, JSONL, CSV, Chrome trace. |
 | `tests/` | C tests (`test_*.c`) and Python tests (`test_*.py`), both run by `meson test`. |
@@ -133,3 +133,20 @@ own local director. It delegates execution through public ceilings, sample
 binding and state-scope services. Registry ownership forms a separate tree;
 child plans are retained rather than flattened into the parent. Exact boundary
 mapping and broker topology remain separate work.
+
+## Native adapter hosts
+
+V2 adapters call the public emission/timer services through an opaque context
+host. A local runtime host assigns event identity, applies modeled connections,
+and stages effects for publication. The native worker host captures the same
+adapter operations with owned payloads; the authority later registers those
+operations through its runtime. Placement adds no modeled reaction or delay.
+The worker executes an issued grant and reports observed progress; it does not
+run an independent grant algorithm. Acknowledgement gates the next callback
+until the preceding effects have been registered or handed to ordered transport.
+
+The current worker profile is limited to exact-event/conservative leaf callbacks.
+Full socket-session admission and distributed coordinator integration are still
+pending. See [transport protocol and worker contracts](../transport/README.md)
+for the implemented pieces and their tests, including which process tests are
+protocol fixtures rather than full simulator runs.

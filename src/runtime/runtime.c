@@ -103,6 +103,7 @@ tempo_runtime_t *tempo_runtime_new(const tempo_plan_t *plan, const tempo_runtime
         return NULL;
     r = calloc(1, sizeof(*r));
     if (!r) return NULL;
+    tempo__runtime_host_init(r);
     r->plan = plan; r->cfg = *cfg; r->execution_limit = cfg->end; r->latest_reaction = TEMPO_TIME_NEVER; r->epoch = 1;
     r->composition_height=1;
     r->active = TEMPO_ID_ANY;

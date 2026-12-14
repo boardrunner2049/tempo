@@ -8,6 +8,7 @@ from tempo._ffi import ffi, lib
 
 ROOT = Path(__file__).resolve().parents[1]
 STRUCTS = [
+    "tempo_worker_config_t", "tempo_worker_effect_t",
     "tempo_request_ledger_config_t",
     "tempo_broker_config_t", "tempo_broker_stats_t",
     "tempo_wire_message_t", "tempo_wire_peer_config_t",
@@ -121,3 +122,9 @@ def test_broker_public_binding():
         assert b"no parent/coordinator" in ffi.string(lib.tempo_broker_error(broker))
     finally:
         lib.tempo_broker_free(broker)
+
+
+def test_worker_effect_enum():
+    from tempo.types import WorkerEffectKind
+    for kind in WorkerEffectKind:
+        assert getattr(lib, "TEMPO_WORKER_" + kind.name) == int(kind)

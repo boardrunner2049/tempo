@@ -1,6 +1,7 @@
 #ifndef TEMPO_RUNTIME_INTERNAL_H
 #define TEMPO_RUNTIME_INTERNAL_H
 #include "tempo_internal.h"
+#include "adapter_host.h"
 #include "tempo/runtime.h"
 #include "tempo/state.h"
 #include "tempo/numerical.h"
@@ -38,6 +39,7 @@ typedef struct tempo_runtime_part {
 } tempo_runtime_part_t;
 
 struct tempo_runtime {
+    tempo_adapter_host_t host;
     const tempo_plan_t *plan;
     tempo_runtime_t *composition_parent;
     uint32_t composition_height, n_event_directors;
@@ -82,6 +84,7 @@ struct tempo_runtime {
     uint64_t next_trial;
 };
 
+void tempo__runtime_host_init(tempo_runtime_t *);
 tempo_message_t *tempo__message_copy(const tempo_message_t *);
 bool tempo__payload_equal(const tempo_payload_t *, const tempo_payload_t *);
 int tempo__hybrid_event_ready(tempo_runtime_t *, const tempo_message_t *);

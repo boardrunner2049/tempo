@@ -86,3 +86,6 @@ test('broker', broker_test, timeout: 60)
 request_ledger_test = executable('test_request_ledger', 'test_request_ledger.c',
   include_directories: include_directories('../include'), link_with: libtempo)
 test('request_ledger', request_ledger_test, timeout: 30)
+worker_test = executable('test_worker', 'test_worker.c',
+  include_directories: include_directories('../include'), link_with: libtempo)
+test('worker', worker_test, timeout: 30)

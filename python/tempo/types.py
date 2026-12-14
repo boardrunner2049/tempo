@@ -221,3 +221,8 @@ class BrokerPeerRole(IntEnum):
     CHILD = 2
     WORKER = 3
     COORDINATOR = 4
+
+
+class WorkerEffectKind(IntEnum):
+    EMIT = 1
+    TIMER = 2

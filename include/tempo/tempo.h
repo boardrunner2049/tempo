@@ -10,6 +10,7 @@
 #include "tempo/hybrid.h"
 #include "tempo/composition.h"
 #include "tempo/wire.h"
+#include "tempo/worker.h"
 #include "tempo/wire_records.h"
 #include "tempo/broker.h"
 #include "tempo/request_ledger.h"
