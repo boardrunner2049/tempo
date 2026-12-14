@@ -1,0 +1,279 @@
+From fd933939091ab775255ca8b04a29da33272a8381 Mon Sep 17 00:00:00 2001
+From: Arslan8 <arslankhan52@gmail.com>
+Date: Mon, 14 Dec 2026 03:53:38 -0500
+Subject: [PATCH] Expose the native Tempo participant through a setup-only
+ configuration plugin
+
+---
+ adapters/tempo/smoke.py         | 24 +++++++++--
+ docs/TempoNative.md             | 76 +++++++++++++++++++++++++++++++++
+ src/fastdyn/tempo.py            | 64 +++++++++++++++++++++++++++
+ tests/unit/test_tempo_native.py | 42 ++++++++++++++++++
+ 4 files changed, 202 insertions(+), 4 deletions(-)
+ create mode 100644 src/fastdyn/tempo.py
+
+diff --git a/adapters/tempo/smoke.py b/adapters/tempo/smoke.py
+index 3f42e4d..639cc43 100644
+--- a/adapters/tempo/smoke.py
++++ b/adapters/tempo/smoke.py
+@@ -2,6 +2,8 @@
+ from __future__ import annotations
+ 
+ import argparse
++import json
++import sys
+ import multiprocessing
+ import os
+ from pathlib import Path
+@@ -25,10 +27,15 @@ def launch(config: str, work: str) -> None:
+ def main() -> None:
+     parser = argparse.ArgumentParser()
+     parser.add_argument("--config", type=Path, required=True)
+-    parser.add_argument("--probe", type=Path, required=True)
++    parser.add_argument("--probe", type=Path)
++    parser.add_argument("--tempo-config", type=Path)
+     parser.add_argument("--work-dir", type=Path, required=True)
+-    parser.add_argument("--mode", choices=("runtime", "retarget"), default="runtime")
++    parser.add_argument("--mode", choices=("runtime", "retarget", "configuration"), default="runtime")
+     args = parser.parse_args()
++    if args.mode == "configuration" and args.tempo_config is None:
++        parser.error("configuration mode requires --tempo-config")
++    if args.mode != "configuration" and args.probe is None:
++        parser.error("runtime/retarget mode requires --probe")
+     config = args.config.resolve()
+     data = tomllib.loads(config.read_text(encoding="utf-8"))
+     socket = Path(data["Machine"]["qmp_socket"])
+@@ -50,15 +57,24 @@ def main() -> None:
+             if time.monotonic() >= limit:
+                 raise RuntimeError("FastDyn QMP startup timed out")
+             time.sleep(0.02)
++        command = ([sys.executable, "-m", "tempo.cli", str(args.tempo_config.resolve()), "--stats",
++                    "--trace", str(work / "configuration-trace.json")]
++                   if args.mode == "configuration" else [str(args.probe.resolve()), args.mode, str(socket)])
+         result = subprocess.run(
+-            [str(args.probe.resolve()), args.mode, str(socket)],
++            command,
+             capture_output=True, text=True, timeout=30, check=False,
+         )
+         (work / "native.stdout").write_text(result.stdout, encoding="utf-8")
+         (work / "native.stderr").write_text(result.stderr, encoding="utf-8")
+         print(result.stdout, end="")
+         if result.returncode:
+-            raise RuntimeError(f"native probe failed: {result.stderr}")
++            raise RuntimeError(f"native execution failed: {result.stderr}")
++        if args.mode == "configuration":
++            trace = json.loads((work / "configuration-trace.json").read_text())
++            reached = [record["tag"][0] for record in trace["diagnostics"] if record["kind"] == 4]
++            if not reached:
++                raise RuntimeError("configuration produced no observed native advances")
++            print("observed reached_ns=" + json.dumps(reached))
+     finally:
+         try:
+             os.killpg(process.pid, signal.SIGTERM)
+diff --git a/docs/TempoNative.md b/docs/TempoNative.md
+index 6b1b878..a9e2ebe 100644
+--- a/docs/TempoNative.md
++++ b/docs/TempoNative.md
+@@ -183,3 +183,79 @@ CPATH="$QEMU_SOURCE/include" PKG_CONFIG_PATH="$TEMPO_PKGCONFIG" \
+ These are correctness checks, not a performance comparison. The native adapter
+ uses only installed Tempo headers and its shared library; no internal test
+ library is linked. The optional package is skipped when that SDK is absent.
++
++## Tempo Python/TOML configuration plugin
++
++FastDyn also owns `src/fastdyn/tempo.py`, an optional setup-only plugin for Tempo's
++public `tempo.native` interface. It declares the optional INT64 `stop` port and
++creates the same native adapter once at compilation. Every descriptor callback
++remains C. It does not introduce a Python grant/STOP/exchange loop. The launcher
++still owns guest lifetime; the plugin requires a running paused guest and releases
++only its QMP connection on destruction.
++
++```toml
++[runtime]
++end_time = "6ms"
++plugins = ["fastdyn.tempo"]
++[[regions]]
++name = "firmware"
++execution = "event"
++[coordination]
++mode = "conservative"
++window = "0.5ms"
++[[participants]]
++name = "guest"
++type = "fastdyn"
++qmp_socket = "configuration.qmp"
++resolution_ns = "32ns"
++timeout_ms = 10000
++stop_output = true
++```
++
++Socket paths resolve relative to the Tempo TOML file, including nested
++configuration, or the working directory for Python dictionaries. Unknown keys,
++invalid timeouts/resolution and nonboolean stop_output fail setup. The native
++library still validates the live paused/exact/absolute-deadline contract and
++reports actual guest time. Unsupported restoration is not added by the plugin.
++
++After the earlier native build, install Tempo's Python control plane into the
++same configured environment, render a fresh guest configuration, and use the
++existing smoke launcher in configuration mode:
++
++```sh
++"$FASTDYN_PYTHON" -m pip install -e "$TEMPO_SOURCE"
++export FASTDYN_TEMPO_LIB="$WORK/fastdyn-build/adapters/tempo/libfastdyn_tempo.so"
++export TEMPO_LIB="$(PKG_CONFIG_PATH="$TEMPO_PKGCONFIG" pkg-config --variable=libdir tempo)/libtempo.so"
++# Save the Tempo TOML above as $WORK/tempo-configuration.toml.
++"$FASTDYN_PYTHON" - <<'PYCODE'
++import json, os
++from pathlib import Path
++from string import Template
++root, work = Path(os.environ['FASTDYN_ROOT']), Path(os.environ['WORK'])
++values = dict(qemu=work/'qemu-build/qemu-system-arm', qmp=work/'configuration.qmp',
++              ram=work/'configuration.ram', plugin=work/'fastdyn-build/libfastdyn.so',
++              firmware=root/'tests/binaries/world_rlc_gpio/world_rlc_gpio.elf')
++(work/'configuration.toml').write_text(Template((root/'adapters/tempo/guest.toml.in').read_text()).substitute(
++    {key: json.dumps(str(value)) for key, value in values.items()}))
++PYCODE
++"$FASTDYN_PYTHON" "$FASTDYN_ROOT/adapters/tempo/smoke.py" \
++  --mode configuration --config "$WORK/configuration.toml" \
++  --tempo-config "$WORK/tempo-configuration.toml" --work-dir "$WORK/configuration-run"
++```
++
++The configuration smoke runs the public Tempo CLI and saves its V2 diagnostic
++JSON. Reading that trace afterward observed twelve exact reached tags:
++500000, 1000000, …, 6000000 ns. The live example uses the repository's unchanged
++firmware, not the deterministic QMP test peer. The peer separately verifies a
++300000 ns early stop and native rescheduling, and rejects old protocol, inexact
++mode and overshoot through configuration. The combined native/plugin suite has
++17 cases. The plugin package is optional; ordinary FastDyn imports do not import
++Tempo. `FASTDYN_TEMPO_LIB` selects a build library; an installed shared library can
++instead be found through the system loader path.
++
++Final plugin validation: 17 native/protocol/configuration cases passed normally
++and under address/undefined sanitizers. The full configured FastDyn unit suite
++passed 369 tests with 21 skips. The live configuration run recorded all twelve
++exact deadlines, saved 36 V2 diagnostic records and left no running guest group.
++The plugin requires the Tempo branch exposing `tempo.native`; older Python
++control planes fail the explicit plugin import instead of substituting a loop.
+diff --git a/src/fastdyn/tempo.py b/src/fastdyn/tempo.py
+new file mode 100644
+index 0000000..95b4f7a
+--- /dev/null
++++ b/src/fastdyn/tempo.py
+@@ -0,0 +1,64 @@
++"""Optional Tempo configuration plugin; all guest execution stays native."""
++from pathlib import Path
++import os
++
++from tempo.config import ConfigError
++from tempo.native import NativeInstance, NativeParticipant, NativePort, ffi, register_native_participant_type
++from tempo import parse_duration
++
++ffi.cdef("""
++typedef struct FastdynTempo FastdynTempo;
++typedef struct FastdynTempoConfig {
++    uint32_t abi_version, struct_size;
++    const char *qmp_socket;
++    uint32_t timeout_ms, reserved;
++    tempo_time_t resolution_ns;
++} FastdynTempoConfig;
++int fastdyn_tempo_open(const FastdynTempoConfig *, FastdynTempo **, char *, size_t);
++const tempo_adapter_t *fastdyn_tempo_adapter(const FastdynTempo *);
++const char *fastdyn_tempo_error(const FastdynTempo *);
++void fastdyn_tempo_free(FastdynTempo *);
++""")
++
++
++def _declare(entry, source):
++    location = "participants." + entry["name"]
++    extra = set(entry)-{"name", "type", "qmp_socket", "timeout_ms", "resolution_ns", "stop_output"}
++    if extra:
++        raise ConfigError("unknown FastDyn settings: " + ", ".join(sorted(extra)), location)
++    if not isinstance(entry.get("qmp_socket"), str):
++        raise ConfigError("qmp_socket is required for an already launched paused guest", location)
++    socket_path = Path(entry["qmp_socket"]).expanduser()
++    if not socket_path.is_absolute():
++        socket_path = (Path(source).resolve().parent if not source.startswith("<") else Path.cwd()) / socket_path
++    resolution = parse_duration(entry.get("resolution_ns", "32ns"))
++    timeout = entry.get("timeout_ms", 10000)
++    if isinstance(timeout, bool) or not isinstance(timeout, int) or not 1 <= timeout <= 3600000 or resolution <= 0:
++        raise ConfigError("positive resolution and timeout_ms in 1..3600000 are required", location)
++    output = entry.get("stop_output", True)
++    if not isinstance(output, bool):
++        raise ConfigError("stop_output must be boolean", location)
++
++    def create():
++        path = os.environ.get("FASTDYN_TEMPO_LIB", "libfastdyn_tempo.so")
++        try:
++            library = ffi.dlopen(path)
++        except OSError as exc:
++            raise ConfigError("native FastDyn Tempo library unavailable: " + str(exc), location) from None
++        encoded = ffi.new("char[]", str(socket_path.resolve()).encode())
++        config = ffi.new("FastdynTempoConfig *", dict(abi_version=2,
++            struct_size=ffi.sizeof("FastdynTempoConfig"), qmp_socket=encoded,
++            timeout_ms=timeout, resolution_ns=resolution))
++        pointer, error = ffi.new("FastdynTempo **"), ffi.new("char[1024]")
++        result = library.fastdyn_tempo_open(config, pointer, error, 1024)
++        if result < 0:
++            raise ConfigError(ffi.string(error).decode(), location)
++        return NativeInstance(library.fastdyn_tempo_adapter(pointer[0]), pointer[0],
++            release=lambda: library.fastdyn_tempo_free(pointer[0]),
++            error=lambda: ffi.string(library.fastdyn_tempo_error(pointer[0])).decode(),
++            keepalive=library)
++
++    return NativeParticipant({}, {"stop": NativePort("int64")} if output else {}, create)
++
++
++register_native_participant_type("fastdyn", _declare)
+diff --git a/tests/unit/test_tempo_native.py b/tests/unit/test_tempo_native.py
+index 234fd5c..2dd43a8 100644
+--- a/tests/unit/test_tempo_native.py
++++ b/tests/unit/test_tempo_native.py
+@@ -170,3 +170,45 @@ def test_native_protocol_failures(native_probe, tmp_path, case, diagnostic):
+         assert diagnostic in result.stderr
+     finally:
+         peer.close()
++
++
++@pytest.fixture(scope="module")
++def native_library(native_probe, tmp_path_factory):
++    pytest.importorskip("tempo.native", reason="optional Tempo Python control plane unavailable")
++    root = repo_root()
++    flags = shlex.split(subprocess.check_output(["pkg-config", "--cflags", "--libs", "tempo", "json-c"], text=True))
++    libdir = subprocess.check_output(["pkg-config", "--variable=libdir", "tempo"], text=True).strip()
++    library = tmp_path_factory.mktemp("native-tempo-plugin") / "libfastdyn_tempo.so"
++    command = [os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror", "-shared", "-fPIC"]
++    command += shlex.split(os.environ.get("FASTDYN_NATIVE_TEST_CFLAGS", ""))
++    command += ["-I", str(root / "include"), str(root / "adapters/tempo/budget_client.c"),
++                str(root / "adapters/tempo/tempo.c"), *flags, f"-Wl,-rpath,{libdir}", "-o", str(library)]
++    subprocess.run(command, check=True)
++    return library
++
++
++@pytest.mark.parametrize("case", ["normal", "early", "old", "inexact", "overshoot"])
++def test_native_configuration_plugin(native_library, tmp_path, monkeypatch, case):
++    from tempo.config import from_dict, ConfigError
++    from tempo.errors import TempoError
++    monkeypatch.setenv("FASTDYN_TEMPO_LIB", str(native_library))
++    peer = Peer(tmp_path / "plugin.sock", case)
++    raw = {"runtime": {"end_time": "1ms", "plugins": ["fastdyn.tempo"]},
++           "regions": [{"execution": "event"}], "coordination": {"mode": "conservative", "window": "0.5ms"},
++           "trace": {"enabled": True},
++           "participants": [{"name": "guest", "type": "fastdyn", "qmp_socket": Path(peer.path).name, "resolution_ns": "32ns"}]}
++    try:
++        with from_dict(raw, source=str(tmp_path / "runtime.toml")) as sim:
++            if case in ("old", "inexact", "overshoot"):
++                with pytest.raises((ConfigError, TempoError)):
++                    sim.run()
++            else:
++                sim.run()
++                assert sim.now == 1000000 and sim.finished
++                reached = [record["tag"][0] for record in sim.trace.records if record["kind"] == 4]
++                assert reached[0] == (300000 if case == "early" else 500000)
++                assert reached[-1] == 1000000
++                assert sim.stats["advances"] == (3 if case == "early" else 2)
++                assert "RESTORE_COMPLETE" not in sim.describe()
++    finally:
++        peer.close()
+-- 
+2.43.0
+

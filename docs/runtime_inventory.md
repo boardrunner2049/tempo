@@ -1293,3 +1293,33 @@ worker/session/broker/process native tests passed 4/4 and all seven configuratio
 tests passed again. No endpoint remained after normal/failure/setup-only checks.
 CFFI declaration and whitespace checks passed. These are correctness checks, not
 performance measurements; transport statistics count broker hops explicitly.
+
+### M8 increment: setup-only downstream native adapter registration
+
+Added `tempo.native` registration, immutable typed port declarations and explicit
+unbound/bound instance ownership. Selected plugin modules configure native
+instances once; generic policies still see only public descriptors/capabilities.
+Factories cannot replace built-ins. Configured event payloads now honor declared
+BOOL/INT64/Float32/Float64/bytes types and range checks. The semantic JSON view
+includes port IDs and normalized causal parents. Nested relative adapter paths
+retain the original configuration directory rather than a diagnostic label.
+
+A public factory runs unchanged native reference participants under hybrid
+execution/reset with one creation and no per-step Python callback; invalid ABI
+binding releases its unbound native instance exactly once. FastDyn implements
+its plugin in its own repository using this interface. The live configured
+firmware run observed twelve exact deadlines from 500000 to 6000000 ns; its
+native C grant/STOP/query loop is unchanged. Additional protocol/configuration
+cases preserve a 300000 ns early return and reject missing/inexact/overshooting
+contracts. The setup-only launcher uses FastDyn's public run_config and reaps
+its guest group. Final support/acceptance audit and performance delivery remain
+active.
+
+
+Validation: Tempo full suite passed 54/54; ten registration/FMI configuration
+checks passed with the address/undefined-instrumented library. Focused tests also
+passed after freezing port maps and refining setup validation. FastDyn's full
+suite passed 369 with 21 skipped; all 17 native/plugin cases passed normally and
+under address/undefined sanitizers. Its plugin commit is `fd93393`, delivered as
+the third patch in integrations/fastdyn. Live configured output/diagnostic JSON
+are retained there. Guest teardown was verified after the configuration smoke.

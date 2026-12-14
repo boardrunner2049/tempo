@@ -70,3 +70,14 @@ def test_fmi_toml_example(fmus, tmp_path):
     with load_toml(path) as sim:
         sim.run()
         assert sim.output("plant", "x") == pytest.approx(.7)
+
+
+def test_nested_fmi_relative_path_uses_root_configuration(fmus, tmp_path):
+    (tmp_path / "fixture").symlink_to(fmus / "normal", target_is_directory=True)
+    child = configured("fixture")
+    raw = {"runtime": {"end_time": "1s"}, "regions": [{"execution": "hybrid", "step": "1s"}],
+           "participants": [{"name": "nested", "type": "composite", "composition": child,
+                             "outputs": {"out": "plant.x"}}]}
+    with from_dict(raw, source=str(tmp_path / "experiment.toml")) as sim:
+        sim.run()
+        assert sim.output("nested") == pytest.approx(.7)

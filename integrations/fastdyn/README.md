@@ -1,8 +1,8 @@
 # FastDyn-owned native integration
 
-Apply the two numbered patches in `patches/` to FastDyn base
+Apply the three numbered patches in `patches/` to FastDyn base
 `dd2205ca74d04f9de52aa25f97e23651fa279a24` with `git am`. They reproduce FastDyn
-branch `tempo-native-adapter`, commits `743b726` and `b7122d8`. The adapter source
+branch `tempo-native-adapter`, commits `743b726`, `b7122d8` and `fd93393`. The adapter source
 belongs to FastDyn; these are delivery patches, not a second adapter in Tempo.
 FastDyn's resulting `docs/TempoNative.md` supplies complete build, firmware,
 configuration-template, launch and test commands. Its optional Meson target
@@ -55,3 +55,21 @@ SHA-256 of tested inputs:
 | FastDyn core plugin | `c12634ad6b4aa7f259dff55f9870234a0c7a3182defc686696b3e5c652a98099` |
 
 These are behavioral integration observations, not final performance measurements.
+
+
+The third patch adds FastDyn's optional `fastdyn.tempo` setup-only Python plugin
+for Tempo's public native factory registration. `runtime.plugins` loads it;
+`type="fastdyn"` declares the socket, timeout and virtual-time resolution. The
+same native descriptor executes every callback. The updated smoke launcher
+accepts a Tempo configuration file, launches the guest with public `run_config`,
+runs the Tempo CLI and reaps the guest process group. Complete reproduction
+commands and the TOML are in FastDyn's resulting `docs/TempoNative.md`.
+
+`evidence/configuration-trace.json` contains the live configured run's 36 runtime
+observations, including twelve actual reached tags from 500000 through 6000000 ns.
+`evidence/configuration.txt` is its CLI output. The QEMU and firmware inputs are
+unchanged from the hashes above. Final FastDyn tests: 369 passed, 21 skipped;
+17 native/plugin tests pass normally and under address/undefined sanitizers.
+The deterministic peer separately verifies early-stop rescheduling and capability
+rejections. Python configures only; it never polls QMP or handles an event/grant
+inside this native execution path.

@@ -9,7 +9,7 @@ from pathlib import Path
 from ._ffi import ffi, lib, parse_duration
 from .config import ConfigError, _reject_unknown
 from .errors import CompileError, TempoError, check
-from .types import Feature
+from .types import Feature, PortType
 
 
 def _v2(typename, **fields):
@@ -45,7 +45,7 @@ class RuntimeSimulation:
     no CFFI/Python callbacks are installed. A failed native run is terminal until
     reset, and unsupported modes are errors rather than policy substitutions.
     """
-    def __init__(self, configuration, source="<dict>", _depth=0):
+    def __init__(self, configuration, source="<dict>", _depth=0, _configuration_source=None):
         if _depth >= 64: raise ConfigError("director depth exceeds 64", source)
         self._depth = _depth
         self._children = {}
@@ -54,8 +54,11 @@ class RuntimeSimulation:
         self._fmi = {}
         self._unbound_fmi = set()
         self._deployment = None
+        self._external_declarations = {}
+        self._external_instances = {}
         self.configuration = copy.deepcopy(configuration)
         self.source = source
+        self._configuration_source = source if _configuration_source is None else _configuration_source
         self._spec = self._plan = self._runtime = ffi.NULL
         self._owned = []
         self._finished = False
@@ -65,7 +68,9 @@ class RuntimeSimulation:
         raw = self.configuration
         _reject_unknown(raw, {"runtime", "regions", "coordination", "deployment", "participants", "connections", "events", "trace"}, self.source)
         runtime = raw.get("runtime", {})
-        _reject_unknown(runtime, {"end_time", "start_time", "time_unit", "work_budget", "max_microsteps", "max_payload", "max_pending"}, "runtime")
+        _reject_unknown(runtime, {"end_time", "start_time", "time_unit", "work_budget", "max_microsteps", "max_payload", "max_pending", "plugins"}, "runtime")
+        from .native import load_plugins
+        load_plugins(runtime.get("plugins", []))
         if "end_time" not in runtime:
             raise ConfigError("end_time is required", "runtime")
         if runtime.get("time_unit", "ns") != "ns":
@@ -128,10 +133,18 @@ class RuntimeSimulation:
         self.models = []
         for i, entry in enumerate(participants):
             location = f"participants[{i}]"
-            _reject_unknown(entry, {"name", "type", "initial", "gain", "bias", "emit_events", "period", "phase", "composition", "inputs", "outputs", "max_progress_calls", "directory", "replay_safe", "max_event_iterations", "checkpoint_budget", "time_tolerance_ns"}, location)
+
             name = entry.get("name")
             if not isinstance(name, str) or not name or "." in name or name in self.ids:
                 raise ConfigError("name must be unique, nonempty and contain no dot", location)
+            from .native import declaration
+            external = declaration(entry.get("type"), copy.deepcopy(entry), self._configuration_source)
+            if external is not None:
+                self.ids[name] = i
+                self.models.append(None)
+                self._external_declarations[i] = external
+                self._ports.append((list(external.inputs), list(external.outputs)))
+                continue
             if entry.get("type") == "fmi3":
                 _reject_unknown(entry, {"name", "type", "directory", "replay_safe", "max_event_iterations", "checkpoint_budget", "time_tolerance_ns"}, location)
                 if not isinstance(entry.get("directory"), str): raise ConfigError("extracted FMU directory is required", location)
@@ -143,7 +156,7 @@ class RuntimeSimulation:
             if entry.get("type") == "composite":
                 _reject_unknown(entry, {"name", "type", "composition", "inputs", "outputs", "max_progress_calls"}, location)
                 if "composition" not in entry: raise ConfigError("composition is required", location)
-                child = RuntimeSimulation(entry["composition"], location+".composition", self._depth+1)
+                child = RuntimeSimulation(entry["composition"], location+".composition", self._depth+1, self._configuration_source)
                 if (child.start, child.end) != (self.start, self.end):
                     raise ConfigError("child time interval must match parent", location)
                 inputs, outputs = entry.get("inputs", {}), entry.get("outputs", {})
@@ -165,7 +178,7 @@ class RuntimeSimulation:
             _reject_unknown(entry, {"name", "type", "initial", "gain", "bias", "emit_events", "period", "phase"}, location)
             kinds = {"integrator": 1, "algebraic": 2, "counter": 3}
             if entry.get("type") not in kinds:
-                raise ConfigError("native reference type must be integrator, algebraic or counter", location)
+                raise ConfigError(f"unknown native participant type {entry.get('type')!r}; use a built-in type or load its runtime.plugins package", location)
             config = _v2("tempo_reference_config_t", kind=kinds[entry["type"]],
                          initial=_number(entry.get("initial", 0), location+".initial"),
                          gain=_number(entry.get("gain", 1), location+".gain"),
@@ -194,6 +207,8 @@ class RuntimeSimulation:
         try:
             name, port = endpoint.split(".")
             pid = self.ids[name]
+            if pid in self._external_declarations:
+                return self._external_declarations[pid].inputs[port].communication
             if self.configuration["participants"][pid]["type"] == "fmi3":
                 if port == "__fmi_event": raise ConfigError("private FMI boundary port cannot be configured as an input", location)
                 return "sampled"  # XML name/type validation is authoritative in native compilation.
@@ -210,7 +225,7 @@ class RuntimeSimulation:
         library = native_library()
         directory = Path(entry["directory"]).expanduser()
         if not directory.is_absolute():
-            base = Path(self.source).resolve().parent if not self.source.startswith("<") else Path.cwd()
+            base = Path(self._configuration_source).resolve().parent if not self._configuration_source.startswith("<") else Path.cwd()
             directory = base / directory
         encoded = ffi.new("char[]", str(directory.resolve()).encode())
         config = _v2("tempo_fmi_config_t", directory=encoded, replay_safe=int(entry.get("replay_safe", False)),
@@ -262,6 +277,9 @@ class RuntimeSimulation:
             for pid, (library, pointer) in self._fmi.items():
                 adapter_error = ffi.string(library.tempo_fmi_error(pointer)).decode()
                 if adapter_error: detail += "; " + self.configuration["participants"][pid]["name"] + ": " + adapter_error
+            for pid, instance in self._external_instances.items():
+                message = instance.error()
+                if message: detail += "; " + self.configuration["participants"][pid]["name"] + ": " + message
             if self._deployment: detail += "; " + self._deployment.errors()
             raise TempoError(f"{self.source}: {operation}: {detail}", result)
         return result
@@ -352,7 +370,12 @@ class RuntimeSimulation:
                         continue
                     for direction, ports in enumerate(self._ports[pid[0]]):
                         for port in ports:
-                            check(lib.tempo_spec_add_port(self._spec, pid[0], port.encode(), direction, lib.TEMPO_TYPE_FLOAT64, 0, ffi.NULL), "port "+name+"."+port)
+                            port_type, capacity = lib.TEMPO_TYPE_FLOAT64, 0
+                            if pid[0] in self._external_declarations:
+                                declaration = self._external_declarations[pid[0]]
+                                metadata = (declaration.inputs if direction==0 else declaration.outputs)[port]
+                                port_type, capacity = int(PortType.parse(metadata.type)), metadata.max_bytes
+                            check(lib.tempo_spec_add_port(self._spec, pid[0], port.encode(), direction, port_type, capacity, ffi.NULL), "port "+name+"."+port)
                 for i, entry in enumerate(self.configuration.get("connections", [])):
                     location = f"connections[{i}]"
                     _reject_unknown(entry, {"from", "to", "kind", "delay", "sampling"}, location)
@@ -391,6 +414,14 @@ class RuntimeSimulation:
                 self._deployment.start()
             else:
                 for i, model in enumerate(self.models):
+                    if i in self._external_declarations:
+                        from .native import NativeInstance
+                        instance = self._external_declarations[i].create()
+                        if not isinstance(instance, NativeInstance): raise ConfigError("native create did not return NativeInstance", "participants."+str(i))
+                        self._external_instances[i] = instance
+                        self._native(lib.tempo_runtime_bind(self._runtime, i, instance.adapter, instance.state), "bind native participant "+str(i))
+                        instance.bound = True
+                        continue
                     if i in self._fmi:
                         library, pointer = self._fmi[i]
                         self._native(lib.tempo_runtime_bind(self._runtime, i, library.tempo_fmi_adapter(pointer), pointer), "bind FMI participant "+str(i))
@@ -412,7 +443,7 @@ class RuntimeSimulation:
                     raise ConfigError("reference exact input is command", location)
                 port = ffi.new("tempo_port_desc_t *")
                 check(lib.tempo_plan_find_port(self._plan, entry["to"].encode(), 0, port), location)
-                value = ffi.new("tempo_payload_t *", dict(type=lib.TEMPO_TYPE_FLOAT64, scalar=dict(f64=_number(entry["value"], location+".value"))))
+                value, payload_owner = _configured_payload(entry["value"], int(port.type), location+".value")
                 tag = ffi.new("tempo_tag_t *", dict(time=_time(entry["time"], location+".time"), microstep=int(entry.get("microstep", 0))))
                 self._native(lib.tempo_runtime_inject(self._runtime, port.participant_id, port.local_index, tag[0], value), location)
             self._owned.append(self._policy_config())
@@ -462,7 +493,7 @@ class RuntimeSimulation:
         self.compile()
         value = ffi.new("tempo_payload_t *")
         self._native(lib.tempo_runtime_value(self._runtime, self.ids[name], 1, self._ports[self.ids[name]][1].index(port), value), "output "+name)
-        return value.scalar.f64
+        return _payload_value(value[0])
 
     @property
     def now(self):
@@ -501,13 +532,16 @@ class RuntimeSimulation:
     def committed_events(self):
         if not self._runtime: return []
         result = []
+        identities = {}
         for i in range(lib.tempo_runtime_committed_count(self._runtime)):
             r = lib.tempo_runtime_committed_event(self._runtime, i)
             result.append(dict(source=int(r.order.source), destination=int(r.order.destination),
+                source_port=int(r.source_port), destination_port=int(r.destination_port), cause=identities.get(int(r.cause)),
                 production=[int(r.production.time), int(r.production.microstep)],
                 receive=[int(r.receive.time), int(r.receive.microstep)],
                 order=[int(r.order.source), int(r.order.destination), int(r.order.emission), int(r.order.port)],
                 type=int(r.value.type), value=_payload_value(r.value)))
+            identities[int(r.instance)] = i
         return result
 
     def reset(self):
@@ -524,6 +558,8 @@ class RuntimeSimulation:
         for child in self._children.values():
             child.close()
         self._borrowed = False
+        for instance in self._external_instances.values(): instance.close()
+        self._external_instances.clear()
         for pid in self._unbound_fmi:
             library, pointer = self._fmi[pid]
             library.tempo_fmi_free(pointer)
@@ -557,3 +593,28 @@ def _payload_value(value):
     if value.type == 2: return float(value.scalar.f32)
     if value.type == 3: return float(value.scalar.f64)
     return bytes(ffi.buffer(value.bytes, value.size)).hex()
+
+
+def _configured_payload(value, kind, location):
+    payload = ffi.new("tempo_payload_t *", dict(type=kind))
+    owner = None
+    if kind == 0:
+        if not isinstance(value, bool): raise ConfigError("BOOL input requires true/false", location)
+        payload.scalar.b = value
+    elif kind == 1:
+        if isinstance(value, bool) or not isinstance(value, int) or not -(2**63) <= value < 2**63:
+            raise ConfigError("INT64 input requires a signed 64-bit integer", location)
+        payload.scalar.i64 = value
+    elif kind in (2, 3):
+        number = _number(value, location)
+        if kind == 2:
+            payload.scalar.f32 = number
+            if not math.isfinite(payload.scalar.f32): raise ConfigError("FLOAT32 overflow", location)
+        else: payload.scalar.f64 = number
+    elif kind == 4:
+        if not isinstance(value, str): raise ConfigError("byte input requires hexadecimal text", location)
+        try: data = bytes.fromhex(value)
+        except ValueError as exc: raise ConfigError(str(exc), location) from None
+        owner = ffi.new("uint8_t[]", data)
+        payload.bytes, payload.size = owner, len(data)
+    return payload, owner

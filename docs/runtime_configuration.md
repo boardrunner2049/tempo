@@ -224,3 +224,41 @@ create a fresh run/epoch. `--explain` initializes capabilities but performs no
 simulation work, then tears down its processes on context exit. Aggregated
 `transport_*` counters count broker hops, not unique producer messages. Raw
 native request/coverage behavior remains tested by the separate protocol suite.
+
+## Downstream native adapter packages
+
+`[runtime] plugins=["package.module"]` imports explicitly selected setup modules.
+A downstream package calls `tempo.native.register_native_participant_type` once.
+Its factory receives a copied participant entry and the original configuration
+source path (also inside a nested composition), validates all adapter-specific
+keys, and returns `NativeParticipant(inputs, outputs, create)`. Port maps are
+copied/read-only. `NativePort` declares type, event/sampled input semantics and
+byte capacity. `create` runs once at compilation and returns `NativeInstance`
+with the compiled descriptor, instance pointer, unbound-release operation,
+optional post-failure diagnostic and library/configuration keepalive references.
+Factories, release and diagnostics are setup/cleanup operations only. Runtime
+vtable callbacks must be compiled native functions; `ffi.callback`/Python event
+or advance functions are not supported by this extension contract.
+
+`tempo.native.ffi` and `lib` are the shared ABI-mode types/public library for
+package-owned constructor declarations. A successful bind transfers exactly one
+native destruction to the runtime. A failed bind invokes the instance's unbound
+release operation once. Library references remain live through runtime
+shutdown; they are released only afterward. No simulator-specific scheduling
+branch is introduced. Registered packages cannot replace built-in types.
+
+The FastDyn-owned `fastdyn.tempo` plugin is supplied in the
+[integration delivery patches](../integrations/fastdyn/README.md). It connects to
+an already launched paused guest through FastDyn's native adapter. Its TOML
+profile and live reproduction command live in FastDyn's `docs/TempoNative.md`.
+FastDyn remains optional, and no QEMU implementation or repeated control loop
+is copied into Tempo. External native adapters are currently local; the explicit
+reference-worker transport profile rejects them until their deployment profile
+is supplied.
+
+Configured events use the declared input type: BOOL requires a boolean, INT64 a
+signed integer, floating values must be finite/in range, and byte values use
+hexadecimal text. Runtime payload/capacity limits remain authoritative. Typed
+committed records contain semantic participant ranks, source/destination ports,
+production/receive tags, ordering key, payload type/value and nullable causal
+parent record index. Transport instance IDs are excluded from this semantic view.

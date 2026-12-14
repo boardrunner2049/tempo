@@ -1,0 +1,404 @@
+{
+  "schema": "tempo-runtime-v2",
+  "interval": "half_open",
+  "diagnostic_dropped": 0,
+  "diagnostics": [
+    {
+      "kind": 2,
+      "participant": 0,
+      "tag": [
+        500000,
+        0
+      ],
+      "instance": 1,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 3,
+      "participant": 0,
+      "tag": [
+        500000,
+        0
+      ],
+      "instance": 1,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 4,
+      "participant": 0,
+      "tag": [
+        500000,
+        0
+      ],
+      "instance": 1,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 2,
+      "participant": 0,
+      "tag": [
+        1000000,
+        0
+      ],
+      "instance": 2,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 3,
+      "participant": 0,
+      "tag": [
+        1000000,
+        0
+      ],
+      "instance": 2,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 4,
+      "participant": 0,
+      "tag": [
+        1000000,
+        0
+      ],
+      "instance": 2,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 2,
+      "participant": 0,
+      "tag": [
+        1500000,
+        0
+      ],
+      "instance": 3,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 3,
+      "participant": 0,
+      "tag": [
+        1500000,
+        0
+      ],
+      "instance": 3,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 4,
+      "participant": 0,
+      "tag": [
+        1500000,
+        0
+      ],
+      "instance": 3,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 2,
+      "participant": 0,
+      "tag": [
+        2000000,
+        0
+      ],
+      "instance": 4,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 3,
+      "participant": 0,
+      "tag": [
+        2000000,
+        0
+      ],
+      "instance": 4,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 4,
+      "participant": 0,
+      "tag": [
+        2000000,
+        0
+      ],
+      "instance": 4,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 2,
+      "participant": 0,
+      "tag": [
+        2500000,
+        0
+      ],
+      "instance": 5,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 3,
+      "participant": 0,
+      "tag": [
+        2500000,
+        0
+      ],
+      "instance": 5,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 4,
+      "participant": 0,
+      "tag": [
+        2500000,
+        0
+      ],
+      "instance": 5,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 2,
+      "participant": 0,
+      "tag": [
+        3000000,
+        0
+      ],
+      "instance": 6,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 3,
+      "participant": 0,
+      "tag": [
+        3000000,
+        0
+      ],
+      "instance": 6,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 4,
+      "participant": 0,
+      "tag": [
+        3000000,
+        0
+      ],
+      "instance": 6,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 2,
+      "participant": 0,
+      "tag": [
+        3500000,
+        0
+      ],
+      "instance": 7,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 3,
+      "participant": 0,
+      "tag": [
+        3500000,
+        0
+      ],
+      "instance": 7,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 4,
+      "participant": 0,
+      "tag": [
+        3500000,
+        0
+      ],
+      "instance": 7,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 2,
+      "participant": 0,
+      "tag": [
+        4000000,
+        0
+      ],
+      "instance": 8,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 3,
+      "participant": 0,
+      "tag": [
+        4000000,
+        0
+      ],
+      "instance": 8,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 4,
+      "participant": 0,
+      "tag": [
+        4000000,
+        0
+      ],
+      "instance": 8,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 2,
+      "participant": 0,
+      "tag": [
+        4500000,
+        0
+      ],
+      "instance": 9,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 3,
+      "participant": 0,
+      "tag": [
+        4500000,
+        0
+      ],
+      "instance": 9,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 4,
+      "participant": 0,
+      "tag": [
+        4500000,
+        0
+      ],
+      "instance": 9,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 2,
+      "participant": 0,
+      "tag": [
+        5000000,
+        0
+      ],
+      "instance": 10,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 3,
+      "participant": 0,
+      "tag": [
+        5000000,
+        0
+      ],
+      "instance": 10,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 4,
+      "participant": 0,
+      "tag": [
+        5000000,
+        0
+      ],
+      "instance": 10,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 2,
+      "participant": 0,
+      "tag": [
+        5500000,
+        0
+      ],
+      "instance": 11,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 3,
+      "participant": 0,
+      "tag": [
+        5500000,
+        0
+      ],
+      "instance": 11,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 4,
+      "participant": 0,
+      "tag": [
+        5500000,
+        0
+      ],
+      "instance": 11,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 2,
+      "participant": 0,
+      "tag": [
+        6000000,
+        0
+      ],
+      "instance": 12,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 3,
+      "participant": 0,
+      "tag": [
+        6000000,
+        0
+      ],
+      "instance": 12,
+      "trial": 0,
+      "value": 0.0
+    },
+    {
+      "kind": 4,
+      "participant": 0,
+      "tag": [
+        6000000,
+        0
+      ],
+      "instance": 12,
+      "trial": 0,
+      "value": 0.0
+    }
+  ],
+  "committed_events": []
+}
