@@ -70,6 +70,8 @@ static int save(void *self,void **token,size_t *bytes)
     if (retained>SIZE_MAX-sizeof(*s)) { tempo_scope_discard(s->scope); free(s); *token=NULL; return TEMPO_ERR_OVERFLOW; }
     *bytes=sizeof(*s)+(size_t)retained; return TEMPO_OK;
 }
+int tempo__composite_validate_restore(const void *token,const tempo_semantic_key_t *floor)
+{ return tempo__scope_validate_rewind(((const composite_state *)token)->scope,floor); }
 static int restore(void *self,const void *token)
 {
     composite *c=self; const composite_state *s=token;
@@ -79,7 +81,8 @@ static void release(void *self,void *token)
 {
     composite_state *s=token;
     /* Failure cleanup may leave an interrupted child trial. */
-    if (tempo_scope_accept(s->scope)<0) tempo_scope_discard(s->scope);
+    if (tempo_scope_accept(s->scope)<0 && tempo_scope_discard(s->scope)<0)
+        tempo__scope_abandon(s->scope);
     free(s);
 }
 static int reset(void *self)
@@ -119,12 +122,12 @@ static int progress_event(void *self,const tempo_message_t **completed)
 {
     composite *c=self; *completed=NULL;
     const tempo_message_t *next=tempo_runtime_peek(c->child); if (!next) return TEMPO_COMPLETE;
-    uint64_t expected=next->instance; size_t before=tempo_runtime_committed_count(c->child);
+    uint64_t expected=next->instance;
     int rc=tempo_runtime_set_limit(c->child,tempo_runtime_limit(c->parent)); if (rc<0) return child_error(c,rc);
     rc=tempo_runtime_progress_budget(c->child,1); if (rc<0) return child_error(c,rc);
-    if (tempo_runtime_committed_count(c->child)!=before+1) return TEMPO_ERR_STATE;
-    *completed=tempo_runtime_committed_event(c->child,before);
-    if ((*completed)->instance!=expected) return TEMPO_ERR_STATE;
+    if (rc!=TEMPO_PROGRESSED) return TEMPO_ERR_STATE;
+    *completed=tempo_runtime_last_execution_event(c->child);
+    if (!*completed || (*completed)->instance!=expected) return TEMPO_ERR_STATE;
     return TEMPO_PROGRESSED;
 }
 static int bind_profile(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *child,const tempo_composite_config_t *cfg,bool events)
@@ -143,7 +146,7 @@ static int bind_profile(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *chi
     if (events && cfg->n_inputs!=tempo_plan_n_inputs(parent->plan,id))
         return tempo__runtime_fail(parent,TEMPO_ERR_UNSUPPORTED,"event composite requires one map per input");
     uint64_t features=TEMPO_FEATURE_VARIABLE_STEP|TEMPO_FEATURE_PRE_EVENT|TEMPO_FEATURE_CONSTANT_INPUT|TEMPO_FEATURE_STAGED_EFFECTS|TEMPO_FEATURE_RESET|TEMPO_FEATURE_RESTORE_COMPLETE;
-    if (events) features=TEMPO_FEATURE_EVENT|TEMPO_FEATURE_REGISTERED_WORK|TEMPO_FEATURE_EVENT_DIRECTOR|TEMPO_FEATURE_RESET;
+    if (events) features=TEMPO_FEATURE_EVENT|TEMPO_FEATURE_REGISTERED_WORK|TEMPO_FEATURE_EVENT_DIRECTOR|TEMPO_FEATURE_RESET|TEMPO_FEATURE_RESTORE_COMPLETE|TEMPO_FEATURE_STAGED_EFFECTS;
     if (!child->policy.save_state) features&=~TEMPO_FEATURE_RESTORE_COMPLETE;
     tempo_time_t resolution=1;
     for (uint32_t i=0;i<child->plan->n_parts;i++) {
@@ -154,12 +157,13 @@ static int bind_profile(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *chi
         if ((events && child->parts[i].adapter.advance) || (caps.features&need)!=need || caps.period || caps.fixed_step || child->parts[i].commit_serial ||
             clocks.reached.reached.time!=child->cfg.start || clocks.reached.reached.microstep)
             return tempo__runtime_fail(parent,TEMPO_ERR_UNSUPPORTED,"composite '%s': child '%s' requires initial variable pre-event constant-input staged execution",parent->parts[id].ctx.name,tempo_plan_participant_name(child->plan,i));
-        features&=caps.features | ~(TEMPO_FEATURE_RESET|TEMPO_FEATURE_RESTORE_COMPLETE);
+        features&=caps.features | ~(TEMPO_FEATURE_RESET|TEMPO_FEATURE_RESTORE_COMPLETE|TEMPO_FEATURE_STAGED_EFFECTS);
         tempo_time_t a=resolution,b=caps.resolution; while (b) { tempo_time_t rem=a%b; a=b; b=rem; }
         tempo_time_t factor=caps.resolution/a;
         if (resolution>(TEMPO_TIME_NEVER-1)/factor) return TEMPO_ERR_OVERFLOW;
         resolution*=factor;
     }
+    if (!(features&TEMPO_FEATURE_STAGED_EFFECTS)) features&=~TEMPO_FEATURE_RESTORE_COMPLETE;
     if (events) for (uint32_t i=0;i<cfg->n_inputs;i++) for (uint32_t j=0;j<i;j++)
         if (cfg->inputs[i].parent_port==cfg->inputs[j].parent_port) return TEMPO_ERR_CONFIG;
     int rc=mapping(parent,id,child,cfg->inputs,cfg->n_inputs,TEMPO_PORT_INPUT);
@@ -176,7 +180,7 @@ static int bind_profile(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *chi
         .capabilities={TEMPO_V2_INIT(tempo_capabilities_v2_t),.features=features,.resolution=resolution},
         .initialize=initialize,.advance=advance,.save_state=save,.restore_state=restore,.release_state=release,.reset=reset,.destroy=destroy};
     if (events) {
-        adapter.advance=NULL; adapter.save_state=NULL; adapter.restore_state=NULL; adapter.release_state=NULL;
+        adapter.advance=NULL;
         adapter.peek_event=peek_event; adapter.progress_event=progress_event;
     }
     rc=tempo_runtime_bind(parent,id,&adapter,c);

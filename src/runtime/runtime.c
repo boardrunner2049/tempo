@@ -151,6 +151,7 @@ void tempo__runtime_clear_effects(tempo_runtime_t *r)
 void tempo_runtime_free(tempo_runtime_t *r)
 {
     if (!r) return;
+    while (r->trial) tempo_trial_discard(r->trial);
     tempo__scope_release_all(r);
     tempo__ingress_clear(r);
     if ((r->policy_created || r->policy_state) && r->policy.destroy) r->policy.destroy(r->policy_state);
@@ -352,6 +353,8 @@ const tempo_message_t *tempo_runtime_committed_event(const tempo_runtime_t *r, s
 {
     return r && i < tempo__scope_committed_count(r) ? r->committed[i] : NULL;
 }
+const tempo_message_t *tempo_runtime_last_execution_event(const tempo_runtime_t *r)
+{ return r && r->n_committed ? r->committed[r->n_committed-1] : NULL; }
 size_t tempo_runtime_committed_count(const tempo_runtime_t *r) { return r ? tempo__scope_committed_count(r) : 0; }
 
 int tempo_runtime_set_limit(tempo_runtime_t *r, tempo_time_t limit)

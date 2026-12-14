@@ -451,3 +451,36 @@ directors still need implementation and evidence. M5–M8 remain required.
 
 Verification: all 30 normal Meson suites, including Python, passed. Generated
 CFFI declarations and `git diff --check` passed; six sanitizer suites passed.
+
+## M4 complete registered-event tree scopes
+
+Following `ea13fad`, event composite restoration now derives from child complete
+state, staged-effects support and local director checkpointing. Parent scopes
+cover all descendant queues and director state. Provisional leaf records stay
+hidden in committed views at every level; a new public latest-execution accessor
+lets child directors report provisional work without exposing it as committed.
+CFFI declarations include that additive function; public layouts are unchanged.
+
+Root boundary receipt routes into a retained leaf ledger and marks the whole
+path waiting. Rewind preflights every descendant receipt against enclosing
+semantic prefixes before restoring siblings. Ancestor rewind abandons younger
+checkpoint scopes without committing them. Local transmission allocation and
+receipt knowledge remain outside snapshots. Unsupported provisional crossings
+are rejected. No Time Warp or mixed event/numerical-director claim is made.
+
+Native evidence covers pending sibling effects, nested scopes, late root input,
+duplicate receipt, insufficient replay boundaries, ancestor recovery, exactly
+once accepted records, missing child restoration, partial checkpoint failure,
+and cleanup with provisional pending effects/dirty ingress. Six focused suites
+passed with address/undefined-behavior sanitizers. M4 still requires compatible
+mixed event/hybrid/numerical hierarchy and examples; M5–M8 remain in scope.
+
+Cleanup review also added a three-level numerical composite with both an outer
+scope and active trial at destruction. Trial-owned descendant checkpoints now
+retire before enclosing scopes, preventing invalidated child tokens from being
+released again. Normal and sanitizer composition regressions pass, as do stale
+root-epoch rejection and event-tree teardown with late retained input.
+
+Final verification: all 30 Meson suites, including Python, passed after the
+cleanup changes. Expanded event-tree rejection tests passed in normal and
+sanitizer builds. Generated CFFI declarations and whitespace checks passed.

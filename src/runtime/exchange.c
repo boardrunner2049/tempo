@@ -89,6 +89,9 @@ int tempo__runtime_enqueue(tempo_runtime_t *r, tempo_message_t *m)
 static int stage_to(tempo_runtime_t *r, const tempo_message_t *message, tempo_runtime_t *target)
 {
     tempo_message_t *m;
+    if (r->event_route_offsets && !!r->scope!=!!target->scope)
+        return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"event route from '%s' to '%s' crosses an unsupported provisional boundary",
+            r->parts[message->source].ctx.name,target->parts[message->destination].ctx.name);
     if (r->n_effects >= r->cfg.max_pending || r->queue.n > r->cfg.max_pending - r->n_effects - 1)
         return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "pending effects exceed event limit");
     int rc = TEMPO_RESERVE(&r->effects, &r->cap_effects, r->n_effects + 1, tempo_message_t *);
@@ -307,8 +310,10 @@ const tempo_message_t *tempo_runtime_peek(const tempo_runtime_t *r)
 static int dispatch_director(tempo_runtime_t *r,uint32_t id)
 {
     tempo_runtime_part_t *p=&r->parts[id];
-    if (r->scope || r->coordinated || r->hybrid || r->periodic)
+    if (r->coordinated || r->hybrid || r->periodic)
         return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"event director dispatch requires the local registered-event profile");
+    if (p->event_child && !!r->scope!=!!p->event_child->scope)
+        return tempo__runtime_fail(r,TEMPO_ERR_STATE,"event director '%s': event tree requires a common enclosing scope",p->ctx.name);
     if (r->n_committed==UINT32_MAX || p->commit_serial==UINT64_MAX) return TEMPO_ERR_OVERFLOW;
     int rc=TEMPO_RESERVE(&r->committed,&r->cap_committed,r->n_committed+1,tempo_message_t *);
     if (rc<0) return rc;
@@ -326,14 +331,16 @@ static int dispatch_director(tempo_runtime_t *r,uint32_t id)
         free(copy); return tempo__runtime_fail(r,TEMPO_ERR_STATE,"event director '%s' failed to complete its selected leaf reaction",p->ctx.name);
     }
     copy->flags|=TEMPO_MESSAGE_ROUTED;
+    if (r->scope) { copy->flags|=TEMPO_MESSAGE_PROVISIONAL; copy->trial=tempo__scope_id(r->scope); }
     r->committed[r->n_committed++]=copy;
     if (!r->has_semantic_key || tempo_semantic_key_compare(&copy->order,&r->latest_semantic_key)>0) r->latest_semantic_key=copy->order;
     r->has_semantic_key=true;
     if (r->latest_reaction==TEMPO_TIME_NEVER || copy->receive.time>r->latest_reaction) r->latest_reaction=copy->receive.time;
-    p->clocks.reached.reached=p->clocks.speculative=p->clocks.committed=copy->receive;
+    p->clocks.reached.reached=p->clocks.speculative=copy->receive;
+    if (!r->scope) p->clocks.committed=copy->receive;
     p->clocks.reached.reason=TEMPO_EVENT; p->clocks.reached.phase=TEMPO_CLOSED_BOUNDARY;
-    p->commit_serial++; r->stats.events++; r->stats.committed++;
-    tempo_observation_t observation={.kind=TEMPO_OBS_EVENT,.participant=id,.tag=copy->receive,.instance=copy->instance};
+    p->commit_serial++; r->stats.events++; if (!r->scope) r->stats.committed++;
+    tempo_observation_t observation={.kind=TEMPO_OBS_EVENT,.participant=id,.tag=copy->receive,.instance=copy->instance,.trial=r->scope?tempo__scope_id(r->scope):0};
     tempo_runtime_observe(r,&observation); return TEMPO_PROGRESSED;
 }
 
@@ -515,7 +522,7 @@ static bool same_received(const tempo_message_t *a,const tempo_message_t *b)
         !tempo_tag_cmp(a->production,b->production) && !tempo_tag_cmp(a->receive,b->receive) &&
         !tempo_semantic_key_compare(&a->order,&b->order) && tempo__payload_equal(&a->value,&b->value);
 }
-int tempo_runtime_receive(tempo_runtime_t *r,uint64_t epoch,uint32_t id,uint32_t input,const tempo_message_t *message)
+static int receive_mapped(tempo_runtime_t *r,uint64_t epoch,uint32_t id,uint32_t input,const tempo_message_t *message)
 {
     if (!r || !message || id>=r->plan->n_parts) return TEMPO_ERR_INVALID_ARG;
     if (epoch!=r->epoch) return TEMPO_COORD_STALE;
@@ -536,6 +543,20 @@ int tempo_runtime_receive(tempo_runtime_t *r,uint64_t epoch,uint32_t id,uint32_t
         return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"provisional routed input requires a cancellation ledger");
     int rc=payload_valid(r,&port,&message->value); if (rc<0) return rc;
     tempo_message_t mapped=*message; mapped.destination=id; mapped.destination_port=input; mapped.flags|=TEMPO_MESSAGE_ROUTED;
+    tempo_runtime_part_t *destination=&r->parts[id];
+    if (destination->event_child) {
+        if (!tempo__scope_accepts(r->scope,id,&mapped))
+            return tempo__runtime_fail(r,TEMPO_ERR_TIME_REGRESSION,"routed event precedes enclosing event-tree replay boundary");
+        for (uint32_t i=0;i<destination->n_event_inputs;i++) {
+            const tempo_boundary_map_t *map=&destination->event_inputs[i];
+            if (map->parent_port!=input) continue;
+            rc=receive_mapped(destination->event_child,destination->event_child->epoch,
+                map->child_participant,map->child_port,&mapped);
+            if (rc==TEMPO_OK) r->ingress_dirty=true;
+            return rc<0?tempo__runtime_fail(r,rc,"event composite ingress failed: %s",tempo_runtime_error(destination->event_child)):rc;
+        }
+        return TEMPO_ERR_CONFIG;
+    }
     for (uint32_t i=0;i<r->n_ingress;i++) if (r->ingress[i]->instance==mapped.instance) {
         if (same_received(r->ingress[i],&mapped)) return TEMPO_COORD_DUPLICATE;
         return tempo__runtime_fail(r,TEMPO_ERR_PARTICIPANT,"conflicting routed instance %llu",(unsigned long long)mapped.instance);
@@ -562,4 +583,12 @@ int tempo_runtime_receive(tempo_runtime_t *r,uint64_t epoch,uint32_t id,uint32_t
     r->stats.state_bytes+=retained;
     if (r->stats.state_bytes>r->stats.state_peak) r->stats.state_peak=r->stats.state_bytes;
     return TEMPO_OK;
+}
+
+int tempo_runtime_receive(tempo_runtime_t *r,uint64_t epoch,uint32_t id,uint32_t input,const tempo_message_t *message)
+{
+    /* Ownership transferred to a composite permits borrowed inspection only.
+     * Enter through the root so every enclosing replay prefix is checked. */
+    if (r && r->composition_parent) return TEMPO_ERR_STATE;
+    return receive_mapped(r,epoch,id,input,message);
 }

@@ -145,6 +145,17 @@ void tempo__scope_release_all(tempo_runtime_t *r)
 {
     while (r->scope) scope_release(r->scope);
 }
+/* Release invalidated nested scope tokens without accepting their results.
+ * Used during ancestor restoration/failure cleanup; receipt ledgers survive. */
+void tempo__scope_abandon(tempo_scope_t *s)
+{
+    tempo_runtime_t *r=s->owner; tempo_scope_t *active=r->scope;
+    while (active && active!=s) active=active->parent;
+    if (!active) return;
+    while (r->trial) tempo_trial_discard(r->trial);
+    while (r->scope!=s) scope_release(r->scope);
+    scope_release(s);
+}
 int tempo_scope_begin(tempo_runtime_t *r,tempo_scope_t **out)
 {
     if (!r || !out) return TEMPO_ERR_INVALID_ARG;
@@ -212,19 +223,28 @@ bool tempo__scope_accepts(const tempo_scope_t *s,uint32_t id,const tempo_message
     while (s->parent) s=s->parent;
     return scope_accepts(s,id,m);
 }
-int tempo_scope_rewind(tempo_scope_t *s)
+/* Validate all descendant receipt knowledge before mutating any sibling.
+ * A parent's accepted semantic prefix also constrains a locally idle child. */
+int tempo__scope_validate_rewind(const tempo_scope_t *s,const tempo_semantic_key_t *floor)
 {
     if (!s || s->owner->in_callback) return TEMPO_ERR_STATE;
-    tempo_runtime_t *r=s->owner;
-    tempo_scope_t *active=r->scope;
+    tempo_runtime_t *r=s->owner; const tempo_scope_t *active=r->scope;
     while (active && active!=s) active=active->parent;
     if (!active) return TEMPO_ERR_STATE;
-    /* Receipt knowledge survives snapshots. Rebuild from saved pending work
-     * plus every input acquired since this scope began. Never silently restore
-     * a snapshot later than a newly received occurrence. */
+    if (s->has_semantic_key && (!floor || tempo_semantic_key_compare(&s->latest_semantic_key,floor)>0)) floor=&s->latest_semantic_key;
     for (uint32_t i=s->ingress_base;i<r->n_ingress;i++)
-        if (!scope_accepts(s,r->ingress[i]->destination,r->ingress[i])) return TEMPO_ERR_TIME_REGRESSION;
+        if (!scope_accepts(s,r->ingress[i]->destination,r->ingress[i]) ||
+            (floor && tempo_semantic_key_compare(&r->ingress[i]->order,floor)<=0)) return TEMPO_ERR_TIME_REGRESSION;
     if ((uint64_t)s->count+r->n_ingress-s->ingress_base>r->cfg.max_pending) return TEMPO_ERR_OVERFLOW;
+    for (uint32_t i=0;i<s->saved;i++) if (r->parts[i].event_child) {
+        int rc=tempo__composite_validate_restore(s->states[i]->token,floor); if (rc<0) return rc;
+    }
+    return TEMPO_OK;
+}
+int tempo_scope_rewind(tempo_scope_t *s)
+{
+    int valid=tempo__scope_validate_rewind(s,NULL); if (valid<0) return valid;
+    tempo_runtime_t *r=s->owner;
     /* Allocate the replacement queue before changing state. */
     tempo_delivery_queue_t queue; tempo__dq_init(&queue,NULL);
     int rc=TEMPO_OK;

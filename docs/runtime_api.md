@@ -309,7 +309,8 @@ ancestor recovery, unchanged event identity/tags/key, same-valued occurrences,
 duplicate handling before and after acceptance, epoch reset, resource limits,
 semantic-key collisions and malformed/provisional-message rejection. The
 sampled composite adapter does not yet expose event boundary maps; wiring this
-ingress service into full event/hybrid hierarchy remains M4 work.
+ingress service into mixed event/hybrid hierarchy remains M4 work. Registered-event
+composites route root ingress to retained leaf ledgers and restore the whole tree.
 
 ## Event director adapters
 
@@ -319,5 +320,7 @@ selection compares child semantic keys with its own queue; the completed record
 must match the selected occurrence. `tempo_runtime_progress_budget` supplies an
 explicit work budget without changing the child configuration. Descriptor sizes,
 CFFI and Python capability flags change together. See [event composites](composition.md#registered-event-hierarchy)
-for the implemented incoming-boundary profile and remaining outgoing/mixed-mode
-work.
+for implemented input/output boundaries, tree scopes, and remaining mixed-mode
+work. `tempo_runtime_last_execution_event` returns the latest executed reaction,
+including a labeled provisional record. Its borrowed lifetime ends at the next
+mutation; it cannot be used as a committed output sink.

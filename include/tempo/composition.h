@@ -32,6 +32,8 @@ TEMPO_API int tempo_composite_bind(tempo_runtime_t *parent,uint32_t participant,
  * exported effects are visible immediately to enclosing event selection.
  * Leaf names must be globally unique for stable flat/nested semantic ordering.
  * Initial work must be timers/injected events, not initialize-time emissions.
+ * Complete restoration requires all child state, staged effects and director
+ * checkpoints. A parent scope then covers the whole event tree.
  * Ownership and depth rules match tempo_composite_bind. */
 TEMPO_API int tempo_event_composite_bind(tempo_runtime_t *,uint32_t,tempo_runtime_t *,const tempo_composite_config_t *);
 /* Bind an unconnected sampled input at an idle boundary. Payload is copied.
@@ -41,7 +43,10 @@ TEMPO_API int tempo_event_composite_bind(tempo_runtime_t *,uint32_t,tempo_runtim
 TEMPO_API int tempo_runtime_bind_sample(tempo_runtime_t *,uint32_t participant,
                                        uint32_t input,const tempo_payload_t *,
                                        const tempo_sample_provenance_t *);
-/* Receive an existing exact occurrence into a restorable local child scope.
+/* Receive an existing exact occurrence into a restorable runtime scope.
+ * For an owned event hierarchy, enter through the root boundary. Input aliases
+ * route to a leaf ledger; all enclosing scopes wait for a tree rewind. Direct
+ * receipt through a borrowed child handle returns ERR_STATE.
  * Only destination/local port are remapped; identity, tags and semantic order
  * are retained. Payload is copied into an ingress ledger outside snapshots.
  * receiver_epoch identifies the destination run (the origin epoch is retained).

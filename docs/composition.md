@@ -53,9 +53,9 @@ conservative, periodic and hybrid child directors and initial pending exact
 work; it advertises no exact-event reaction or boundary-discovery capability.
 It supplies no event conversion, composite output-bound derivation or broker
 placement. The separate registered-event profile below supplies registered event
-selection and incoming boundary routing. Outgoing event exports, live parent
-ingress across composite restoration, and event-parent/hybrid-child examples
-remain required M4 work. They are not implied by sampled hierarchy.
+selection, incoming/outgoing boundary routing, and retained parent ingress across
+whole-tree restoration. Mixed event-parent/hybrid-child examples and composite
+output bounds remain required M4 work. They are not implied by sampled hierarchy.
 
 ## Runnable evidence
 
@@ -119,10 +119,9 @@ limits are 64 director levels and 65,536 leaves. Initialization registers timers
 or injects events; initialize-time output emission is rejected in this profile
 so assembling/resetting wrappers cannot lose an early output.
 
-This profile currently rejects numerical/hybrid or
-conservative parent coordination, and provisional scope restoration of the
-whole event tree. It does not advertise complete restoration merely because
-individual leaves can restore. Local leaf-to-leaf connections inside a child
+This profile currently rejects numerical/hybrid or conservative parent
+coordination. Complete restoration requires each leaf to support complete
+checkpointing and staged effects, and every local director to save its state. Local leaf-to-leaf connections inside a child
 remain normal event connections; enclosing input and output connections are supported.
 These limitations remain implementation work, not completed M4 combinations.
 
@@ -140,3 +139,35 @@ ambiguous names and colliding initial ingress keys.
 Export tests compare flat and nested local-plus-sibling fanout, with five output
 wrappers and three input wrappers, two identical occurrences, both zero and
 positive connection delays, causal references and reset/repeat.
+
+## Event-tree scopes and retained inputs
+
+A scope opened on the parent recursively checkpoints all event children, their
+local directors, input/output candidates, queues, logical counters and execution
+ceilings. Executed leaf records propagate to parent diagnostics as provisional;
+committed accessors at every level hide them until the outer scope accepts.
+`tempo_runtime_last_execution_event` exposes a borrowed provisional-aware record
+for director coordination, not irreversible output. A child effect routed to a
+sibling is covered by that sibling's scope. Advancing an independently scoped
+child against an irrevocable parent/sibling is rejected.
+
+For new external input during a trial, call `tempo_runtime_receive` at the root
+boundary. It preserves the supplied semantic key and occurrence identity while
+resolving input aliases. Only the final leaf retains the owned receipt outside
+snapshots, and every enclosing runtime waits for rewind. Before restoring any
+sibling, the runtime validates new receipts against all saved child clocks and
+enclosing semantic prefixes. An input later than an idle child's clock but
+earlier than its parent's saved prefix still requires an older parent scope.
+Rewinding an ancestor invalidates younger tokens, retains new receipts, restores
+queued internal effects once, and discards the provisional trace suffix.
+Transmission IDs remain outside rollback; newly emitted replacements get fresh
+IDs. This is coordinated tree restoration, not an anti-message protocol.
+
+The event-composition test snapshots a pending sibling delivery, restores and
+replays it, receives two later-arriving inputs through three wrapper levels,
+rejects an insufficiently old checkpoint before either sibling changes, then
+rewinds the enclosing scope and accepts six reactions exactly once. It also
+checks nested acceptance, duplicate receipt, epoch/reset behavior, absent child
+restoration, callback failure during partial checkpointing, and destruction with
+pending provisional work and dirty ingress. All checkpoint resources are
+released on these paths.

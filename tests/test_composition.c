@@ -163,6 +163,14 @@ static void budget_cleanup(void)
     CHECK_U64(leaf.state.time,0); CHECK_F(leaf.state.x,1,0); CHECK_U64(leaf.saves,leaf.releases);
     tempo_runtime_free(parent); CHECK_U64(leaf.destroyed,1);
 }
+static void active_trial_cleanup(void)
+{
+    integrator leaf={.initial=1}; tempo_runtime_t *root=chain(&leaf,3);
+    tempo_scope_t *scope; tempo_trial_t *trial;
+    OK(tempo_scope_begin(root,&scope)); OK(tempo_trial_begin(root,250000000,&trial));
+    /* Trial-owned descendant checkpoints must retire before outer scopes. */
+    tempo_runtime_free(root); CHECK_U64(leaf.saves,leaf.releases); CHECK_U64(leaf.destroyed,1);
+}
 static void ownership_and_depth(void)
 {
     integrator leaf={.initial=1}; tempo_runtime_t *child=chain(&leaf,1),*parent=make_runtime(1,false),*other=make_runtime(1,false);
@@ -197,7 +205,7 @@ int main(void)
     numerical_hierarchy(6,TEMPO_JACOBI,true);
     numerical_hierarchy(3,TEMPO_GAUSS_SEIDEL,true);
     local_director(TEMPO_JACOBI); local_director(TEMPO_GAUSS_SEIDEL);
-    missing_restore(); budget_cleanup(); ownership_and_depth(); invalid_mapping();
+    missing_restore(); budget_cleanup(); active_trial_cleanup(); ownership_and_depth(); invalid_mapping();
     for (unsigned i=0;i<nplans;i++) tempo_plan_free(plans[i]);
     return TEST_RESULT();
 }

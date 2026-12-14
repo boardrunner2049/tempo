@@ -118,6 +118,10 @@ TEMPO_API tempo_runtime_stats_t tempo_runtime_statistics(const tempo_runtime_t *
  * Optimistic policies must withhold these records until commitment. */
 TEMPO_API const tempo_message_t *tempo_runtime_committed_event(const tempo_runtime_t *, size_t index);
 TEMPO_API size_t tempo_runtime_committed_count(const tempo_runtime_t *);
+/* Latest executed reaction, including provisional scope work. Borrowed until
+ * the next mutation. NULL before any reaction or after restoring before it.
+ * For director coordination/diagnostics only, never an irreversible sink. */
+TEMPO_API const tempo_message_t *tempo_runtime_last_execution_event(const tempo_runtime_t *);
 #ifdef __cplusplus
 }
 #endif

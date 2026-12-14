@@ -108,5 +108,8 @@ void tempo__ingress_clear(tempo_runtime_t *);
 size_t tempo__scope_committed_count(const tempo_runtime_t *);
 uint64_t tempo__scope_id(const tempo_scope_t *);
 void tempo__scope_release_all(tempo_runtime_t *);
+void tempo__scope_abandon(tempo_scope_t *);
+int tempo__scope_validate_rewind(const tempo_scope_t *, const tempo_semantic_key_t *);
+int tempo__composite_validate_restore(const void *, const tempo_semantic_key_t *);
 void tempo__runtime_release_checkpoints(tempo_runtime_t *);
 #endif

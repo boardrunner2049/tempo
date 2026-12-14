@@ -286,6 +286,8 @@ tempo_runtime_stats_t tempo_runtime_statistics(const tempo_runtime_t *);
 const tempo_message_t *tempo_runtime_committed_event(const tempo_runtime_t *, size_t index);
 size_t tempo_runtime_committed_count(const tempo_runtime_t *);
 
+const tempo_message_t *tempo_runtime_last_execution_event(const tempo_runtime_t *);
+
 typedef struct tempo_checkpoint tempo_checkpoint_t;
 
 int tempo_participant_save(tempo_runtime_t *, uint32_t, tempo_checkpoint_t **);
