@@ -55,8 +55,8 @@ It supplies no event conversion, composite output-bound derivation or broker
 placement. The separate registered-event profile below supplies registered event
 selection, incoming/outgoing boundary routing, and retained parent ingress across
 whole-tree restoration. The hybrid profile below adds delegated continuous advancement and exact
-boundary reactions. General interval-effect exports and composite output bounds
-remain required M4 work. They are not implied by sampled hierarchy.
+boundary reactions. Transactional interval-effect exports are described below; broader sampled
+boundaries and composite output bounds remain required M4 work. They are not implied by sampled hierarchy.
 
 ## Runnable evidence
 
@@ -217,12 +217,44 @@ The tests additionally compare flat/nested normalized keys, production tags and
 causes under reversed registration, depths one and three, zero/positive delays,
 iteration, adaptive stepping, zero-time boundaries, registered timers and reset.
 
-M4 remains incomplete. Cross-director effects emitted *during a continuous
-trial* require transactional queues covering every affected destination. Until
-that service is implemented, such an export returns an explicit unsupported
-error naming its source and destination; the failed parent trial restores its
-state and publishes no accepted effect. Boundary-reaction exports work because
-all affected continuous work has already reached that boundary. General
-sampled input boundary mappings for this hybrid profile and derived conservative
-composite bounds also remain required work. None of this enables process
-transport or optimistic commitment.
+## Trial exports across directors
+
+A native hierarchy now journals each candidate delivery in every active
+source-side interval, including enclosing and nested adaptive trials. Entries
+identify the destination runtime and unique transmission instance; the queue
+owns the payload. An interval export needs a common enclosing trial covering
+source and destination. Neither siblings nor ancestors may consume those
+occurrences until the enclosing intervals accept: exact descendant dispatch is
+rejected while an ancestor interval is open.
+
+Rewind removes only identified trial occurrences from the existing queues. It
+does not replace a sibling queue with an old snapshot, remove unrelated inputs,
+or rewind receipt knowledge. Child checkpoint restoration still restores model,
+director and local pending state. Repeated removal is harmless when an inner
+rollback already removed a delivery. Released child journals do not erase the
+parent's rollback responsibility. Acceptance clears provisional markers only
+when no enclosing trial or scope remains.
+
+Trial boundary inspection and semantic effect comparisons include journaled
+exports even when their destinations are outside the child's local tree.
+Rejected attempts therefore cannot be accepted just because local numeric
+outputs converge while their exported event histories differ. Journals are
+allocated only for hierarchy execution that actually delivers trial effects.
+Their retained capacity contributes to state-memory counters. `max_pending`
+bounds each trial's retained delivery entries; canceled entries are pruned
+before reporting exhaustion. Exhaustion fails the trial and restores state.
+
+The hybrid suite exercises source-child to sibling-child, source-child to a
+parent-local receiver, and parent-local source to child receiver. It varies
+registration order, hierarchy depth, child iteration, parent iteration and step
+doubling, and zero/positive connection delay. A source emitting in an interval
+at 0.3 s delivers exactly once after retries, with original production time and
+modeled receive time. Unrelated queued equal-valued inputs retain their identity
+and execute independently. Tests also cover explicit rejection of descendant
+reaction during an ancestor trial and journal exhaustion without accepted output.
+This local coordinated rollback mechanism is not Time Warp: it does not process
+stragglers, anti-messages, or distributed commitment.
+
+M4 still needs general sampled input boundary mappings for the hybrid profile
+and conservative composite bounds. Process transport and optimistic commitment
+remain separate required milestones.

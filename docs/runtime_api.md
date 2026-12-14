@@ -357,6 +357,6 @@ and replaying a reaction allocates fresh transmission instances for its outputs.
 explicit reaction at a temporary ceiling, unchanged deadlines, repeated
 same-time reactions, wrong-tag rejection, half-open run-end rejection, reset,
 and scope replay. It resumes continuous evolution to `x=0.7` at 1 s. The public
-operations are native mechanisms for the mixed composite adapter; this test
-alone does not establish a working mixed composite boundary or exported trial
-effects across directors.
+operations are used by the [hybrid composite adapter](composition.md#hybrid-child-directors).
+Its hierarchy tests additionally exercise transparent boundary routing and
+transactional trial exports across directors.

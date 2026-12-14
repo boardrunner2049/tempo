@@ -8,6 +8,7 @@ struct tempo_sample_view {
     uint8_t *bytes;
     tempo_sample_provenance_t *provenance;
 };
+typedef struct { tempo_runtime_t *target; uint64_t instance; } trial_delivery;
 struct tempo_trial {
     tempo_runtime_t *owner;
     struct tempo_trial *parent;
@@ -17,6 +18,8 @@ struct tempo_trial {
     tempo_time_t start, end;
     uint32_t saved;
     uint8_t *completed;
+    trial_delivery *deliveries;
+    uint32_t n_deliveries, cap_deliveries;
 };
 
 int tempo_sample_view_refresh(tempo_sample_view_t *v, uint32_t id)
@@ -109,9 +112,60 @@ int tempo__sample_view_hold(tempo_runtime_t *r, const tempo_sample_view_t *v,
     return TEMPO_OK;
 }
 
+/* Native callbacks are sequential. Exact dispatch is disabled while an
+ * ancestor interval is open. Every delivered candidate is journaled by all
+ * source-side enclosing intervals, including nested adaptive trials. */
+int tempo__trial_route(tempo_runtime_t *source,tempo_runtime_t *target)
+{
+    bool active=false,covered=false;
+    for (tempo_runtime_t *r=source;r;r=r->composition_parent) if (r->trial) {
+        active=true;
+        for (tempo_runtime_t *p=target;p;p=p->composition_parent) if (p==r) covered=true;
+    }
+    if (active && !covered) return TEMPO_ERR_UNSUPPORTED;
+    return covered?1:0;
+}
+static tempo_message_t *find_delivery(const trial_delivery *delivery)
+{
+    tempo_delivery_queue_t *q=&delivery->target->queue;
+    for (uint32_t i=0;i<q->n;i++) {
+        tempo_message_t *m=q->items[i].record; if (m->instance==delivery->instance) return m;
+    }
+    return NULL;
+}
+int tempo__trial_track_delivery(tempo_runtime_t *source,tempo_runtime_t *target,uint64_t instance)
+{
+    if (!source->composition_parent && !source->n_event_directors) return TEMPO_OK;
+    for (tempo_runtime_t *r=source;r;r=r->composition_parent) for (tempo_trial_t *t=r->trial;t;t=t->parent) {
+        if (t->n_deliveries==r->cfg.max_pending) {
+            uint32_t kept=0;
+            for (uint32_t i=0;i<t->n_deliveries;i++) if (find_delivery(&t->deliveries[i])) t->deliveries[kept++]=t->deliveries[i];
+            t->n_deliveries=kept;
+            if (kept==r->cfg.max_pending) return tempo__runtime_fail(r,TEMPO_ERR_OVERFLOW,"trial delivery journal limit %u reached",r->cfg.max_pending);
+        }
+        uint32_t before=t->cap_deliveries;
+        uint64_t next_capacity=t->n_deliveries<before?before:(before?(uint64_t)before*2:8);
+        if ((next_capacity-before)*sizeof(trial_delivery)>UINT64_MAX-r->stats.state_bytes) return TEMPO_ERR_OVERFLOW;
+        int rc=TEMPO_RESERVE(&t->deliveries,&t->cap_deliveries,t->n_deliveries+1,trial_delivery); if (rc<0) return rc;
+        r->stats.state_bytes+=(uint64_t)(t->cap_deliveries-before)*sizeof(trial_delivery);
+        if (r->stats.state_bytes>r->stats.state_peak) r->stats.state_peak=r->stats.state_bytes;
+        t->deliveries[t->n_deliveries++]=(trial_delivery){target,instance};
+    }
+    return TEMPO_OK;
+}
+static void commit_deliveries(tempo_trial_t *t)
+{
+    if (t->parent || t->owner->scope) return;
+    for (tempo_runtime_t *r=t->owner->composition_parent;r;r=r->composition_parent) if (r->trial || r->scope) return;
+    for (uint32_t i=0;i<t->n_deliveries;i++) {
+        tempo_message_t *m=find_delivery(&t->deliveries[i]); if (m) m->flags&=~TEMPO_MESSAGE_PROVISIONAL;
+    }
+}
 static void release_trial(tempo_trial_t *t)
 {
     for (uint32_t i = 0; i < t->saved; i++) tempo_checkpoint_release(t->states[i]);
+    t->owner->stats.state_bytes-=(uint64_t)t->cap_deliveries*sizeof(trial_delivery);
+    free(t->deliveries);
     t->owner->trial = t->parent;
     free(t->states); free(t->completed); free(t);
 }
@@ -170,7 +224,10 @@ tempo_trial_t *tempo_runtime_trial(tempo_runtime_t *r) { return r ? r->trial : N
 uint64_t tempo__trial_id(const tempo_trial_t *t) { return t ? t->id : 0; }
 size_t tempo_trial_effect_count(const tempo_trial_t *t)
 {
-    return t && t->owner->trial == t ? t->owner->n_effects - t->effect_base : 0;
+    if (!t || t->owner->trial!=t) return 0;
+    size_t count=t->owner->n_effects-t->effect_base;
+    for (uint32_t i=0;i<t->n_deliveries;i++) count+=find_delivery(&t->deliveries[i])!=NULL;
+    return count;
 }
 int tempo_trial_error_estimate(tempo_trial_t *t, double residual)
 {
@@ -199,6 +256,9 @@ int tempo_trial_rewind(tempo_trial_t *t)
     if (!t || t->owner->trial != t || t->owner->in_callback) return TEMPO_ERR_STATE;
     tempo_runtime_t *r = t->owner;
     while (r->n_effects > t->effect_base) free(r->effects[--r->n_effects]);
+    for (uint32_t i=0;i<t->n_deliveries;i++)
+        free(tempo__dq_remove_instance(&t->deliveries[i].target->queue,t->deliveries[i].instance));
+    t->n_deliveries=0;
     int result = TEMPO_OK;
     for (uint32_t i = 0; i < t->saved; i++) {
         int rc = tempo_participant_restore(r, t->states[i]);
@@ -315,9 +375,9 @@ int tempo_trial_accept(tempo_trial_t *t)
         if (t->completed[i] != 1) return tempo__runtime_fail(r, TEMPO_ERR_STATE, "numerical trial: participant '%s' has not completed the interval", r->parts[i].ctx.name);
         if (r->parts[i].commit_serial == UINT64_MAX) return TEMPO_ERR_OVERFLOW;
     }
-    const tempo_message_t *tree_pending=r->n_event_directors?tempo_runtime_peek(r):NULL;
+    const tempo_message_t *tree_pending=tempo_trial_pending_effect(t);
     if (tree_pending && tree_pending->receive.time<t->end)
-        return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"numerical trial discovered an interior child event; hybrid recovery required");
+        return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"numerical trial discovered an interior event; hybrid recovery required");
     for (uint32_t i = 0; i < r->n_effects; i++) {
         if (r->effects[i]->receive.time < t->end)
             return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "numerical trial discovered an interior event; hybrid boundary recovery required");
@@ -348,6 +408,7 @@ int tempo_trial_accept(tempo_trial_t *t)
     if (!r->scope) for (uint32_t i = 0; i < r->n_effects; i++) r->effects[i]->flags &= ~TEMPO_MESSAGE_PROVISIONAL;
     int rc = tempo__runtime_publish_effects(r);
     if (rc < 0) return rc;
+    commit_deliveries(t);
     for (uint32_t i = 0; i < t->saved; i++) {
         if (!r->scope) r->parts[i].clocks.committed = r->parts[i].clocks.reached.reached;
         r->parts[i].commit_serial++;
@@ -386,6 +447,10 @@ const tempo_message_t *tempo_trial_pending_effect(const tempo_trial_t *t)
         const tempo_message_t *m=t->owner->effects[i];
         if (!least || tempo_semantic_key_compare(&m->order,&least->order)<0) least=m;
     }
+    for (uint32_t i=0;i<t->n_deliveries;i++) {
+        const tempo_message_t *m=find_delivery(&t->deliveries[i]);
+        if (m && (!least || tempo_semantic_key_compare(&m->order,&least->order)<0)) least=m;
+    }
     return least;
 }
 void tempo_effect_view_free(tempo_effect_view_t *v)
@@ -394,13 +459,18 @@ void tempo_effect_view_free(tempo_effect_view_t *v)
     for (uint32_t i=0;i<v->count;i++) free(v->messages[i]);
     free(v->messages); free(v);
 }
+static int capture_message(tempo_effect_view_t *v,uint32_t *capacity,uint32_t limit,const tempo_message_t *m)
+{
+    for (uint32_t i=0;i<v->count;i++) if (v->messages[i]->instance==m->instance) return TEMPO_OK;
+    if (v->count>=limit) return TEMPO_ERR_OVERFLOW;
+    int rc=TEMPO_RESERVE(&v->messages,capacity,v->count+1,tempo_message_t *); if (rc<0) return rc;
+    tempo_message_t *copy=tempo__message_copy(m); if (!copy) return TEMPO_ERR_NO_MEMORY;
+    v->messages[v->count++]=copy; return TEMPO_OK;
+}
 static int capture_tree_queue(tempo_runtime_t *r,tempo_effect_view_t *v,uint32_t *capacity,uint32_t limit)
 {
     for (uint32_t i=0;i<r->queue.n;i++) {
-        if (v->count==limit) return TEMPO_ERR_OVERFLOW;
-        int rc=TEMPO_RESERVE(&v->messages,capacity,v->count+1,tempo_message_t *); if (rc<0) return rc;
-        tempo_message_t *copy=tempo__message_copy(r->queue.items[i].record); if (!copy) return TEMPO_ERR_NO_MEMORY;
-        v->messages[v->count++]=copy;
+        int rc=capture_message(v,capacity,limit,r->queue.items[i].record); if (rc<0) return rc;
     }
     for (uint32_t i=0;i<r->plan->n_parts;i++) if (r->parts[i].event_child) {
         int rc=capture_tree_queue(r->parts[i].event_child,v,capacity,limit); if (rc<0) return rc;
@@ -421,8 +491,13 @@ int tempo_trial_effects_capture(const tempo_trial_t *t, tempo_effect_view_t **ou
         if (!v->messages[i]) { tempo_effect_view_free(v); return TEMPO_ERR_NO_MEMORY; }
         v->count++;
     }
+    uint32_t capacity=count?count:1;
+    for (uint32_t i=0;i<t->n_deliveries;i++) {
+        const tempo_message_t *m=find_delivery(&t->deliveries[i]); if (!m) continue;
+        int rc=capture_message(v,&capacity,t->owner->cfg.max_pending,m);
+        if (rc<0) { tempo_effect_view_free(v); return rc; }
+    }
     if (t->owner->n_event_directors) {
-        uint32_t capacity=count?count:1;
         int rc=capture_tree_queue(t->owner,v,&capacity,t->owner->cfg.max_pending);
         if (rc<0) { tempo_effect_view_free(v); return rc; }
     }

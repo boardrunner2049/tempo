@@ -32,7 +32,11 @@ TEMPO_API void tempo_sample_view_free(tempo_sample_view_t *);
  * Trials form a stack (maximum depth 64). Accepting a child retains its
  * state/effects provisionally in its parent; only outer acceptance commits.
  * Only the top trial can execute, rewind, accept or discard. A child boundary
- * cannot exceed its parent boundary. Reset/free release the complete stack. */
+ * cannot exceed its parent boundary. Native hierarchy deliveries are journaled
+ * by enclosing trials; rewind removes only their identified queued occurrences.
+ * Exact descendant reactions wait until ancestor intervals accept. Journal
+ * retention is bounded by max_pending per trial and counted in state bytes.
+ * Reset/free release the complete stack. */
 TEMPO_API int tempo_trial_begin(tempo_runtime_t *, tempo_time_t end, tempo_trial_t **);
 /* Borrowed current token, or NULL; reset invalidates owned trial tokens even
  * when a later adapter reset fails. Useful for policy cleanup after failure. */
@@ -44,7 +48,9 @@ typedef struct tempo_effect_view tempo_effect_view_t;
 TEMPO_API int tempo_trial_effects_capture(const tempo_trial_t *, tempo_effect_view_t **);
 TEMPO_API bool tempo_effect_view_equal(const tempo_effect_view_t *, const tempo_effect_view_t *);
 TEMPO_API void tempo_effect_view_free(tempo_effect_view_t *);
-/* Borrowed least staged effect of the active trial; NULL if empty. */
+/* Borrowed least trial boundary: staged effects, pending descendant work and
+ * journaled deliveries (including targets outside this local director). NULL
+ * if empty. effect_count counts staged and still-pending journaled effects. */
 TEMPO_API const tempo_message_t *tempo_trial_pending_effect(const tempo_trial_t *);
 TEMPO_API size_t tempo_trial_effect_count(const tempo_trial_t *);
 /* Error-estimate records are independent of fixed-point iteration residuals. */

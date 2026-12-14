@@ -192,5 +192,6 @@ const uint8_t *tempo__dq_payload(const tempo_delivery_queue_t *q,
 /* Peek/pop the earliest delivery. Returns NULL / false when empty. */
 const tempo_delivery_t *tempo__dq_peek(const tempo_delivery_queue_t *q);
 bool tempo__dq_pop(tempo_delivery_queue_t *q, tempo_delivery_t *out);
+void *tempo__dq_remove_instance(tempo_delivery_queue_t *, uint64_t instance);
 
 #endif /* TEMPO_INTERNAL_H */

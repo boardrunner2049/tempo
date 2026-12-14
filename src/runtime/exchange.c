@@ -89,12 +89,11 @@ int tempo__runtime_enqueue(tempo_runtime_t *r, tempo_message_t *m)
 static int stage_to(tempo_runtime_t *r, const tempo_message_t *message, tempo_runtime_t *target)
 {
     tempo_message_t *m;
-    if (target!=r) for (tempo_runtime_t *owner=r;owner;owner=owner->composition_parent) if (owner->trial) {
-        return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,
-            "interval event export from '%s' to '%s' requires transactional cross-director queues",
-            r->parts[message->source].ctx.name,target->parts[message->destination].ctx.name);
-    }
-    if (r->event_route_offsets && !!r->scope!=!!target->scope)
+    int transaction=tempo__trial_route(r,target);
+    if (transaction<0) return tempo__runtime_fail(r,transaction,
+        "interval export from '%s' to '%s' lacks a common restorable director",
+        r->parts[message->source].ctx.name,target->parts[message->destination].ctx.name);
+    if (!transaction && r->event_route_offsets && !!r->scope!=!!target->scope)
         return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"event route from '%s' to '%s' crosses an unsupported provisional boundary",
             r->parts[message->source].ctx.name,target->parts[message->destination].ctx.name);
     if (r->n_effects >= r->cfg.max_pending || r->queue.n > r->cfg.max_pending - r->n_effects - 1)
@@ -129,7 +128,9 @@ int tempo__runtime_publish_effects(tempo_runtime_t *r)
         }
         bool registered = false;
         if (rc == TEMPO_OK) {
-            rc = tempo__runtime_enqueue(r->event_route_offsets ? r->effect_targets[i] : r, m);
+            tempo_runtime_t *target=r->event_route_offsets ? r->effect_targets[i] : r;
+            rc=tempo__trial_track_delivery(r,target,m->instance);
+            if (rc==TEMPO_OK) rc=tempo__runtime_enqueue(target,m);
             registered = rc == TEMPO_OK;
         }
         if (rc == TEMPO_OK && source->stream) {
@@ -363,6 +364,8 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
     if (!r) return TEMPO_ERR_INVALID_ARG;
     if (r->failure) return r->failure;
     if (!r->started || r->in_callback || r->trial) return TEMPO_ERR_STATE;
+    for (tempo_runtime_t *parent=r->composition_parent;parent;parent=parent->composition_parent)
+        if (parent->trial) return TEMPO_ERR_STATE;
     if (r->ingress_dirty || (r->events_delegated && !r->dispatching_boundary)) return TEMPO_WAITING;
     if (!r->coordinated && !r->hybrid) {
         for (uint32_t i = 0; i < r->plan->n_parts; i++)

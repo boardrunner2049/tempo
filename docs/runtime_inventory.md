@@ -544,3 +544,42 @@ export rejection checks also passed in normal and sanitizer builds. The new
 composite does not advertise constant sampled-input support. Both nested
 example commands printed the expected 0.7 endpoint and 300000000 ns input time.
 Generated CFFI declarations and whitespace checks passed.
+
+## M4 transactional interval exports across native directors
+
+Following `6be1fe7`, hierarchy interval effects can reach sibling and ancestor
+queues provisionally. Every enclosing source-side trial journals delivery
+identity/target, and exact dispatch is prohibited under an open ancestor trial.
+Rewind removes only those queued instances, preserving unrelated ingress and
+receipt ledgers. Semantic comparison/boundary inspection includes exported
+journal records outside the local child tree. This replaces the prior explicit
+interval-export rejection; unsupported crossings without a common trial still
+fail. No public ABI layout changes are needed.
+
+The expanded hybrid fixture covers two depths, both registration orders,
+source/receiver placement in children or at the parent, child fixed-point
+iteration, parent fixed/iterative/adaptive methods, and zero/positive delay.
+A direct interval emission at 0.3 s survives as exactly one accepted occurrence
+with original production/receive tags after rejected trials. Equal-valued
+unrelated queued input keeps its identity and executes independently. Separate
+checks prohibit a descendant reaction while an ancestor trial is open and
+exhaust a delivery journal after partial registration, requiring complete
+restoration and zero committed events. Retained journal capacity is included in
+state bytes; nonhierarchical runs do not allocate journals.
+
+This is native coordinated numerical rollback, not optimistic LP execution.
+Broader sampled boundary mappings and conservative composite bounds remain M4
+work. M5–M8 and the original acceptance scope remain active.
+
+The event-history rejection fixture initially had no numerical coupling
+variables, so selecting iteration did not cause a retry. It now includes an
+explicit internal sampled coupling variable. Deterministic exports pass replay;
+a deliberately changing export history fails without consuming the unrelated
+input or committing any event. Positive nested-iteration cases use that coupling
+as well. Six focused address/undefined-behavior suites pass with this expanded
+coverage. Generated declarations and whitespace checks pass.
+
+Final verification for this increment: all 32 normal Meson suites pass (including
+Python/CFFI; Python suite 40.49 s). The generated declaration check and
+`git diff --check` pass. No external simulator or distributed transport evidence
+is claimed by these local hierarchy tests.

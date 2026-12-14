@@ -90,6 +90,8 @@ int tempo__periodic_after(tempo_runtime_t *, const tempo_message_t *);
 int tempo__periodic_reset(tempo_runtime_t *);
 void tempo__periodic_free(tempo_runtime_t *);
 uint64_t tempo__trial_id(const tempo_trial_t *);
+int tempo__trial_route(tempo_runtime_t *, tempo_runtime_t *);
+int tempo__trial_track_delivery(tempo_runtime_t *, tempo_runtime_t *, uint64_t);
 int tempo__runtime_fail(tempo_runtime_t *, int, const char *format, ...);
 int tempo__slots_new(const tempo_port_desc_t *, uint32_t, tempo_slot_t **, uint8_t **);
 void tempo__slots_copy(tempo_slot_t *, const tempo_slot_t *, uint32_t);

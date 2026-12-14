@@ -151,3 +151,30 @@ bool tempo__dq_pop(tempo_delivery_queue_t *q, tempo_delivery_t *out)
     }
     return true;
 }
+
+/* V2 rollback removes one identified occurrence without rebuilding or
+ * replacing the queue, so unrelated/ newly received records remain intact. */
+void *tempo__dq_remove_instance(tempo_delivery_queue_t *q,uint64_t instance)
+{
+    if (q->routes) return NULL;
+    for (uint32_t index=0;index<q->n;index++) {
+        tempo_message_t *m=q->items[index].record;
+        if (!m || m->instance!=instance) continue;
+        q->n--; if (index==q->n) return m;
+        q->items[index]=q->items[q->n];
+        uint32_t i=index;
+        while (i && dq_cmp(q,&q->items[i],&q->items[(i-1)/2])<0) {
+            uint32_t parent=(i-1)/2; tempo_delivery_t swap=q->items[i];
+            q->items[i]=q->items[parent]; q->items[parent]=swap; i=parent;
+        }
+        if (i!=index) return m;
+        while (i<q->n/2) {
+            uint32_t left=2*i+1,right=left+1,best=left;
+            if (right<q->n && dq_cmp(q,&q->items[right],&q->items[left])<0) best=right;
+            if (dq_cmp(q,&q->items[i],&q->items[best])<=0) break;
+            tempo_delivery_t swap=q->items[i]; q->items[i]=q->items[best]; q->items[best]=swap; i=best;
+        }
+        return m;
+    }
+    return NULL;
+}
