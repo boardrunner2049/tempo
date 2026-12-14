@@ -5,12 +5,12 @@ The native V2 event, conservative, numerical, adaptive, periodic and hybrid
 mechanisms and local composite profiles are exercised by the current suite;
 [the implementation inventory](runtime_inventory.md) records their evidence and
 remaining combinations. M5 native conservative process coordination now has
-loopback multi-worker and broker-hierarchy evidence; deployment configuration
-and multi-host measurements remain pending. The local Time Warp event profile
+loopback multi-worker and broker-hierarchy evidence; the V2 configuration layer launches/reaps the same native endpoints. Only
+loopback deployment has been tested; multi-host measurements are unavailable. The local Time Warp event profile
 now demonstrates rollback/cancellation/GVT and provisional model outcomes;
-remaining M6 acceptance review,
-real native adapter evidence, complete configuration parity and final delivery
-measurements remain required; they are not excluded from scope.
+real FMI/FastDyn profiles and public external-policy builds have executable
+evidence. Final acceptance/support audit, FastDyn plugin configuration and
+delivery measurements remain required; they are not excluded from scope.
 
 The phase descriptions below preserve the earlier project history. Historical
 Python-driven FastDyn demonstrations are not evidence for the assignment's

@@ -51,7 +51,7 @@ Run `build/examples/native_events` after building. See
 and remaining work. Native numerical, adaptive, periodic, hybrid, composite,
 conservative process and local Time Warp profiles now have executable tests.
 The [V2 configuration profile](docs/runtime_configuration.md) provides runnable
-Python/TOML examples; process/real-adapter configuration and the final
+Python/TOML examples; FastDyn plugin configuration and the final
 acceptance/performance delivery remain in progress. Real FMI and
 [FastDyn-owned native integration](integrations/fastdyn/README.md) have documented
 capability limits and measured reached-time evidence.

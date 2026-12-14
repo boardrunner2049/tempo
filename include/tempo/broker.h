@@ -47,6 +47,12 @@ TEMPO_API int tempo_broker_start(tempo_broker_t *);
  * Infrastructure errors are sticky and name endpoint/routing operation. */
 TEMPO_API int tempo_broker_progress(tempo_broker_t *,uint32_t units,size_t byte_budget);
 TEMPO_API tempo_broker_stats_t tempo_broker_statistics(const tempo_broker_t *);
+/* Native blocking convenience loop for a preconfigured endpoint. No Python
+ * callback/poll loop is needed. work/byte budgets retain progress fairness.
+ * idle_timeout_ms (1..3600000) is a wall-clock failure watchdog only; it never
+ * advances simulation time. Returns COMPLETE on orderly shutdown or a sticky
+ * error naming the endpoint. Caller retains destruction/process ownership. */
+TEMPO_API int tempo_broker_run(tempo_broker_t *,uint32_t work_budget,size_t byte_budget,uint32_t idle_timeout_ms);
 TEMPO_API const char *tempo_broker_error(const tempo_broker_t *);
 #ifdef __cplusplus
 }

@@ -12,8 +12,8 @@ from .errors import CompileError, TempoError, check
 from .types import Feature
 
 
-def _v2(name, **fields):
-    return ffi.new(name + " *", dict(abi_version=2, struct_size=ffi.sizeof(name), **fields))
+def _v2(typename, **fields):
+    return ffi.new(typename + " *", dict(abi_version=2, struct_size=ffi.sizeof(typename), **fields))
 
 
 def _time(value, location):
@@ -53,6 +53,7 @@ class RuntimeSimulation:
         self._ports = []
         self._fmi = {}
         self._unbound_fmi = set()
+        self._deployment = None
         self.configuration = copy.deepcopy(configuration)
         self.source = source
         self._spec = self._plan = self._runtime = ffi.NULL
@@ -97,9 +98,13 @@ class RuntimeSimulation:
         if extra:
             raise ConfigError("settings do not apply to selected execution/mode: " + ", ".join(sorted(extra)), "coordination")
         deployment = raw.get("deployment", {})
-        _reject_unknown(deployment, {"transport"}, "deployment")
-        if deployment.get("transport", "in_process") != "in_process":
-            raise ConfigError(f"{mode} {execution}: this configuration profile supports in_process; native conservative worker/broker API is separate; distributed Time Warp is unsupported", "deployment.transport")
+        _reject_unknown(deployment, {"transport", "brokers", "workers", "epoch", "timeout_ms", "io_budget", "work_budget", "max_payload", "max_effects", "max_receipts", "max_receipt_bytes", "max_queued_bytes"}, "deployment")
+        if deployment.get("transport", "in_process") not in {"in_process", "tcp"}:
+            raise ConfigError("transport must be in_process or tcp", "deployment.transport")
+        if deployment.get("transport", "in_process") == "tcp" and (execution != "event" or mode == "optimistic"):
+            raise ConfigError(f"{mode} {execution}: process profile requires conservative/registered event execution; distributed Time Warp and numerical transport are unsupported", "deployment.transport")
+        if deployment.get("transport", "in_process") == "in_process" and set(deployment)-{"transport"}:
+            raise ConfigError("broker/worker settings require tcp transport", "deployment")
         if mode == "registered_events" and execution != "event":
             raise ConfigError("registered_events requires event execution", "coordination.mode")
         if mode == "optimistic" and execution != "event":
@@ -173,6 +178,14 @@ class RuntimeSimulation:
             self.ids[name] = i
             self.models.append(config)
             self._ports.append((["in", "command"], ["out"]))
+        if deployment.get("transport", "in_process") == "tcp":
+            if self._children or any(model is None or model.kind == 2 for model in self.models):
+                raise ConfigError("native process configuration currently supports reference counter/integrator leaves; remote composites/numerical/real-adapter deployment require another profile", "deployment")
+            for i, connection in enumerate(raw.get("connections", [])):
+                if connection.get("kind") != "event":
+                    raise ConfigError("native process profile requires exact event connections", f"connections[{i}]")
+            from .process_config import validate_topology
+            validate_topology(deployment, self.ids)
         trace = raw.get("trace", {})
         _reject_unknown(trace, {"enabled", "capacity"}, "trace")
         self._trace_request = int(trace.get("capacity", 4096)) if trace.get("enabled", False) else 0
@@ -249,6 +262,7 @@ class RuntimeSimulation:
             for pid, (library, pointer) in self._fmi.items():
                 adapter_error = ffi.string(library.tempo_fmi_error(pointer)).decode()
                 if adapter_error: detail += "; " + self.configuration["participants"][pid]["name"] + ": " + adapter_error
+            if self._deployment: detail += "; " + self._deployment.errors()
             raise TempoError(f"{self.source}: {operation}: {detail}", result)
         return result
 
@@ -319,67 +333,77 @@ class RuntimeSimulation:
             duplicate_positive=int(coord.get("duplicate_positive", False)), duplicate_negative=int(coord.get("duplicate_negative", False)),
             order=self._order(), order_count=len(self.ids), delays=array, delay_count=len(delays))
 
-    def compile(self):
-        if self._runtime: return self
+    def prepare_plan(self):
+        return self.compile(_plan_only=True)
+
+    def compile(self, _plan_only=False):
+        if self._runtime or (self._plan and _plan_only): return self
         try:
-            self._spec = lib.tempo_spec_new()
-            if not self._spec: raise MemoryError("tempo spec")
-            check(lib.tempo_spec_set_policy(self._spec, self.policy.encode()), "select policy")
-            check(lib.tempo_spec_set_end_time(self._spec, self.end), "end time")
-            for name in self.ids:
-                pid = ffi.new("uint32_t *")
-                check(lib.tempo_spec_add_participant(self._spec, name.encode(), b"reference", pid), "participant "+name)
-                if self.configuration["participants"][pid[0]]["type"] == "fmi3":
-                    self._open_fmi(pid[0])
-                    continue
-                for direction, ports in enumerate(self._ports[pid[0]]):
-                    for port in ports:
-                        check(lib.tempo_spec_add_port(self._spec, pid[0], port.encode(), direction, lib.TEMPO_TYPE_FLOAT64, 0, ffi.NULL), "port "+name+"."+port)
-            for i, entry in enumerate(self.configuration.get("connections", [])):
-                location = f"connections[{i}]"
-                _reject_unknown(entry, {"from", "to", "kind", "delay", "sampling"}, location)
-                if not {"from", "to", "kind", "delay"} <= entry.keys():
-                    raise ConfigError("from, to, kind and explicit physical delay are required", location)
-                kind = entry["kind"]
-                if kind not in {"event", "sampled"} or entry.get("sampling") != ("constant" if kind=="sampled" else None):
-                    raise ConfigError("event forbids sampling; sampled requires sampling='constant'", location)
-                if self._input_kind(entry["to"], location) != kind:
-                    raise ConfigError("reference event input is command; sampled input is in", location)
-                config = _v2("tempo_connection_config_t", kind=1 if kind=="event" else 2, sampling=int(kind=="sampled"), delay=_time(entry["delay"], location+".delay"))
-                check(lib.tempo_spec_connect(self._spec, entry["from"].encode(), entry["to"].encode(), config, ffi.NULL), location)
-            diagnostic = ffi.new("tempo_diagnostics_t *")
-            self._plan = lib.tempo_compile(self._spec, diagnostic)
-            if not self._plan: raise CompileError(diagnostic[0])
-            for pid in self._fmi:
-                groups = []
-                for direction, counter in ((0, lib.tempo_plan_n_inputs), (1, lib.tempo_plan_n_outputs)):
-                    ports = []
-                    for index in range(counter(self._plan, pid)):
-                        port = ffi.new("tempo_port_desc_t *")
-                        check(lib.tempo_plan_local_port(self._plan, pid, direction, index, port), "FMU port metadata")
-                        ports.append(ffi.string(port.name).decode())
-                    groups.append(ports)
-                self._ports[pid] = tuple(groups)
+            if not self._plan:
+                self._spec = lib.tempo_spec_new()
+                if not self._spec: raise MemoryError("tempo spec")
+                check(lib.tempo_spec_set_policy(self._spec, self.policy.encode()), "select policy")
+                check(lib.tempo_spec_set_end_time(self._spec, self.end), "end time")
+                for name in self.ids:
+                    pid = ffi.new("uint32_t *")
+                    check(lib.tempo_spec_add_participant(self._spec, name.encode(), b"reference", pid), "participant "+name)
+                    if self.configuration["participants"][pid[0]]["type"] == "fmi3":
+                        self._open_fmi(pid[0])
+                        continue
+                    for direction, ports in enumerate(self._ports[pid[0]]):
+                        for port in ports:
+                            check(lib.tempo_spec_add_port(self._spec, pid[0], port.encode(), direction, lib.TEMPO_TYPE_FLOAT64, 0, ffi.NULL), "port "+name+"."+port)
+                for i, entry in enumerate(self.configuration.get("connections", [])):
+                    location = f"connections[{i}]"
+                    _reject_unknown(entry, {"from", "to", "kind", "delay", "sampling"}, location)
+                    if not {"from", "to", "kind", "delay"} <= entry.keys():
+                        raise ConfigError("from, to, kind and explicit physical delay are required", location)
+                    kind = entry["kind"]
+                    if kind not in {"event", "sampled"} or entry.get("sampling") != ("constant" if kind=="sampled" else None):
+                        raise ConfigError("event forbids sampling; sampled requires sampling='constant'", location)
+                    if self._input_kind(entry["to"], location) != kind:
+                        raise ConfigError("reference event input is command; sampled input is in", location)
+                    config = _v2("tempo_connection_config_t", kind=1 if kind=="event" else 2, sampling=int(kind=="sampled"), delay=_time(entry["delay"], location+".delay"))
+                    check(lib.tempo_spec_connect(self._spec, entry["from"].encode(), entry["to"].encode(), config, ffi.NULL), location)
+                diagnostic = ffi.new("tempo_diagnostics_t *")
+                self._plan = lib.tempo_compile(self._spec, diagnostic)
+                if not self._plan: raise CompileError(diagnostic[0])
+                for pid in self._fmi:
+                    groups = []
+                    for direction, counter in ((0, lib.tempo_plan_n_inputs), (1, lib.tempo_plan_n_outputs)):
+                        ports = []
+                        for index in range(counter(self._plan, pid)):
+                            port = ffi.new("tempo_port_desc_t *")
+                            check(lib.tempo_plan_local_port(self._plan, pid, direction, index, port), "FMU port metadata")
+                            ports.append(ffi.string(port.name).decode())
+                        groups.append(ports)
+                    self._ports[pid] = tuple(groups)
+            if _plan_only: return self
             settings = self.configuration["runtime"]
             config = _v2("tempo_runtime_config_t", start=self.start, end=self.end,
                 work_budget=int(settings.get("work_budget", 32)), max_microsteps=int(settings.get("max_microsteps", 100)),
                 max_pending=int(settings.get("max_pending", 4096)), max_payload=int(settings.get("max_payload", 4096)), diagnostic_capacity=self._trace_request)
             self._runtime = lib.tempo_runtime_new(self._plan, config)
             if not self._runtime: raise TempoError("invalid runtime limits or allocation failure")
-            for i, model in enumerate(self.models):
-                if i in self._fmi:
-                    library, pointer = self._fmi[i]
-                    self._native(lib.tempo_runtime_bind(self._runtime, i, library.tempo_fmi_adapter(pointer), pointer), "bind FMI participant "+str(i))
-                    self._unbound_fmi.remove(i)
-                    continue
-                if model is None:
-                    self._bind_composite(self.configuration["participants"][i]["name"], i)
-                    continue
-                pointer = ffi.new("tempo_reference_t **")
-                check(lib.tempo_reference_new(model, pointer), "reference participant "+str(i))
-                rc = lib.tempo_runtime_bind(self._runtime, i, lib.tempo_reference_adapter(pointer[0]), pointer[0])
-                if rc < 0: lib.tempo_reference_free(pointer[0])
-                self._native(rc, "bind participant "+str(i))
+            if self.configuration.get("deployment", {}).get("transport") == "tcp":
+                from .process_config import ProcessDeployment
+                self._deployment = ProcessDeployment(self)
+                self._deployment.start()
+            else:
+                for i, model in enumerate(self.models):
+                    if i in self._fmi:
+                        library, pointer = self._fmi[i]
+                        self._native(lib.tempo_runtime_bind(self._runtime, i, library.tempo_fmi_adapter(pointer), pointer), "bind FMI participant "+str(i))
+                        self._unbound_fmi.remove(i)
+                        continue
+                    if model is None:
+                        self._bind_composite(self.configuration["participants"][i]["name"], i)
+                        continue
+                    pointer = ffi.new("tempo_reference_t **")
+                    check(lib.tempo_reference_new(model, pointer), "reference participant "+str(i))
+                    rc = lib.tempo_runtime_bind(self._runtime, i, lib.tempo_reference_adapter(pointer[0]), pointer[0])
+                    if rc < 0: lib.tempo_reference_free(pointer[0])
+                    self._native(rc, "bind participant "+str(i))
             for i, entry in enumerate(self.configuration.get("events", [])):
                 location = f"events[{i}]"
                 _reject_unknown(entry, {"to", "time", "microstep", "value"}, location)
@@ -407,8 +431,10 @@ class RuntimeSimulation:
         self.compile()
         bounds = "declared_bounds" if self.policy=="conservative" else "complete_registered_work" if self.policy in {"event", "time_warp", "periodic"} else "restorable_numerical_trials"
         result = [f"V2 region {self.region.get('name', 'root')}: policy={self.policy}, interval=[{self.start},{self.end}) ns",
-                  f"transport=in_process; bounds={bounds}; compatibility=none; physical delays explicit",
+                  f"transport={self.configuration.get('deployment', {}).get('transport', 'in_process')}; bounds={bounds}; compatibility=none; physical delays explicit",
                   "settings="+json.dumps(self.region, sort_keys=True)]
+        if self._deployment:
+            result.append("broker topology="+json.dumps(self._deployment.topology, sort_keys=True))
         for name, pid in self.ids.items():
             caps = ffi.new("tempo_capabilities_v2_t *")
             self._native(lib.tempo_runtime_capabilities(self._runtime, pid, caps), "capabilities")
@@ -425,6 +451,11 @@ class RuntimeSimulation:
             self._native(lib.tempo_runtime_set_limit(self._runtime, _time(until, "until")), "execution limit")
         result = self._native(lib.tempo_runtime_run(self._runtime), "run")
         self._finished = result == 2
+        if self._finished and self._deployment:
+            try: self._deployment.finish()
+            except Exception:
+                self._finished = False
+                raise
         return self
 
     def output(self, name, port="out"):
@@ -451,7 +482,9 @@ class RuntimeSimulation:
     def stats(self):
         if not self._runtime: return {}
         value = lib.tempo_runtime_statistics(self._runtime)
-        return {name: int(getattr(value, name)) for name, _ in ffi.typeof(value).fields}
+        result = {name: int(getattr(value, name)) for name, _ in ffi.typeof(value).fields}
+        if self._deployment: result.update(self._deployment.statistics)
+        return result
 
     @property
     def trace(self):
@@ -485,6 +518,9 @@ class RuntimeSimulation:
 
     def close(self):
         if not self._borrowed: lib.tempo_runtime_free(self._runtime)
+        if self._deployment:
+            self._deployment.close()
+            self._deployment = None
         for child in self._children.values():
             child.close()
         self._borrowed = False

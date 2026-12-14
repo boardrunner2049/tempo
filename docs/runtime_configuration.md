@@ -51,9 +51,10 @@ are `window` and `stall_limit`. Optimistic settings include `max_records`,
 and deterministic transport delay/duplicate options shown in the example.
 Delay `turns` counts host dispatch operations, never simulated time.
 
-`[deployment].transport` is explicitly `in_process`. Native conservative workers and broker hierarchies have separate public APIs/tests;
-their TOML deployment configuration is not yet connected by this profile. Multiple root regions in one director, process deployment and undeclared adapter
-types are rejected here rather than flattened or replaced. Native FMI declarations
+`[deployment].transport` selects `in_process` or the native conservative `tcp`
+profile described below. Director hierarchy and broker topology are independent. Multiple root regions in one director and undeclared adapter types are rejected
+here rather than flattened or replaced. Numerical, optimistic and composite
+process boundaries remain rejected by the initial transport profile. Native FMI declarations
 are supported below; the FastDyn-owned adapter retains its separate setup path. Distributed Time Warp remains unsupported. This is an incremental
 configuration surface, not a claim that M8 parity is complete.
 
@@ -175,3 +176,51 @@ observed time outside its grant. Runtime ownership and opaque FMU checkpoint
 release follow the native API. Reset, serialization and arbitrary event inputs
 are not advertised by the initial FMU profile. Numerical/hybrid composite
 boundaries use the same native restoration checks as reference models.
+
+
+## Native process deployment
+
+`examples/runtime/process.toml` launches a root broker, two child brokers and
+two worker processes over reliable loopback TCP. The authoritative conservative
+director remains in the parent. It receives every effect before applying covered
+progress. The source emits at 0.3 s; the remote integrator consumes it at that
+physical time and reaches x=0.7 at 1 s. `io_budget=7` deliberately fragments IO;
+it does not change simulated time. One-root and hierarchical runs have identical
+normalized committed traces. Only loopback deployment was tested here.
+
+`[[deployment.brokers]]` gives unique names and optional parent names. Exactly one
+root, no cycles and at most 64 levels/256 brokers are permitted. The
+`[deployment.workers]` table assigns participant names to brokers; omitted entries
+use the root. All reference counter/integrator leaves become workers in this
+profile. Real-adapter and composite worker configuration remains unavailable;
+worker-session protocol support does not imply every adapter can cross it.
+`execution="event"` may use registered-event or conservative coordination;
+advancing leaves require conservative coordination. Periodic/numerical/optimistic
+process execution is rejected before launch, as are sampled remote routes.
+
+Python allocates connected sockets, writes a private setup manifest, launches
+processes, binds the native authority and later reaps processes. Every endpoint
+calls a single native `tempo_broker_run` or `tempo_worker_session_run`; these loops
+call bounded native progress operations and maintain a host-only idle watchdog.
+No Python callback, poll loop or message handler runs per event/grant. Worker
+initialization reuses the same native reference adapter as in-process execution.
+Optional unused operations are withheld by the worker profile; required periods
+are still rejected. The reference integrator declares no exact output production
+because it never emits events; sampled candidates remain numerical exchange.
+
+`timeout_ms` is a wall-clock failure timeout (default 10000), never lookahead.
+`work_budget`, `io_budget`, `max_payload`, `max_effects`, `max_receipts`,
+`max_receipt_bytes` and `max_queued_bytes` bound protocol work/storage. An explicit
+positive uint64 `epoch` can be supplied; otherwise each fresh deployment receives
+a new opaque run identity. Epochs and broker IDs do not enter semantic ordering.
+Transport identity is separate from participant ID and modeled delay.
+
+Completion runs the native shutdown protocol: account for outputs and outstanding
+operations, shut down workers, then child brokers before their parents. Process
+exit is checked and every child reaped. A failed run closes the authority stream,
+terminates remaining process groups and reaps them; endpoint/operation errors and
+child diagnostics are retained in the raised exception. Reset is unavailable;
+create a fresh run/epoch. `--explain` initializes capabilities but performs no
+simulation work, then tears down its processes on context exit. Aggregated
+`transport_*` counters count broker hops, not unique producer messages. Raw
+native request/coverage behavior remains tested by the separate protocol suite.

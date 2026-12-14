@@ -1,9 +1,11 @@
+#define _POSIX_C_SOURCE 200809L
 #include "tempo/worker_session.h"
 #include "tempo/wire_records.h"
 #include "bytes.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "wait.h"
 struct tempo_worker_session {
     tempo_worker_t *worker;
     tempo_wire_peer_t *peer;
@@ -239,3 +241,22 @@ int tempo_worker_session_retire(tempo_worker_session_t *s,uint64_t sequence)
     memmove(s->receipts,s->receipts+n,(s->count-n)*sizeof(*s->receipts)); s->count-=n; s->retired=sequence; return TEMPO_OK;
 }
 const char *tempo_worker_session_error(const tempo_worker_session_t *s) { return s?s->error:"invalid worker session"; }
+
+int tempo_worker_session_run(tempo_worker_session_t *endpoint,uint32_t work_budget,size_t byte_budget,uint32_t idle_timeout_ms)
+{
+    if (!endpoint || !work_budget || !byte_budget || !idle_timeout_ms || idle_timeout_ms>3600000)
+        return TEMPO_ERR_INVALID_ARG;
+    uint64_t last=transport_wall_ms();
+    for (;;) {
+        int rc=tempo_worker_session_progress(endpoint,work_budget,byte_budget);
+        if (rc<0 || rc==TEMPO_COMPLETE) return rc;
+        uint64_t now=transport_wall_ms();
+        if (now==UINT64_MAX || last==UINT64_MAX || now<last)
+            return fail(endpoint,TEMPO_ERR_IO,endpoint->request_id,"native loop idle timeout/host clock failure",true);
+        if (rc==TEMPO_PROGRESSED) last=now;
+        else {
+            if (now-last>=idle_timeout_ms) return fail(endpoint,TEMPO_ERR_IO,endpoint->request_id,"native loop idle timeout/host clock failure",true);
+            transport_pause();
+        }
+    }
+}

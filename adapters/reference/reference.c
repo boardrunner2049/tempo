@@ -82,6 +82,13 @@ static int evaluate(void *opaque)
     return TEMPO_OK;
 }
 static int boundary(void *opaque,tempo_tag_t tag) { return TEMPO_OK; }
+static int output_bound(void *opaque,tempo_bound_t *bound)
+{
+    /* This integrator never emits exact events, autonomously or in response to
+     * input. Its sampled candidate outputs are handled by numerical exchange. */
+    *bound=(tempo_bound_t){.tag={TEMPO_TIME_NEVER,0},.known=1,.phase=TEMPO_CLOSED_BOUNDARY};
+    return TEMPO_OK;
+}
 static int save(void *opaque,void **token,size_t *bytes)
 {
     *token=malloc(sizeof(model_state)); if (!*token) return TEMPO_ERR_NO_MEMORY;
@@ -107,13 +114,13 @@ int tempo_reference_new(const tempo_reference_config_t *config,tempo_reference_t
     uint64_t features=TEMPO_FEATURE_RESTORE_COMPLETE|TEMPO_FEATURE_REPLAYABLE|
         TEMPO_FEATURE_STAGED_EFFECTS|TEMPO_FEATURE_RESET|TEMPO_FEATURE_CONSTANT_INPUT;
     if (config->kind==TEMPO_REFERENCE_INTEGRATOR)
-        features|=TEMPO_FEATURE_VARIABLE_STEP|TEMPO_FEATURE_PRE_EVENT|TEMPO_FEATURE_EVENT|TEMPO_FEATURE_BOUNDARY_EVENTS;
+        features|=TEMPO_FEATURE_VARIABLE_STEP|TEMPO_FEATURE_PRE_EVENT|TEMPO_FEATURE_EVENT|TEMPO_FEATURE_BOUNDARY_EVENTS|TEMPO_FEATURE_OUTPUT_BOUND;
     else if (config->kind==TEMPO_REFERENCE_ALGEBRAIC) features|=TEMPO_FEATURE_EVALUATE;
     else features|=TEMPO_FEATURE_EVENT|TEMPO_FEATURE_REGISTERED_WORK|TEMPO_FEATURE_PERIODIC;
     m->adapter=(tempo_adapter_t){TEMPO_V2_INIT(tempo_adapter_t),.name="reference",
         .capabilities={TEMPO_V2_INIT(tempo_capabilities_v2_t),.features=features,.resolution=1},
         .initialize=initialize,.save_state=save,.restore_state=restore,.release_state=release,.reset=reset,.destroy=destroy};
-    if (config->kind==TEMPO_REFERENCE_INTEGRATOR) {m->adapter.advance=advance;m->adapter.event=event;m->adapter.boundary=boundary;}
+    if (config->kind==TEMPO_REFERENCE_INTEGRATOR) {m->adapter.advance=advance;m->adapter.event=event;m->adapter.boundary=boundary;m->adapter.output_bound=output_bound;}
     else if (config->kind==TEMPO_REFERENCE_ALGEBRAIC) m->adapter.evaluate=evaluate;
     else {m->adapter.event=event;m->adapter.activate=activate;}
     *out=m; return TEMPO_OK;

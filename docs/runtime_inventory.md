@@ -1257,3 +1257,39 @@ address/undefined-instrumented adapter/core (Python host leak detection disabled
 and the full normal suite passed 54/54. The unchanged externally maintained
 Dahlquist integration tests remain registered and passing. No FMU reset or
 restoration capability was inferred by the configuration layer.
+
+
+### M8 increment: configured native workers and broker trees
+
+Added native blocking worker/broker convenience entry points with bounded
+progress and wall-clock idle failure timeouts. Configuration launches/reaps Python
+setup processes, but each endpoint enters one native loop; no Python executes per
+message/event/grant. The parent uses the existing authoritative process bridge,
+not a new clock owner. Explicit broker trees and participant placement compile to
+routing tables; a private manifest contains setup data only. TCP stream framing,
+sequence coverage, grants and effects remain the existing native protocol.
+
+Root-only and root-plus-two-child-broker configurations match the local event
+trace despite seven-byte IO budgets. The remote integrator's no-event intrinsic
+bound is explicit and justified by its model implementation; it consumes a 0.3 s
+input and reaches x=0.7 at 1 s. A killed worker fails with endpoint/operation
+information and all children are reaped. Setup-only explain also cleans up.
+Native worker validation had rejected an adapter merely offering optional
+PERIODIC capability; it now projects that operation away while rejecting required
+period/phase. A focused native test checks both cases and real event execution.
+The first setup test also caught a Python helper argument collision, fixed by
+naming its type parameter separately from public descriptor name fields.
+
+This configured transport profile covers reference leaf event/conservative work
+on loopback TCP. Distributed Time Warp, numerical/process and remote composite
+profiles remain rejected. Two-host evidence, FastDyn-owned plugin configuration,
+final acceptance/support audit and measurement delivery remain outstanding.
+
+Validation: full normal suite passed 54/54; all seven process-configuration tests
+passed with address/undefined instrumentation in authority and spawned endpoints
+(Python leak detection disabled). The final watchdog review makes successful
+native work reset the idle clock before testing inactivity. After that adjustment,
+worker/session/broker/process native tests passed 4/4 and all seven configuration
+tests passed again. No endpoint remained after normal/failure/setup-only checks.
+CFFI declaration and whitespace checks passed. These are correctness checks, not
+performance measurements; transport statistics count broker hops explicitly.

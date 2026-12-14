@@ -96,7 +96,10 @@ static int caps_valid(tempo_worker_t *w,const tempo_capabilities_v2_t *c)
         (f&TEMPO_FEATURE_OUTPUT_BOUND && !w->adapter.output_bound) || (f&TEMPO_FEATURE_KNOWN_ACTIVITY && !w->adapter.next_activity) ||
         (f&TEMPO_FEATURE_REGISTERED_WORK && !(f&TEMPO_FEATURE_EVENT)))
         return fail(w,TEMPO_ERR_UNSUPPORTED,"worker capability lacks its native callback");
-    if (f&TEMPO_FEATURE_PERIODIC) return fail(w,TEMPO_ERR_UNSUPPORTED,"periodic worker activation profile unavailable");
+    /* PERIODIC is an optional operation, not a request to activate it. This
+     * profile projects it away; only a required period/phase prevents event-only
+     * reuse of the same adapter. No remote activation is silently performed. */
+    if (c->period || c->phase) return fail(w,TEMPO_ERR_UNSUPPORTED,"required periodic worker activation profile unavailable");
     return TEMPO_OK;
 }
 tempo_worker_t *tempo_worker_new(const tempo_plan_t *plan,const tempo_worker_config_t *cfg,const tempo_adapter_t *a,void *self)

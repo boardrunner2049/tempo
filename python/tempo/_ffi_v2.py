@@ -594,6 +594,8 @@ int tempo_broker_start(tempo_broker_t *);
 
 int tempo_broker_progress(tempo_broker_t *,uint32_t units,size_t byte_budget);
 tempo_broker_stats_t tempo_broker_statistics(const tempo_broker_t *);
+
+int tempo_broker_run(tempo_broker_t *,uint32_t work_budget,size_t byte_budget,uint32_t idle_timeout_ms);
 const char *tempo_broker_error(const tempo_broker_t *);
 
 typedef struct tempo_worker_config {
@@ -656,6 +658,8 @@ void tempo_worker_session_free(tempo_worker_session_t *);
 int tempo_worker_session_progress(tempo_worker_session_t *,uint32_t work_budget,size_t byte_budget);
 
 int tempo_worker_session_retire(tempo_worker_session_t *,uint64_t sequence);
+
+int tempo_worker_session_run(tempo_worker_session_t *,uint32_t work_budget,size_t byte_budget,uint32_t idle_timeout_ms);
 const char *tempo_worker_session_error(const tempo_worker_session_t *);
 
 typedef struct tempo_request_ledger_config {

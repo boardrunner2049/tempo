@@ -1,8 +1,10 @@
+#define _POSIX_C_SOURCE 200809L
 #include "tempo/broker.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "wait.h"
 typedef struct {
     uint32_t endpoint, max_payload;
     uint64_t max_queued;
@@ -162,3 +164,22 @@ int tempo_broker_progress(tempo_broker_t *b,uint32_t units,size_t bytes)
 }
 tempo_broker_stats_t tempo_broker_statistics(const tempo_broker_t *b) { return b?b->stats:(tempo_broker_stats_t){0}; }
 const char *tempo_broker_error(const tempo_broker_t *b) { return b?b->error:"invalid broker"; }
+
+int tempo_broker_run(tempo_broker_t *endpoint,uint32_t work_budget,size_t byte_budget,uint32_t idle_timeout_ms)
+{
+    if (!endpoint || !work_budget || !byte_budget || !idle_timeout_ms || idle_timeout_ms>3600000)
+        return TEMPO_ERR_INVALID_ARG;
+    uint64_t last=transport_wall_ms();
+    for (;;) {
+        int rc=tempo_broker_progress(endpoint,work_budget,byte_budget);
+        if (rc<0 || rc==TEMPO_COMPLETE) return rc;
+        uint64_t now=transport_wall_ms();
+        if (now==UINT64_MAX || last==UINT64_MAX || now<last)
+            return fail(endpoint,TEMPO_ERR_IO,"broker %u native loop: idle timeout/host clock failure",endpoint->cfg.id);
+        if (rc==TEMPO_PROGRESSED) last=now;
+        else {
+            if (now-last>=idle_timeout_ms) return fail(endpoint,TEMPO_ERR_IO,"broker %u native loop: idle timeout/host clock failure",endpoint->cfg.id);
+            transport_pause();
+        }
+    }
+}

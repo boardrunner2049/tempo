@@ -133,4 +133,35 @@ static void owned_effects(void)
     }
     tempo_plan_free(p);
 }
-int main(void) { RUN(causality); RUN(operation_failures); RUN(owned_effects); return TEST_RESULT(); }
+static void optional_periodic_operation(void)
+{
+    tempo_federation_spec_t *spec=tempo_spec_new(); uint32_t id;
+    OK(tempo_spec_set_end_time(spec,10)); OK(tempo_spec_set_policy(spec,"event"));
+    OK(tempo_spec_add_participant(spec,"counter","reference",&id));
+    OK(tempo_spec_add_port(spec,id,"in",TEMPO_PORT_INPUT,TEMPO_TYPE_FLOAT64,0,NULL));
+    OK(tempo_spec_add_port(spec,id,"command",TEMPO_PORT_INPUT,TEMPO_TYPE_FLOAT64,0,NULL));
+    OK(tempo_spec_add_port(spec,id,"out",TEMPO_PORT_OUTPUT,TEMPO_TYPE_FLOAT64,0,NULL));
+    tempo_plan_t *p=tempo_compile(spec,NULL); CHECK(p); tempo_spec_free(spec);
+    for (unsigned required=0;required<2;required++) {
+        tempo_reference_config_t cfg={TEMPO_V2_INIT(tempo_reference_config_t),.kind=TEMPO_REFERENCE_COUNTER,.gain=1};
+        tempo_reference_t *self=NULL; OK(tempo_reference_new(&cfg,&self));
+        tempo_adapter_t a=*tempo_reference_adapter(self); a.capabilities.period=required;
+        tempo_worker_config_t wc={TEMPO_V2_INIT(tempo_worker_config_t),.participant=id,
+            .max_effects=16,.max_payload=4096,.max_effect_bytes=4096};
+        tempo_worker_t *w=tempo_worker_new(p,&wc,&a,self); CHECK(w);
+        if (required) CHECK_I(tempo_worker_start(w),TEMPO_ERR_UNSUPPORTED);
+        else {
+            OK(tempo_worker_start(w)); OK(tempo_worker_acknowledge(w));
+            tempo_capabilities_v2_t caps; OK(tempo_worker_capabilities(w,&caps));
+            CHECK(!(caps.features&TEMPO_FEATURE_PERIODIC));
+            tempo_message_t e={.instance=1,.epoch=1,.destination=id,.destination_port=1,
+                .receive={3,0},.production={3,0},.order={.tag={3,0},.source=0,.destination=0,.emission=1},
+                .value={.type=TEMPO_TYPE_FLOAT64,.scalar.f64=1}};
+            OK(tempo_worker_event(w,&e)); tempo_payload_t value; OK(tempo_worker_value(w,0,&value));
+            CHECK_F(value.scalar.f64,1,0);
+        }
+        tempo_worker_free(w);
+    }
+    tempo_plan_free(p);
+}
+int main(void) { RUN(causality); RUN(operation_failures); RUN(owned_effects); RUN(optional_periodic_operation); return TEST_RESULT(); }

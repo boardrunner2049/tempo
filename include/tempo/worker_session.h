@@ -45,6 +45,12 @@ TEMPO_API int tempo_worker_session_progress(tempo_worker_session_t *,uint32_t wo
  * Retire only after independent transport proof no new command <=sequence can
  * arrive at this worker. A higher command alone is NOT that proof. */
 TEMPO_API int tempo_worker_session_retire(tempo_worker_session_t *,uint64_t sequence);
+/* Native blocking convenience loop for a preconfigured endpoint. No Python
+ * callback/poll loop is needed. work/byte budgets retain progress fairness.
+ * idle_timeout_ms (1..3600000) is a wall-clock failure watchdog only; it never
+ * advances simulation time. Returns COMPLETE on orderly shutdown or a sticky
+ * error naming the endpoint. Caller retains destruction/process ownership. */
+TEMPO_API int tempo_worker_session_run(tempo_worker_session_t *,uint32_t work_budget,size_t byte_budget,uint32_t idle_timeout_ms);
 TEMPO_API const char *tempo_worker_session_error(const tempo_worker_session_t *);
 #ifdef __cplusplus
 }

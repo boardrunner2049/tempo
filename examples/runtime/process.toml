@@ -1,0 +1,40 @@
+[runtime]
+end_time = "1s"
+[[regions]]
+name = "federation"
+execution = "event"
+[coordination]
+mode = "conservative"
+window = "0.5s"
+[deployment]
+transport = "tcp"
+io_budget = 7
+work_budget = 32
+timeout_ms = 10000
+[[deployment.brokers]]
+name = "root"
+[[deployment.brokers]]
+name = "commands"
+parent = "root"
+[[deployment.brokers]]
+name = "plant"
+parent = "root"
+[deployment.workers]
+source = "commands"
+x = "plant"
+[[participants]]
+name = "source"
+type = "counter"
+emit_events = true
+[[participants]]
+name = "x"
+type = "integrator"
+[[connections]]
+from = "source.out"
+to = "x.command"
+kind = "event"
+delay = "0ns"
+[[events]]
+to = "source.command"
+time = "0.3s"
+value = 1
