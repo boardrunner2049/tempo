@@ -1156,3 +1156,17 @@ prerequisites were recorded before installation, without changing unrelated test
 The source-only conservative profile rejects unsupported inputs/restoration.
 High-level configuration parity, installed external-policy evidence, acceptance
 matrix audit and final measurements remain active M8 work.
+
+### M8 increment: installed external policy
+
+Added `examples/external_policy`, a physical-time-slice director built outside
+`src/` against staged installed headers and the public shared library. It uses
+public event dispatch/requirements/results operations and yields at a new physical
+time or its work budget. Existing native event participants are unchanged; only
+the example's policy selection is configurable at compilation. Two identical
+events arrive at `(3,1)` in flat, nested and conservative-parent runs. The normal
+Meson runner registers this install/compile/run check. Its first invocation found
+a test-harness compiler-wrapper handling error (`ccache` was passed alone); the
+harness now forwards the full compiler command, and the installed test passes.
+No private include path or internal library is linked. Configuration parity and
+final acceptance/performance evidence remain open.

@@ -2,6 +2,13 @@
 #include <tempo/tempo.h>
 #include <stdio.h>
 #include <string.h>
+#ifdef TEMPO_EXAMPLE_POLICY
+extern const tempo_policy_t *tempo_example_policy(void);
+#define EXAMPLE_PLAN_POLICY "external"
+#else
+#define tempo_example_policy tempo_event_policy
+#define EXAMPLE_PLAN_POLICY "event"
+#endif
 
 typedef struct {
     const tempo_adapter_context_t *context;
@@ -55,7 +62,7 @@ int main(int argc, char **argv)
     int result = 1;
     if (!spec) return 1;
 #define REQUIRE(call) do { if ((call) < 0) goto cleanup; } while (0)
-    REQUIRE(tempo_spec_set_policy(spec, conservative && !nested ? "conservative" : "event"));
+    REQUIRE(tempo_spec_set_policy(spec, conservative && !nested ? "conservative" : EXAMPLE_PLAN_POLICY));
     REQUIRE(tempo_spec_set_end_time(spec, 10));
     REQUIRE(tempo_spec_add_participant(spec, "source", "counter", &source_id));
     REQUIRE(tempo_spec_add_participant(spec, "sink", "counter", &sink_id));
@@ -74,7 +81,7 @@ int main(int argc, char **argv)
     REQUIRE(tempo_runtime_bind(runtime, source_id, &adapter, &source));
     REQUIRE(tempo_runtime_bind(runtime, sink_id, &adapter, &sink));
     if (nested) {
-        REQUIRE(tempo_runtime_start(runtime,tempo_event_policy(),NULL));
+        REQUIRE(tempo_runtime_start(runtime,tempo_example_policy(),NULL));
         wrapper_spec=tempo_spec_new(); if (!wrapper_spec) goto cleanup;
         REQUIRE(tempo_spec_set_policy(wrapper_spec,"external")); REQUIRE(tempo_spec_set_end_time(wrapper_spec,10));
         uint32_t id; REQUIRE(tempo_spec_add_participant(wrapper_spec,"group","composite",&id));
@@ -89,11 +96,11 @@ int main(int argc, char **argv)
                 fprintf(stderr,"%s\n",tempo_runtime_error(parent)); tempo_runtime_free(parent); goto cleanup;
             }
             runtime=parent;
-            if (!level) REQUIRE(tempo_runtime_start(runtime,tempo_event_policy(),NULL));
+            if (!level) REQUIRE(tempo_runtime_start(runtime,tempo_example_policy(),NULL));
         }
     }
     tempo_conservative_config_t coordination = {TEMPO_V2_INIT(tempo_conservative_config_t), .window = 1, .stall_limit = 8};
-    REQUIRE(tempo_runtime_start(runtime, conservative ? tempo_conservative_policy() : tempo_event_policy(),
+    REQUIRE(tempo_runtime_start(runtime, conservative ? tempo_conservative_policy() : tempo_example_policy(),
                                 conservative ? &coordination : NULL));
     if (tempo_runtime_run(runtime) != TEMPO_COMPLETE) goto cleanup;
     printf("sink count=%u, last tag=%llu:%u, committed events=%zu\n",

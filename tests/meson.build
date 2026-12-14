@@ -117,3 +117,10 @@ if py.found() and fmi_xml.found() and not get_option('fmi').disabled() and host_
     link_with: [libtempo, libtempo_fmi])
   test('fmi', fmi_test, args: [meson.current_build_dir() / 'fmus'], depends: fmi_package, timeout: 60)
 endif
+
+if py.found()
+  test('external_policy_installed', py,
+    args: [files('../examples/external_policy/check_installed.py'), meson.project_source_root(),
+      meson.project_build_root(), find_program('meson').full_path(), cc.cmd_array()],
+    timeout: 60, is_parallel: false)
+endif
