@@ -4,7 +4,7 @@ These measurements describe the implemented profiles, not a before/after
 speedup. Five measured repetitions follow one warmup for every case. Raw runs,
 configuration hashes, library/input hashes and machine/build metadata are in
 [`benchmarks/results/runtime-delivery`](../benchmarks/results/runtime-delivery/)
-and [`benchmarks/results/fastdyn-delivery`](../benchmarks/results/fastdyn-delivery/).
+and [`benchmarks/results/fastdyn-coordination`](../benchmarks/results/fastdyn-coordination/).
 Tempo revision `e00cdf0`, GCC 9.5.0, C11 `debugoptimized` (`-O2`, no sanitizer),
 Python 3.12.3, Linux x86_64, Intel Xeon w5-3435X, 32 logical CPUs. These runs
 were sequential with respect to this task's benchmarks/tests; the shared host
@@ -167,21 +167,21 @@ recorded and checked. Both include QMP coordination and exact stopping; startup
 is excluded from native run time and retained separately as launch/run/cleanup
 time. Tempo includes diagnostic recording. Both modes format their observed deadline lines after the measured loop. Neither is a free-running throughput baseline.
 The raw files record twelve grants in both modes and twelve Tempo advance calls;
-QMP packet counts are not instrumented by this probe.
+The instrumented follow-up counts QMP protocol messages and actual byte I/O; it does not equate stream reads with packets.
 
 | Mode | Median ms | Range ms |
 |---|---:|---:|
-| Direct native budget | 9.314 | 8.434–10.284 |
-| Tempo native runtime | 9.826 | 9.244–10.977 |
+| Direct native budget | 9.582 | 8.518–11.968 |
+| Tempo native runtime | 10.684 | 10.429–11.384 |
 
-Tempo's measured median is **5.5% slower** in this run.
+Tempo's measured median is **11.5% slower** in this run.
 The ranges overlap, but this is not evidence for the historical sub-5% target.
 No speedup is claimed. The sequential process topology and optimistic reference
 policy are also substantially more expensive than the local registered-event
 engine on these small fixtures. Correctness and fidelity are held explicit;
 optional optimization was stopped after these measurements.
 
-FastDyn revision `a6a21d6`, patched QEMU `a30a2f7` against base
+FastDyn revision `759cdc4`, patched QEMU `a30a2f7` against base
 `51ae96fed4afb2bfb05538c27c509d3d98c1c34f`; exact binary, firmware and plugin
 SHA-256 values accompany the raw data. Only loopback/single-host deployment was
 available. Firmware virtual instruction time is not a hardware cycle model.
@@ -211,3 +211,26 @@ The firmware script explicitly selects the measured Tempo library using
 `LD_LIBRARY_PATH` and records the same SHA-256 as the runtime measurements.
 Earlier exploratory runs using the installed SDK library were excluded from this
 report. `TEMPO_LIB` alone controls Python CFFI loading, not a native probe's RPATH.
+
+
+## Firmware coordination counters
+
+The follow-up `fastdyn-coordination` raw data supersedes the firmware timings
+above; the earlier `fastdyn-delivery` run is retained as historical data, not
+silently overwritten. Both native paths now count actual commands, decoded
+incoming JSON frames, and sent/received bytes. The benchmark records run-only
+deltas as well as totals including negotiation/initialization. Reading counters
+performs no QMP I/O. The source-only fixture has no modeled events, checkpoints,
+rollbacks or history; these are recorded as zeros. All twelve grants and observed
+deadlines remain unchanged.
+
+| Mode | Run commands | Run incoming frames | Run sent bytes | Run received bytes |
+|---|---:|---:|---:|---:|
+| budget | 60 | 84 | 2454 | 6562 |
+| runtime | 72 | 96 | 2875 | 7593 |
+
+The runtime's twelve additional queries check that no other owner advanced the
+guest clock. Incoming counts include replies and asynchronous RESUME/STOP
+messages; bytes include JSON framing. Seven-byte fragmentation in the native
+protocol test does not inflate message counts. Full setup counters and every
+measured repetition are retained in the raw files.

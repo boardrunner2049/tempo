@@ -1382,3 +1382,19 @@ distributed Time Warp and unsupported mixed/numerical transport remain explicit
 rejections. All M0–M8 families now have executable reference evidence; the
 T01–T35 map points to their tests and separate real-adapter jobs. Two-host
 measurements were unavailable, and no hardware-cycle timing claim is made.
+
+
+## Completion re-audit: required observability evidence
+
+The continuation audit classified the previous turn as progress (committed
+implementation and measured evidence), but did not accept the completion claim
+without checking the original scope again. Section 16.3 still lacked firmware
+coordination-message counts. FastDyn `759cdc4` adds public versioned observation
+storage and native QMP command/frame/byte counters; it changes no clock/grant
+semantics. The probe reports setup-inclusive totals and run-only deltas. Nineteen
+native/plugin cases pass normally and under address/undefined sanitizers, with
+the fragmented peer independently checking exact native traffic counts.
+The new five-repetition firmware data in `fastdyn-coordination` retains all
+required counters, and supersedes (without deleting) the earlier timing run.
+The same audit found that conservative diagnostic records omitted bound/grant
+dependencies; this remains open until executable trace evidence is added.

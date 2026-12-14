@@ -1,8 +1,8 @@
 # FastDyn-owned native integration
 
-Apply the five numbered patches in `patches/` to FastDyn base
+Apply the six numbered patches in `patches/` to FastDyn base
 `dd2205ca74d04f9de52aa25f97e23651fa279a24` with `git am`. They reproduce FastDyn
-branch `tempo-native-adapter`, commits `743b726`, `b7122d8`, `fd93393`, `7f6d240` and `a6a21d6`. The adapter source
+branch `tempo-native-adapter`, commits `743b726`, `b7122d8`, `fd93393`, `7f6d240` `a6a21d6` and `759cdc4`. The adapter source
 belongs to FastDyn; these are delivery patches, not a second adapter in Tempo.
 FastDyn's resulting `docs/TempoNative.md` supplies complete build, firmware,
 configuration-template, launch and test commands. Its optional Meson target
@@ -88,3 +88,10 @@ The measurement script selects the current Tempo shared library with
 `LD_LIBRARY_PATH` and records its hash; `TEMPO_LIB` alone cannot change a C
 executable's SDK runtime path. Final full FastDyn units passed 370 tests with
 21 skips; the final probe was rechecked in all 18 native/plugin cases.
+
+
+The sixth patch supplies native QMP message/byte counters and counter-bearing
+benchmark output. The deterministic peer verifies the exact traffic totals,
+and the optional CFFI getter checks version/size and nonmutating observation.
+All 19 native/plugin cases pass normally and with address/undefined sanitizers.
+The benchmark script retains run-only and whole-session counters separately.

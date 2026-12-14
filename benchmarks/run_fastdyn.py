@@ -57,9 +57,14 @@ with tempfile.TemporaryDirectory(prefix='tempo-perf-') as temporary:
             if result.returncode: raise RuntimeError(result.stdout+result.stderr)
             reached = [int(x) for x in re.findall(r'reached_ns=(\d+)', result.stdout)]
             if reached != list(range(500000,6000001,500000)): raise RuntimeError('wrong observed deadlines')
+            counters = {key: int(value) for key, value in re.findall(r'(qmp_\w+)=(\d+)', result.stdout)}
+            required = {'qmp_requests', 'qmp_frames_received', 'qmp_bytes_sent', 'qmp_bytes_received'}
+            if not required <= counters.keys(): raise RuntimeError('native probe lacks coordination counters')
             row = {'mode': mode, 'repetition': repetition, 'warmup': repetition<0, 'launch_run_cleanup_seconds': elapsed,
                    'run_wall_seconds': float(re.search(r'run_wall_seconds=([\d.]+)', result.stdout)[1]),
-                   'grants': 12, 'reached_ns': reached}
+                   'grants': 12, 'reached_ns': reached, 'coordination': counters,
+                   'advances': 12 if mode == 'runtime' else 0, 'events_delivered': 0,
+                   'checkpoints': 0, 'rollbacks': 0, 'cancellations': 0, 'peak_history_bytes': 0}
             rows.append(row)
             print(name, row['run_wall_seconds'], flush=True)
             (a.output/'raw.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in rows))
