@@ -327,6 +327,24 @@ static void test_same_time_cycle_converges(void)
     fx_free(&fx);
 }
 
+/* Registered activity at the initial boundary needs a same-time callback,
+ * not a positive grant that crosses the open bound. */
+static void test_known_cycle_initial_activity(void)
+{
+    fixture_t fx;
+    fx_init(&fx, TEMPO_NS_PER_MS, TEMPO_NS_PER_MS);
+    uint32_t a = fx_add(&fx, "a", "0ns:emit_sync 0 1.0", true, 1.0);
+    uint32_t b = fx_add(&fx, "b", NULL, true, 1.0);
+    add_ports(&fx, a, "fb", "o", TEMPO_TYPE_FLOAT64, 0);
+    add_ports(&fx, b, "i", "o", TEMPO_TYPE_FLOAT64, 0);
+    tempo_spec_add_connection(fx.spec, "a.o", "b.i", 0, NULL);
+    tempo_spec_add_connection(fx.spec, "b.o", "a.fb", 0, NULL);
+    CHECK_I(fx_start(&fx, 4096, NULL), TEMPO_OK);
+    CHECK_I(tempo_scheduler_run(fx.sched), TEMPO_OK);
+    CHECK_F(out_value(&fx, "b.o"), 1.0, 1e-12);
+    fx_free(&fx);
+}
+
 static void test_same_time_cycle_that_diverges_is_reported(void)
 {
     fixture_t fx;
@@ -930,6 +948,7 @@ int main(void)
     RUN(test_delivery_lands_at_produce_time_plus_delay);
     RUN(test_same_time_chain);
     RUN(test_same_time_cycle_converges);
+    RUN(test_known_cycle_initial_activity);
     RUN(test_same_time_cycle_that_diverges_is_reported);
     RUN(test_zero_delay_requires_same_time_capability);
     RUN(test_finish_ends_the_run_early);

@@ -1,33 +1,34 @@
-# The design document
+# Runtime design contract
 
-This project implements the design document
+Tempo separates Python/TOML configuration from native execution. Configuration
+compiles names, ports, connections, timing constraints and policy requirements
+into indexed plans. Simulator-specific behavior belongs in adapters; the
+dependency direction is FastDyn to Tempo.
 
-> **FastDyn-Friendly High-Performance Co-Simulation Scheduler**
+Logical time is integer nanoseconds. Same-time ordering uses microsteps, never
+an invented physical delay. Wall-clock time measures host performance only.
+Observation must not introduce synchronization or change simulation results.
 
-Section references of the form `S1` … `S52` throughout the source and the rest
-of `docs/` point at that document's numbered sections, and the seven rules in
-its section 51 are cited as `Rule 1` … `Rule 7`.
+Conservative execution must account for both queued effects and effects not
+yet produced. A request is not a grant; a prediction is not an output promise.
+An open bound permits pre-event evolution to its endpoint but does not close
+that endpoint's reactions. Restoration and numerical trial acceptance are
+separate from irreversible commitment.
 
-The document itself is not reproduced here. Place it at this path so the
-references resolve for anyone reading the code.
+Exact events represent occurrences, including repeated equal payloads. Sampled
+values represent a numerical approximation with sample time and interval
+provenance. Output writes are candidates until runtime publication authorizes
+visibility. Physical connection delay is independent of communication step.
 
-For quick orientation, the rules the implementation is answerable to:
+The target architecture separates registry, exchange, coordination, policies,
+state/history, composition, transport and observation. Public versioned
+interfaces must allow independently compiled policies to use those services.
+Policies may require only capabilities an adapter actually implements.
 
-1. **The scheduler core must not know what QEMU is.** Simulator-specific
-   control belongs in an adapter.
-2. **Python must not be in the scheduler hot path.** Python is for
-   configuration and analysis.
-3. **Do not synchronize simply because time passed.** Synchronize because the
-   policy or a causal interaction requires it.
-4. **Observable does not mean synchronizing.** Millions of events must be
-   recordable without stopping a participant millions of times.
-5. **Resolve everything possible before execution.** Strings, types, routing,
-   dependencies, subscriptions, and topology are compiled before the run.
-6. **The common path should be specialized and cheap.** Expensive generic
-   logic runs only when necessary.
-7. **Benchmark continuously.** An elegant scheduler that significantly slows
-   FastDyn is not acceptable.
-
-Where the implementation makes a decision the document leaves open, that
-decision is written down and justified in the relevant file under `docs/` —
-most of them in [`scheduling.md`](scheduling.md).
+The runtime assignment's milestones include numerical coupling, hierarchy,
+native process coordination, optimistic execution and real native adapters.
+See [runtime_inventory.md](runtime_inventory.md) for implementation evidence
+and gaps. Historical `S<number>` comments refer to an unavailable earlier
+proposal and are not normative requirements. This document and the scheduling,
+configuration and adapter documentation provide the repository's usable
+explanations without requiring that proposal.

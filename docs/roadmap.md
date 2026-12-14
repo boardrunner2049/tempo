@@ -179,15 +179,15 @@ synchronizing the ones outside that causal cone. The dependency information is
 already preserved for this reason — `plan.dependents()` exposes it — but
 nothing uses it yet.
 
-## Non-goals for version 1
+## Runtime implementation scope
 
-Optimistic Time Warp scheduling. Distributed cluster execution. Arbitrary
-remote federation. GUI visualization. Rollback-based speculative simulation.
-Full dynamic taint analysis. Python in the scheduling loop. Automatic
-Modelica-to-device generation. Sophisticated real-time operation.
-
-The first version is meant to be small, correct, fast, deterministic, and
-observable.
+The runtime assignment supersedes earlier exclusions of Time Warp,
+distributed conservative coordination and rollback. These are required work,
+along with numerical coupling, semantic hierarchy and native simulator
+adapters. They are not implemented merely because they appear on this roadmap.
+See [runtime_inventory.md](runtime_inventory.md) for the milestone map and
+behavioral evidence. Distributed Time Warp remains an unsupported combination
+until a consistent distributed commitment protocol is implemented.
 
 ## Known gaps in what is built
 

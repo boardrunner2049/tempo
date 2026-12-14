@@ -30,49 +30,56 @@ Physical time does not advance during microsteps.
 1. **Communication point at `now`.** Every value whose delivery time has
    arrived becomes logically visible. Same-time propagation then iterates
    until quiescent.
-2. **Choose a horizon.** Bounded by the policy quantum, the end time, the
-   earliest pending delivery, and any participant that can predict its own
-   next event.
-3. **Advance the frontier.** Every participant with `time < horizon` is asked
-   to `advance_to(horizon)`, in the compiled execution order. Returning early
-   is normal.
-4. **Advance `now`** to the minimum live participant time, capped at the
-   horizon.
+2. **Choose the window limit.** Bound the policy quantum by the run limit.
+3. **Advance the frontier.** Before each adapter call, derive production
+   bounds from unfinished inputs and upstream contracts. Clamp that
+   participant's grant by queued deliveries and incoming production bounds
+   plus physical delays. Register its outputs before issuing another grant.
+4. **Advance `now`** to the minimum live participant time (subject to the
+   historical blocked-source behavior documented below).
 
-Step 4 is why the scheduler is conservative: `now` is a lower bound on logical
-time across the whole federation, so nothing can observe the future.
+The minimum clock in step 4 does not undo an overrun. Safety must be established
+before each irreversible adapter call in step 3.
 
-## Why it is sound
+## Production bounds
 
-The load-bearing rule is in step 2: **a participant's horizon is clamped to
-the earliest delivery destined for it.**
+Without an explicit promise, a producer may next emit at its reached time.
+Its reached time plus connection delay is therefore an open incoming bound.
+The receiver can integrate up to that boundary with its old input, but cannot
+pass it. Queued deliveries constrain the receiver independently, including
+outputs emitted earlier in the current scheduler call.
 
-A value produced at time `t` on a connection with delay `d` becomes visible at
-`t + d`. Clamping the horizon to the earliest pending delivery guarantees that
-no participant runs past a time at which one of its inputs changes. That is
-what makes this conservative rather than optimistic, and it is why there is no
-rollback machinery here.
+`TEMPO_CAP_AUTONOMOUS_BOUND` is stronger than `PREDICT_NEXT`. It declares that
+`next_event_time()` bounds all autonomous output production. Earlier output
+may only respond to an input, never precede that input. Unconsumed delivered
+input must be included as unfinished activity. Infinity means no autonomous
+work; it does not mean there are no possible input-triggered outputs.
 
-Note the "destined for it". Horizons are **per participant**: the clamp is a
-statement about *this* participant's inputs, so a delivery on its way to
-someone else does not hold it back, and a participant with no input ports at
-all is never clamped by a delivery. A single global clamp is also sound, but
-it is needlessly pessimistic and it starves a participant that cannot stop
-precisely — one that always aims short of its target can be left with a window
-narrower than its own margin, forever. The bound every participant shares is
-just the quantum and the run limit.
+The runtime derives bounds by monotone minimum relaxation over all incoming
+connections, adding only their modeled delays. It includes pending inputs,
+and recomputes before every grant. Already used promises are retained to
+check output production; an output below its promise aborts with a contract
+error. The mock echo participant implements this contract from its script
+cursor and unconsumed input generations. The scheduler never tests adapter
+names.
 
-Two consequences follow:
+This permits the existing known-activity mock feedback loops to reach their
+next boundary. Opaque zero-delay cycles have no such permission and report
+an unresolved dependency after a bounded number of attempts. The diagnostic
+identifies a connection, its participants and the stalled time. No synthetic
+delay or arbitrary smaller quantum is introduced.
 
-- A **delayed** connection lets both ends run freely to the next boundary. This
-  is the case that has to be fast, and it is the default.
-- A **zero-delay** connection forces the horizon down to the producing instant
-  and is resolved by microsteps. It is more expensive and more constrained,
-  which is the honest trade.
+The legacy value API computes boundary state before input application and
+uses separate input notification/same-time callbacks. It cannot express the
+full phase, closure, event-batch and sampled-interval contracts required by
+the new runtime assignment. In particular, this repair does not make scalar
+slots into an exact-event queue. The versioned interface migration remains
+listed in [runtime_inventory.md](runtime_inventory.md).
 
-The scheduler does not synchronize because time passed. It synchronizes
-because the policy's window closed or because a participant trapped out over a
-causal interaction.
+The regression `tests/test_causality.c` verifies deliveries at 300000,
+500000 and 1300000 ns, with final integrals 1700000, 1500000 and 700000.
+Both registration orders pass, misleading predictions do not authorize
+progress, and false production promises fail explicitly.
 
 ## Delays
 
@@ -226,8 +233,8 @@ policy = "conservative"
 quantum = "100us"
 ```
 
-Optimistic (Time Warp) scheduling is explicitly out of scope. A participant
-must never observe information from the future. Event-driven, multi-rate, and
-adaptive policies are intended to arrive later without changing the
-participant API — which is why the API is `advance_to(deadline)` and not
-`execute_one_quantum()`.
+Numerical, event, periodic, adaptive, hybrid and optimistic policies are
+required by the current runtime assignment but are not implemented by this
+legacy scheduler. Its single advance callback is insufficient for those
+contracts. The public interface, state and policy work is tracked in
+[runtime_inventory.md](runtime_inventory.md).

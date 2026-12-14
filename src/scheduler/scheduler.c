@@ -1,29 +1,8 @@
-/* The scheduler: the federation's logical-time authority.
- *
- * One iteration of tempo_scheduler_step() is one communication window:
- *
- *   1. Communication point at `now`: make every value whose delivery time has
- *      arrived logically visible, and iterate microsteps until same-time
- *      propagation is quiescent (S17).
- *   2. Choose a horizon. It is bounded by the policy quantum, by the end
- *      time, by the next pending delivery, and by any participant that can
- *      predict its own next event.
- *   3. Let every participant run toward that horizon, in the compiled
- *      execution order. A participant may trap out early (S10); that is the
- *      normal case, not an error.
- *   4. Advance `now` to the minimum live participant time. That is the
- *      conservative lower bound on logical time: no participant has run past
- *      the horizon, so nothing can observe the future (S29).
- *
- * Why step 2's clamp matters. A value produced at time t on a connection
- * with delay d becomes visible at t + d. Clamping the horizon to the earliest
- * pending delivery is what guarantees that no participant runs past a time at
- * which one of its inputs changes -- which is what makes this conservative
- * rather than optimistic. A zero-delay connection therefore forces the
- * horizon down to the producing instant and is resolved by microsteps; a
- * delayed connection lets participants run freely to the next boundary, which
- * is the case we actually want to be fast (Rule 3).
- */
+/* Native legacy value scheduler. Grants combine pending deliveries with
+ * production bounds propagated through modeled connection delays. Every
+ * callback's effects are registered before recomputing dependent grants.
+ * The minimum reached clock is bookkeeping, not a causality repair.
+ * See docs/scheduling.md for the compatibility contract and limitations. */
 #include "tempo_internal.h"
 
 #include <stdarg.h>
@@ -35,6 +14,7 @@ typedef struct {
     tempo_capabilities_t             caps;
     tempo_time_t                     time;
     tempo_time_t                     next_event;
+    tempo_time_t                     production_bound;
     tempo_participant_context_t      ctx;
     bool                             bound;
     bool                             finished;
@@ -58,8 +38,7 @@ struct tempo_scheduler {
 
     tempo_delivery_queue_t dq;
     uint64_t               enqueue_seq;
-    /* Earliest pending input change per participant, recomputed each window.
-     * A participant may only be clamped by a delivery it actually receives. */
+    /* Derived open production bounds, recomputed before each grant. */
     tempo_time_t          *next_input;
 
     tempo_tag_t  now;
@@ -284,9 +263,9 @@ int tempo_scheduler_bind(tempo_scheduler_t *s, uint32_t id,
     if ((p->caps.flags & TEMPO_CAP_RESET) && !vt->reset)
         return sched_fail(s, TEMPO_ERR_UNSUPPORTED,
                           "'%s' claims RESET but has no reset()", s->plan->parts[id].name);
-    if ((p->caps.flags & TEMPO_CAP_PREDICT_NEXT) && !vt->next_event_time)
+    if ((p->caps.flags & (TEMPO_CAP_PREDICT_NEXT | TEMPO_CAP_AUTONOMOUS_BOUND)) && !vt->next_event_time)
         return sched_fail(s, TEMPO_ERR_UNSUPPORTED,
-                          "'%s' claims PREDICT_NEXT but has no next_event_time()",
+                          "'%s' claims prediction/bound but has no next_event_time()",
                           s->plan->parts[id].name);
     if ((p->caps.flags & TEMPO_CAP_SNAPSHOT) && !vt->snapshot)
         return sched_fail(s, TEMPO_ERR_UNSUPPORTED,
@@ -377,6 +356,11 @@ static int harvest(tempo_scheduler_t *s, uint32_t id, tempo_time_t at)
         }
         if (!changed)
             continue;
+        if (at < s->parts[id].production_bound)
+            return sched_fail(s, TEMPO_ERR_PARTICIPANT,
+                              "'%s' output at %llu ns violates production bound %llu ns",
+                              pp->name, (unsigned long long)at,
+                              (unsigned long long)s->parts[id].production_bound);
 
         sh->generation = cur->generation;
         if (d->type == TEMPO_TYPE_BYTES) {
@@ -510,6 +494,8 @@ static int react_same_time(tempo_scheduler_t *s)
                               s->plan->parts[id].name,
                               (unsigned long long)res.reached_time,
                               (unsigned long long)s->now.time);
+        if (p->caps.flags & (TEMPO_CAP_PREDICT_NEXT | TEMPO_CAP_AUTONOMOUS_BOUND))
+            p->next_event = p->vt->next_event_time(p->self);
         rc = harvest(s, id, s->now.time);
         if (rc != TEMPO_OK)
             return rc;
@@ -530,6 +516,13 @@ static int sync_point(tempo_scheduler_t *s)
         uint32_t n = 0;
 
         while ((top = tempo__dq_peek(&s->dq)) != NULL && top->time <= s->now.time) {
+            uint32_t dst = s->plan->routes[top->route].dst_participant;
+            if (s->parts[dst].time > top->time)
+                return sched_fail(s, TEMPO_ERR_STATE,
+                                  "late input for '%s': delivery %llu ns, reached %llu ns",
+                                  s->plan->parts[dst].name,
+                                  (unsigned long long)top->time,
+                                  (unsigned long long)s->parts[dst].time);
             tempo__dq_pop(&s->dq, &d);
             apply_delivery(s, &d);
             n++;
@@ -590,36 +583,41 @@ static tempo_time_t window_horizon(const tempo_scheduler_t *s)
     return h > limit ? limit : h;
 }
 
-/* Earliest pending delivery per participant.
- *
- * The clamp that makes the policy conservative is "do not run past the
- * instant at which an input changes" -- and that is a statement about *this*
- * participant's inputs. Clamping everyone to the earliest delivery in the
- * federation is sound but needlessly pessimistic, and it starves a
- * participant that cannot stop precisely: it can be left with a window too
- * narrow to make any progress in, forever. A participant with no inputs at
- * all can never be affected by any delivery.
- *
- * One pass over the queue per window, rather than a scan per participant. */
+/* Derive production bounds from declared autonomous activity, unfinished
+ * inputs and upstream promises. Recompute after every callback so dependent
+ * grants cannot use a stale view of effects. */
 static void compute_next_inputs(tempo_scheduler_t *s)
 {
     uint32_t i;
-
-    for (i = 0; i < s->plan->n_parts; i++)
-        s->next_input[i] = TEMPO_TIME_NEVER;
-
+    for (i = 0; i < s->plan->n_parts; i++) {
+        sched_participant_t *p = &s->parts[i];
+        if (p->caps.flags & TEMPO_CAP_AUTONOMOUS_BOUND)
+            p->next_event = p->vt->next_event_time(p->self);
+        s->next_input[i] = p->finished ? TEMPO_TIME_NEVER :
+            ((p->caps.flags & TEMPO_CAP_AUTONOMOUS_BOUND) ? p->next_event : p->time);
+    }
     for (i = 0; i < s->dq.n; i++) {
         const tempo_delivery_t *d = &s->dq.items[i];
-        uint32_t dst;
-
-        /* Anything already due is handled by the communication point, not by
-         * clamping the window. */
-        if (d->time <= s->now.time)
-            continue;
-        dst = s->plan->routes[d->route].dst_participant;
-        if (d->time < s->next_input[dst])
-            s->next_input[dst] = d->time;
+        uint32_t dst = s->plan->routes[d->route].dst_participant;
+        s->next_input[dst] = tempo_time_min(s->next_input[dst], d->time);
     }
+    /* Monotone shortest-path relaxation, including zero-delay SCCs. Each
+     * path adds modeled delay, never a policy quantum or host latency. */
+    for (uint32_t pass = 0; pass < s->plan->n_parts; pass++) {
+        bool changed = false;
+        for (i = 0; i < s->plan->n_routes; i++) {
+            const tempo_route_t *r = &s->plan->routes[i];
+            tempo_time_t bound = tempo_time_add(s->next_input[r->src_participant], r->delay);
+            if (bound < s->next_input[r->dst_participant]) {
+                s->next_input[r->dst_participant] = bound;
+                changed = true;
+            }
+        }
+        if (!changed) break;
+    }
+    for (i = 0; i < s->plan->n_parts; i++)
+        if (s->next_input[i] > s->parts[i].production_bound)
+            s->parts[i].production_bound = s->next_input[i];
 }
 
 /* How far this particular participant may run in this window. */
@@ -629,12 +627,27 @@ static tempo_time_t participant_horizon(const tempo_scheduler_t *s, uint32_t id,
     const sched_participant_t *p = &s->parts[id];
     tempo_time_t h = bound;
 
-    if (s->next_input[id] > s->now.time && s->next_input[id] < h)
-        h = s->next_input[id];
+    /* Pending effects and not-yet-produced effects are separate constraints.
+     * Forward adapters may not emit in their past: a producer's reached time
+     * is therefore an open production bound. Physical delay extends it. The
+     * destination may compute the pre-event state at equality, but cannot
+     * pass it until the producer has progressed and effects are registered.
+     * Unknown next activity is never treated as an infinite promise. */
+    for (uint32_t i = 0; i < s->plan->n_routes; i++) {
+        const tempo_route_t *r = &s->plan->routes[i];
+        const sched_participant_t *src = &s->parts[r->src_participant];
+        if (r->dst_participant == id && !src->finished)
+            h = tempo_time_min(h, tempo_time_add(s->next_input[r->src_participant], r->delay));
+    }
+    for (uint32_t i = 0; i < s->dq.n; i++) {
+        const tempo_delivery_t *d = &s->dq.items[i];
+        if (s->plan->routes[d->route].dst_participant == id)
+            h = tempo_time_min(h, d->time);
+    }
 
     /* A participant that knows when its own next externally relevant event
      * falls is not asked to run past it, which saves a wasted trap. */
-    if ((p->caps.flags & TEMPO_CAP_PREDICT_NEXT) &&
+    if ((p->caps.flags & (TEMPO_CAP_PREDICT_NEXT | TEMPO_CAP_AUTONOMOUS_BOUND)) &&
         p->next_event > s->now.time && p->next_event < h)
         h = p->next_event;
 
@@ -655,8 +668,12 @@ static int advance_frontier(tempo_scheduler_t *s, tempo_time_t bound)
 
         if (p->finished)
             continue;
+        compute_next_inputs(s);
         horizon = participant_horizon(s, id, bound);
-        if (p->time >= horizon) {
+        if (p->time >= horizon &&
+            !(p->time == horizon && p->next_event == p->time &&
+              (p->caps.flags & TEMPO_CAP_AUTONOMOUS_BOUND) &&
+              (p->caps.flags & TEMPO_CAP_SAME_TIME_ITER))) {
             /* Already ahead of this window -- an earlier trap let it run on.
              * Not advancing it is the whole point of Rule 3. */
             s->stats.skipped_advances++;
@@ -709,7 +726,7 @@ static int advance_frontier(tempo_scheduler_t *s, tempo_time_t bound)
         if (rc != TEMPO_OK)
             return rc;
 
-        if (p->caps.flags & TEMPO_CAP_PREDICT_NEXT)
+        if (p->caps.flags & (TEMPO_CAP_PREDICT_NEXT | TEMPO_CAP_AUTONOMOUS_BOUND))
             p->next_event = p->vt->next_event_time(p->self);
     }
     return TEMPO_OK;
@@ -766,7 +783,6 @@ int tempo_scheduler_step(tempo_scheduler_t *s)
         return 1;
     }
 
-    compute_next_inputs(s);
     horizon = window_horizon(s);
     if (horizon <= s->now.time) {
         /* The quantum only ever moves forward, so this means the run limit
@@ -879,11 +895,21 @@ int tempo_scheduler_step(tempo_scheduler_t *s)
 
         if (due || queued)
             s->stall = 0;
-        else if (++s->stall > s->plan->max_microsteps)
+        else if (++s->stall > s->plan->max_microsteps) {
+            for (i = 0; i < s->plan->n_routes; i++) {
+                const tempo_route_t *r = &s->plan->routes[i];
+                if (!s->parts[r->dst_participant].finished)
+                    return sched_fail(s, TEMPO_ERR_STATE,
+                                      "no participant made progress at %llu ns: connection %u '%s' -> '%s'; "
+                                      "unresolved output bound, need coordinated activity or restoration",
+                                      (unsigned long long)s->now.time, r->connection_id,
+                                      s->plan->parts[r->src_participant].name,
+                                      s->plan->parts[r->dst_participant].name);
+            }
             return sched_fail(s, TEMPO_ERR_STATE,
-                              "no participant made progress at %llu ns across %u "
-                              "consecutive windows",
+                              "no participant made progress at %llu ns across %u windows",
                               (unsigned long long)s->now.time, s->stall);
+        }
     }
 
     if (s->now.time >= run_limit(s)) {
@@ -954,7 +980,8 @@ static int check_zero_delay_caps(tempo_scheduler_t *s)
                               "same logical time; give the connection a delay or add "
                               "TEMPO_CAP_SAME_TIME_ITER",
                               r->connection_id, plan->parts[r->dst_participant].name);
-        if (!(src->caps.flags & (TEMPO_CAP_EARLY_RETURN | TEMPO_CAP_PREDICT_NEXT)))
+        if (!(src->caps.flags & (TEMPO_CAP_EARLY_RETURN | TEMPO_CAP_PREDICT_NEXT |
+                                 TEMPO_CAP_AUTONOMOUS_BOUND)))
             return sched_fail(s, TEMPO_ERR_UNSUPPORTED,
                               "connection %u is zero-delay but '%s' can neither return "
                               "early nor predict its next event, so it could run past the "
@@ -1002,12 +1029,13 @@ int tempo_scheduler_init(tempo_scheduler_t *s)
         ctx->userdata = NULL;
 
         p->time = 0;
+        p->production_bound = 0;
         p->finished = false;
         p->blocked = false;
         if (p->vt->initialize && p->vt->initialize(p->self, ctx) < 0)
             return sched_fail(s, TEMPO_ERR_PARTICIPANT,
                               "'%s' failed to initialize", plan->parts[i].name);
-        p->next_event = (p->caps.flags & TEMPO_CAP_PREDICT_NEXT)
+        p->next_event = (p->caps.flags & (TEMPO_CAP_PREDICT_NEXT | TEMPO_CAP_AUTONOMOUS_BOUND))
                             ? p->vt->next_event_time(p->self) : TEMPO_TIME_NEVER;
     }
 
@@ -1050,9 +1078,10 @@ int tempo_scheduler_reset(tempo_scheduler_t *s)
             return sched_fail(s, TEMPO_ERR_PARTICIPANT, "'%s' failed to reset",
                               plan->parts[i].name);
         p->time = 0;
+        p->production_bound = 0;
         p->finished = false;
         p->blocked = false;
-        p->next_event = (p->caps.flags & TEMPO_CAP_PREDICT_NEXT)
+        p->next_event = (p->caps.flags & (TEMPO_CAP_PREDICT_NEXT | TEMPO_CAP_AUTONOMOUS_BOUND))
                             ? p->vt->next_event_time(p->self) : TEMPO_TIME_NEVER;
     }
 

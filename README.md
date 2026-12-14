@@ -113,12 +113,12 @@ participant will consume has done the right thing. Early return is the normal
 case, and it is what lets firmware execute millions of instructions without
 returning to the scheduler.
 
-**Every connection has a delay, and the horizon is clamped to the earliest
-pending delivery.** That single clamp is what makes the scheduler conservative
-without any rollback machinery: nobody can run past a time at which one of
-their inputs changes. A delayed connection lets both ends run freely to the
-next boundary — the case worth being fast. A zero-delay connection is resolved
-by microsteps within one instant, at a cost.
+**Conservative grants account for queued and future effects.** Each incoming
+connection limits destination progress using its producer's justified output
+bound plus modeled physical delay. Grants are recomputed after each advance.
+An unknown producer cannot authorize downstream progress beyond its reached
+time plus that delay. Opaque zero-lookahead cycles report a progress error;
+known autonomous activity contracts permit coordinated legacy mock cycles.
 
 **Same-time events are ordered by `(time, microstep)`, not by faking time.**
 No inventing `T + 1ns` to force an ordering. Physical time does not advance

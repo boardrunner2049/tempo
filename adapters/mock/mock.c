@@ -207,6 +207,15 @@ static tempo_time_t mock_next_event_time(void *self)
 {
     tempo_mock_t *m = (tempo_mock_t *)self;
 
+    /* An input already delivered but not yet consumed is unfinished work,
+     * even when there are no autonomous script entries remaining. */
+    if (m->echo_inputs && m->ctx) {
+        uint32_t n = m->ctx->n_inputs < m->ctx->n_outputs
+                         ? m->ctx->n_inputs : m->ctx->n_outputs;
+        for (uint32_t i = 0; i < n; i++)
+            if (m->seen_generation[i] != m->ctx->inputs[i].generation)
+                return m->time;
+    }
     return (m->cursor < m->n_steps) ? m->steps[m->cursor].time : TEMPO_TIME_NEVER;
 }
 
@@ -279,7 +288,7 @@ tempo_capabilities_t tempo_mock_capabilities(const tempo_mock_t *m)
         /* A mock that echoes its inputs can recompute at the same logical
          * time, which is what a zero-delay connection needs. */
         if (m->echo_inputs)
-            caps.flags |= TEMPO_CAP_SAME_TIME_ITER;
+            caps.flags |= TEMPO_CAP_SAME_TIME_ITER | TEMPO_CAP_AUTONOMOUS_BOUND;
         caps.flags |= m->extra_caps;
         caps.preferred_step = m->max_step;
     }

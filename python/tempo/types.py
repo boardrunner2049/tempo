@@ -67,6 +67,7 @@ class Capability(IntFlag):
     EARLY_RETURN = 1 << 3
     PREDICT_NEXT = 1 << 4
     SAME_TIME_ITER = 1 << 5
+    AUTONOMOUS_BOUND = 1 << 6
 
 
 class EventType(IntEnum):

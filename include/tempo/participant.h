@@ -55,6 +55,13 @@ typedef struct tempo_advance_result {
 #define TEMPO_CAP_EARLY_RETURN      (1u << 3)
 #define TEMPO_CAP_PREDICT_NEXT      (1u << 4)
 #define TEMPO_CAP_SAME_TIME_ITER    (1u << 5)
+/* Stronger than prediction: next_event_time is a lower bound on autonomous
+ * output production, including hidden timers. Earlier outputs can occur only
+ * in response to inputs, never before their arrival. Infinity means no
+ * autonomous work. Include delivered but unconsumed inputs as unfinished
+ * activity at their receive time. The runtime propagates input bounds through connections;
+ * it must not use this local promise alone as a channel bound. */
+#define TEMPO_CAP_AUTONOMOUS_BOUND  (1u << 6)
 
 typedef struct tempo_capabilities {
     uint32_t     flags;
