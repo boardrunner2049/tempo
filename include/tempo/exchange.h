@@ -61,6 +61,9 @@ typedef struct tempo_message {
     tempo_semantic_key_t order;
     tempo_payload_t value;
 } tempo_message_t;
+/* ROUTED source/connection IDs belong to the original runtime; destination
+ * and destination_port address the receiving runtime. Semantic key unchanged. */
+#define TEMPO_MESSAGE_ROUTED      (1u << 3)
 #define TEMPO_MESSAGE_TIMER       (1u << 0)
 #define TEMPO_MESSAGE_PROVISIONAL (1u << 1)
 #define TEMPO_MESSAGE_ACTIVATION  (1u << 2)

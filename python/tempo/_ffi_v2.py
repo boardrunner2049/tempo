@@ -396,6 +396,11 @@ int tempo_runtime_bind_sample(tempo_runtime_t *,uint32_t participant,
                                        uint32_t input,const tempo_payload_t *,
                                        const tempo_sample_provenance_t *);
 
+int tempo_runtime_receive(tempo_runtime_t *,uint64_t receiver_epoch,
+                                   uint32_t participant,uint32_t input,const tempo_message_t *);
+uint64_t tempo_runtime_epoch(const tempo_runtime_t *);
+bool tempo_runtime_pending_ingress(const tempo_runtime_t *);
+
 
 int tempo_spec_connect(tempo_federation_spec_t *, const char *, const char *,
                        const tempo_connection_config_t *, uint32_t *);

@@ -14,11 +14,13 @@ TEMPO_API int tempo_participant_save(tempo_runtime_t *, uint32_t, tempo_checkpoi
 TEMPO_API int tempo_participant_restore(tempo_runtime_t *, const tempo_checkpoint_t *);
 TEMPO_API void tempo_checkpoint_release(tempo_checkpoint_t *);
 /* A provisional enclosing scope covers a complete local runtime: all model
- * state, director state, pending queue, clocks and logical counters. No live
- * external ingress is permitted in this profile. Transport identities and
+ * state, director state, pending queue, clocks and logical counters. Routed
+ * ingress uses a retained ledger outside snapshots (see composition.h). Transport identities and
  * diagnostics are not rewound. Owner runtime must outlive the scope token.
- * Begin only at an idle policy boundary. Scopes nest to depth 64 and only the
- * top token can rewind/accept/discard. Accept releases it; rewind retains it;
+ * Begin only at an idle policy boundary. Scopes nest to depth 64. Accept and
+ * discard require the top token. Rewind may target an ancestor: it invalidates
+ * all younger scope tokens, then restores that ancestor. Accept releases its
+ * token; rewind retains its target token;
  * discard restores then releases on success (on failure token remains owned).
  * Reset/free release remaining tokens.
  * Local event/numerical acceptances remain provisional while a scope exists.

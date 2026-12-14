@@ -33,6 +33,21 @@ TEMPO_API int tempo_composite_bind(tempo_runtime_t *parent,uint32_t participant,
 TEMPO_API int tempo_runtime_bind_sample(tempo_runtime_t *,uint32_t participant,
                                        uint32_t input,const tempo_payload_t *,
                                        const tempo_sample_provenance_t *);
+/* Receive an existing exact occurrence into a restorable local child scope.
+ * Only destination/local port are remapped; identity, tags and semantic order
+ * are retained. Payload is copied into an ingress ledger outside snapshots.
+ * receiver_epoch identifies the destination run (the origin epoch is retained).
+ * Returns OK, COORD_DUPLICATE, COORD_STALE, or a negative error. After a new
+ * receipt, forward execution waits until a scope rewind incorporates it.
+ * Rewind must precede all new input in semantic order. Only open local scopes
+ * support this service; it is not unbounded live ingress or Time Warp.
+ * Provisional positive inputs are rejected until cancellation is supported.
+ * Caller supplies stable semantic keys from a common configured identity
+ * space; key collisions are errors, not network-arrival tie breaks. */
+TEMPO_API int tempo_runtime_receive(tempo_runtime_t *,uint64_t receiver_epoch,
+                                   uint32_t participant,uint32_t input,const tempo_message_t *);
+TEMPO_API uint64_t tempo_runtime_epoch(const tempo_runtime_t *);
+TEMPO_API bool tempo_runtime_pending_ingress(const tempo_runtime_t *);
 #ifdef __cplusplus
 }
 #endif

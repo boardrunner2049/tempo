@@ -119,7 +119,7 @@ int tempo_trial_begin(tempo_runtime_t *r, tempo_time_t end, tempo_trial_t **out)
 {
     if (!r || !out || end > r->execution_limit) return TEMPO_ERR_INVALID_ARG;
     *out = NULL;
-    if (!r->started || r->in_callback || r->coordinated || r->periodic || (!r->trial && r->n_effects)) return TEMPO_ERR_STATE;
+    if (!r->started || r->in_callback || r->ingress_dirty || r->coordinated || r->periodic || (!r->trial && r->n_effects)) return TEMPO_ERR_STATE;
     if (r->failure) return r->failure;
     tempo_time_t start = r->plan->n_parts ? r->parts[0].clocks.reached.reached.time : r->cfg.start;
     if (end < start) return TEMPO_ERR_TIME_REGRESSION;
@@ -223,7 +223,7 @@ int tempo_trial_advance(tempo_trial_t *t, uint32_t id, tempo_step_result_t *out)
     if (!t || !out || id >= t->saved) return TEMPO_ERR_INVALID_ARG;
     tempo_runtime_t *r = t->owner;
     if (r->failure) return r->failure;
-    if (r->trial != t || r->in_callback || t->completed[id] || t->start == t->end) return TEMPO_ERR_STATE;
+    if (r->trial != t || r->in_callback || r->ingress_dirty || t->completed[id] || t->start == t->end) return TEMPO_ERR_STATE;
     tempo_runtime_part_t *p = &r->parts[id];
     if (p->clocks.reached.reached.time != t->start) return TEMPO_ERR_STATE;
     tempo_time_t duration = t->end - t->start;
@@ -274,7 +274,7 @@ int tempo_trial_idle(tempo_trial_t *t, uint32_t id)
     if (!t || id >= t->saved) return TEMPO_ERR_INVALID_ARG;
     tempo_runtime_t *r = t->owner;
     if (r->failure) return r->failure;
-    if (r->trial != t || r->in_callback || t->completed[id]) return TEMPO_ERR_STATE;
+    if (r->trial != t || r->in_callback || r->ingress_dirty || t->completed[id]) return TEMPO_ERR_STATE;
     tempo_runtime_part_t *p = &r->parts[id];
     if (p->adapter.advance || !(p->caps.features & TEMPO_FEATURE_REGISTERED_WORK))
         return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s': idle readiness requires complete registered event work and no opaque advance", p->ctx.name);
@@ -288,7 +288,7 @@ int tempo_trial_evaluate(tempo_trial_t *t, uint32_t id)
     if (!t || id >= t->saved) return TEMPO_ERR_INVALID_ARG;
     tempo_runtime_t *r = t->owner;
     if (r->failure) return r->failure;
-    if (r->trial != t || r->in_callback || t->start != t->end || t->completed[id]) return TEMPO_ERR_STATE;
+    if (r->trial != t || r->in_callback || r->ingress_dirty || t->start != t->end || t->completed[id]) return TEMPO_ERR_STATE;
     tempo_runtime_part_t *p = &r->parts[id];
     if (!(p->caps.features & TEMPO_FEATURE_EVALUATE))
         return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s': numerical reevaluation unavailable", p->ctx.name);
@@ -310,7 +310,7 @@ int tempo_trial_accept(tempo_trial_t *t)
     if (!t) return TEMPO_ERR_INVALID_ARG;
     tempo_runtime_t *r = t->owner;
     if (r->failure) return r->failure;
-    if (r->trial != t || r->in_callback) return TEMPO_ERR_STATE;
+    if (r->trial != t || r->in_callback || r->ingress_dirty) return TEMPO_ERR_STATE;
     for (uint32_t i = 0; i < t->saved; i++) {
         if (t->completed[i] != 1) return tempo__runtime_fail(r, TEMPO_ERR_STATE, "numerical trial: participant '%s' has not completed the interval", r->parts[i].ctx.name);
         if (r->parts[i].commit_serial == UINT64_MAX) return TEMPO_ERR_OVERFLOW;
@@ -426,7 +426,7 @@ int tempo_runtime_bind_sample(tempo_runtime_t *r,uint32_t id,uint32_t input,
 {
     if (!r || !v || !provenance || id>=r->plan->n_parts) return TEMPO_ERR_INVALID_ARG;
     if (r->failure) return r->failure;
-    if (!r->started || r->in_callback || r->trial) return TEMPO_ERR_STATE;
+    if (!r->started || r->in_callback || r->trial || r->ingress_dirty) return TEMPO_ERR_STATE;
     tempo_runtime_part_t *p=&r->parts[id];
     if (input>=p->ctx.n_inputs) return TEMPO_ERR_INVALID_ARG;
     const tempo_port_desc_t *d=&p->ctx.input_desc[input];

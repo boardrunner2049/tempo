@@ -68,3 +68,6 @@ test('scopes', scopes_test, timeout: 60)
 composition_test = executable('test_composition', 'test_composition.c',
   include_directories: include_directories('../include'), link_with: libtempo)
 test('composition', composition_test, timeout: 60)
+ingress_test = executable('test_ingress', 'test_ingress.c',
+  include_directories: include_directories('../include'), link_with: libtempo)
+test('ingress', ingress_test, timeout: 60)

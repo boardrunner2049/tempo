@@ -55,7 +55,7 @@ int tempo_runtime_probe_boundary(tempo_runtime_t *r, uint32_t id)
 {
     if (!r || id>=r->plan->n_parts) return TEMPO_ERR_INVALID_ARG;
     if (r->failure) return r->failure;
-    if (!r->started || !r->hybrid || r->in_callback || r->trial || r->n_effects) return TEMPO_ERR_STATE;
+    if (!r->started || !r->hybrid || r->in_callback || r->trial || r->n_effects || r->ingress_dirty) return TEMPO_ERR_STATE;
     tempo_runtime_part_t *p=&r->parts[id];
     tempo_time_t time=p->clocks.reached.reached.time;
     for (uint32_t i=0;i<r->plan->n_parts;i++) if (r->parts[i].clocks.reached.reached.time!=time)

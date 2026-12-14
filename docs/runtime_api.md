@@ -235,8 +235,9 @@ Event and numerical/hybrid directors implement these callbacks. Numerical
 snapshots require an idle boundary and retain immutable configuration/order
 references for the policy lifetime. Rewinding a scope first discards active
 numerical trials, then restores director/model state and the saved pending work.
-This can undo a locally finished run. Scope nesting is bounded to 64; only the
-top scope can rewind, accept or discard. Rewind retains its token for another
+This can undo a locally finished run. Scope nesting is bounded to 64. Acceptance and discard require the top scope.
+An explicit ancestor rewind invalidates younger scope tokens before restoring
+that ancestor; this is needed when a new input precedes a younger checkpoint. Rewind retains its token for another
 attempt, acceptance releases it, and successful discard restores and releases
 it. Failed discard retains the token for retry or reset/destruction cleanup.
 
@@ -251,9 +252,9 @@ has the same semantic order but replacement sends get fresh transmission IDs.
 Scope storage contributes to retained/peak state bytes and is released on
 acceptance, discard, reset and destruction, including partial construction.
 
-This initial scope profile has closed external ingress. It cannot lose a newly
-received input during restore because injection after start is prohibited.
-It is not a live-ingress ledger or a Time Warp implementation. Conservative
+Ordinary injection after start remains prohibited. Explicit routed ingress
+inside a scope uses a retained ledger outside rollback snapshots, described
+below. This is not a Time Warp implementation. Conservative
 channel promises and periodic director state are not yet restorable through
 this service; scope creation rejects them with a policy diagnostic. A child
 missing complete restoration or staged effects is identified before execution.
@@ -264,3 +265,48 @@ acceptance/discard, private committed records, restored local completion,
 fixed/adaptive numerical and hybrid state, interrupted adaptive trials, fresh
 transmission identities, reset/destruction, capability rejection and the depth
 limit. Boundary port mapping and live parent ingress remain separate M4 work.
+
+## Routed input retention
+
+`tempo_runtime_receive` accepts an existing exact message into an open local
+scope. The caller supplies the current receiver epoch and mapped destination
+participant/port. The original source/connection identifiers, instance, cause,
+production/receive tags, origin epoch/sequence and semantic key are retained.
+`TEMPO_MESSAGE_ROUTED` identifies source IDs from another runtime. This routing
+hop adds neither physical delay nor a microstep. Payload bytes are copied.
+
+Receipt records live outside snapshots. A new receipt sets a pending-ingress
+condition: policy progress returns WAITING, and direct dispatch/trial acceptance
+cannot bypass recovery. The caller rewinds an enclosing scope whose saved state
+and semantic prefix precede the new input. Rewind rebuilds pending work from the
+saved queue plus every input received since that checkpoint. It also restores a
+locally finished director to runnable state when relevant work is now pending.
+A too-recent checkpoint returns a time-regression error without losing the input;
+an explicit ancestor rewind can select an earlier valid checkpoint.
+
+Duplicates are identified by transmission instance and checked against the
+retained immutable record. An identical duplicate changes no state; conflicting
+reuse is a contract error. Different instances with the same payload remain
+separate occurrences. The caller must supply semantic keys from a common
+configured identity space; key collisions are rejected instead of using arrival
+order. Native transmission IDs now use a process-wide checked atomic allocator,
+so independently constructed child runtimes cannot allocate the same instance.
+This counter never determines semantic ordering and never rewinds. It is only
+a single-process namespace, not a distributed identity allocator.
+
+Receipts are bounded by `max_pending`, contribute to retained/peak state bytes,
+and remain available for deduplication until reset/free. An exhausted retention
+budget fails explicitly. Reset invalidates the receiver epoch and clears the
+ledger; stale-epoch receipts have no effect. The sender's epoch is separate and
+remains in the message. Provisional positive inputs are rejected until an
+explicit cancellation ledger is supplied. This service currently requires an
+open scope and supports neither conservative channel promises nor process
+transport by itself.
+
+`test_ingress.c` exercises receipt after provisional execution, receipt during a
+numerical trial, restore/replay with newly acquired inputs, owned bytes,
+ancestor recovery, unchanged event identity/tags/key, same-valued occurrences,
+duplicate handling before and after acceptance, epoch reset, resource limits,
+semantic-key collisions and malformed/provisional-message rejection. The
+sampled composite adapter does not yet expose event boundary maps; wiring this
+ingress service into full event/hybrid hierarchy remains M4 work.

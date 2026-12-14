@@ -30,6 +30,8 @@ struct tempo_runtime {
     uint32_t composition_height;
     tempo_runtime_config_t cfg;
     tempo_time_t execution_limit, latest_reaction;
+    tempo_semantic_key_t latest_semantic_key;
+    bool has_semantic_key;
     tempo_runtime_part_t *parts;
     tempo_delivery_queue_t queue;
     tempo_policy_t policy;
@@ -40,7 +42,7 @@ struct tempo_runtime {
     tempo_channel_t **channels;
     uint32_t active;
     tempo_tag_t callback_tag;
-    uint64_t cause, next_instance, external_sequence, epoch;
+    uint64_t cause, external_sequence, epoch;
     int failure;
     char error[512];
     tempo_message_t **effects, **committed, **seeds;
@@ -50,6 +52,9 @@ struct tempo_runtime {
     tempo_runtime_stats_t stats;
     tempo_checkpoint_t *checkpoints;
     tempo_scope_t *scope;
+    tempo_message_t **ingress;
+    uint32_t n_ingress, cap_ingress;
+    bool ingress_dirty;
     bool scope_restoring;
     tempo_trial_t *trial;
     tempo_periodic_state_t *periodic;
@@ -78,6 +83,9 @@ int tempo__runtime_enqueue(tempo_runtime_t *, tempo_message_t *);
 int tempo__runtime_event_ready(tempo_runtime_t *, const tempo_message_t *);
 void tempo__runtime_coordination_free(tempo_runtime_t *);
 int tempo__runtime_coordination_reset(tempo_runtime_t *);
+int tempo__next_instance(tempo_runtime_t *,uint64_t *);
+bool tempo__scope_accepts(const tempo_scope_t *,uint32_t,const tempo_message_t *);
+void tempo__ingress_clear(tempo_runtime_t *);
 size_t tempo__scope_committed_count(const tempo_runtime_t *);
 uint64_t tempo__scope_id(const tempo_scope_t *);
 void tempo__scope_release_all(tempo_runtime_t *);

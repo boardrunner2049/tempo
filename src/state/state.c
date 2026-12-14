@@ -114,13 +114,14 @@ struct tempo_scope {
     tempo_runtime_t *owner;
     tempo_scope_t *parent;
     uint64_t id;
-    uint32_t depth, saved, count, committed_base;
+    uint32_t depth, saved, count, committed_base, ingress_base;
     tempo_checkpoint_t **states;
     tempo_message_t **pending;
     void *policy_token;
     size_t bytes;
     tempo_time_t limit, latest_reaction;
-    bool finished, accounted;
+    bool finished, accounted, has_semantic_key;
+    tempo_semantic_key_t latest_semantic_key;
 };
 uint64_t tempo__scope_id(const tempo_scope_t *s) { return s ? s->id : 0; }
 size_t tempo__scope_committed_count(const tempo_runtime_t *r)
@@ -149,7 +150,7 @@ int tempo_scope_begin(tempo_runtime_t *r,tempo_scope_t **out)
     if (!r || !out) return TEMPO_ERR_INVALID_ARG;
     *out=NULL;
     if (r->failure) return r->failure;
-    if (!r->started || r->in_callback || r->trial || r->n_effects) return TEMPO_ERR_STATE;
+    if (!r->started || r->in_callback || r->trial || r->n_effects || r->ingress_dirty) return TEMPO_ERR_STATE;
     if (r->coordinated || r->periodic || !r->policy.save_state)
         return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,
             "enclosing scope: policy '%s' lacks complete director/coordination restoration",r->policy.name);
@@ -165,7 +166,8 @@ int tempo_scope_begin(tempo_runtime_t *r,tempo_scope_t **out)
     if (!s) return TEMPO_ERR_NO_MEMORY;
     s->owner=r; s->parent=r->scope; s->depth=s->parent?s->parent->depth+1:1;
     s->limit=r->execution_limit; s->latest_reaction=r->latest_reaction;
-    s->finished=r->finished; s->committed_base=r->n_committed;
+    s->has_semantic_key=r->has_semantic_key; s->latest_semantic_key=r->latest_semantic_key;
+    s->finished=r->finished; s->committed_base=r->n_committed; s->ingress_base=r->n_ingress;
     s->states=calloc(r->plan->n_parts?r->plan->n_parts:1,sizeof(*s->states));
     s->pending=calloc(r->queue.n?r->queue.n:1,sizeof(*s->pending));
     int rc=TEMPO_ERR_NO_MEMORY;
@@ -197,12 +199,33 @@ int tempo_scope_begin(tempo_runtime_t *r,tempo_scope_t **out)
 failed:
     scope_release(s); return rc;
 }
+static bool scope_accepts(const tempo_scope_t *s,uint32_t id,const tempo_message_t *m)
+{
+    if (id>=s->saved || tempo_tag_cmp(m->receive,s->states[id]->clocks.reached.reached)<0) return false;
+    /* Event/ hybrid scopes preserve the previously finalized global key prefix. */
+    if (s->has_semantic_key && tempo_semantic_key_compare(&m->order,&s->latest_semantic_key)<=0) return false;
+    return true;
+}
+bool tempo__scope_accepts(const tempo_scope_t *s,uint32_t id,const tempo_message_t *m)
+{
+    if (!s) return false;
+    while (s->parent) s=s->parent;
+    return scope_accepts(s,id,m);
+}
 int tempo_scope_rewind(tempo_scope_t *s)
 {
-    if (!s || s->owner->scope!=s || s->owner->in_callback) return TEMPO_ERR_STATE;
+    if (!s || s->owner->in_callback) return TEMPO_ERR_STATE;
     tempo_runtime_t *r=s->owner;
-    /* Copy before destructive work so allocation failure retains current state.
-     * Ingress is closed in this profile; no newer received input can be lost. */
+    tempo_scope_t *active=r->scope;
+    while (active && active!=s) active=active->parent;
+    if (!active) return TEMPO_ERR_STATE;
+    /* Receipt knowledge survives snapshots. Rebuild from saved pending work
+     * plus every input acquired since this scope began. Never silently restore
+     * a snapshot later than a newly received occurrence. */
+    for (uint32_t i=s->ingress_base;i<r->n_ingress;i++)
+        if (!scope_accepts(s,r->ingress[i]->destination,r->ingress[i])) return TEMPO_ERR_TIME_REGRESSION;
+    if ((uint64_t)s->count+r->n_ingress-s->ingress_base>r->cfg.max_pending) return TEMPO_ERR_OVERFLOW;
+    /* Allocate the replacement queue before changing state. */
     tempo_delivery_queue_t queue; tempo__dq_init(&queue,NULL);
     int rc=TEMPO_OK;
     for (uint32_t i=0;i<s->count;i++) {
@@ -213,10 +236,19 @@ int tempo_scope_rewind(tempo_scope_t *s)
         rc=tempo__dq_push(&queue,&d,NULL,0);
         if (rc<0) { free(m); goto failed_queue; }
     }
+    for (uint32_t i=s->ingress_base;i<r->n_ingress;i++) {
+        tempo_message_t *m=tempo__message_copy(r->ingress[i]);
+        if (!m) { rc=TEMPO_ERR_NO_MEMORY; goto failed_queue; }
+        tempo_delivery_t d={.time=m->receive.time,._pad=m->receive.microstep,
+            .route=m->order.source,.seq=m->order.emission,.record=m};
+        rc=tempo__dq_push(&queue,&d,NULL,0);
+        if (rc<0) { free(m); goto failed_queue; }
+    }
     while (r->trial) {
         rc=tempo_trial_discard(r->trial); if (rc<0) goto failed_queue;
     }
     tempo__runtime_clear_effects(r);
+    while (r->scope!=s) scope_release(r->scope);
     rc=r->policy.restore_state(r->policy_state,s->policy_token);
     if (rc!=TEMPO_OK) { rc=tempo__runtime_fail(r,rc,"policy '%s': enclosing scope restore failed",r->policy.name); goto failed_queue; }
     r->scope_restoring=true;
@@ -228,6 +260,9 @@ int tempo_scope_rewind(tempo_scope_t *s)
     tempo__runtime_clear_queue(r); tempo__dq_free(&r->queue); r->queue=queue;
     while (r->n_committed>s->committed_base) free(r->committed[--r->n_committed]);
     r->execution_limit=s->limit; r->latest_reaction=s->latest_reaction; r->finished=s->finished;
+    r->ingress_dirty=false; r->has_semantic_key=s->has_semantic_key; r->latest_semantic_key=s->latest_semantic_key;
+    const tempo_message_t *pending=tempo_runtime_peek(r);
+    if (pending && pending->receive.time<r->cfg.end) r->finished=false;
     tempo_observation_t observation={.kind=TEMPO_OBS_RESTORE,.participant=TEMPO_ID_ANY,.trial=s->id};
     tempo_runtime_observe(r,&observation); return TEMPO_OK;
 failed_queue:
@@ -239,7 +274,7 @@ int tempo_scope_accept(tempo_scope_t *s)
     if (!s || s->owner->scope!=s) return TEMPO_ERR_STATE;
     tempo_runtime_t *r=s->owner;
     if (r->failure) return r->failure;
-    if (r->in_callback || r->trial || r->n_effects) return TEMPO_ERR_STATE;
+    if (r->in_callback || r->trial || r->n_effects || r->ingress_dirty) return TEMPO_ERR_STATE;
     if (!s->parent) {
         for (uint32_t i=0;i<r->plan->n_parts;i++) r->parts[i].clocks.committed=r->parts[i].clocks.reached.reached;
         for (uint32_t i=s->committed_base;i<r->n_committed;i++) r->committed[i]->flags&=~TEMPO_MESSAGE_PROVISIONAL;

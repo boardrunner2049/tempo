@@ -364,3 +364,34 @@ composition examples pass in the address/undefined-behavior build as well as
 the normal build. Initial-child validation also rejects already accepted work
 and required periodic/fixed-step contracts that the sampled wrapper cannot
 represent. Generated-declaration and whitespace checks pass.
+
+## M4 exact-ingress retention increment
+
+The previous turn committed tested sampled hierarchy as `63e97ff`. This change
+adds the exact routed-input service needed before exposing composite event
+ports. Native process-wide instance allocation prevents independent runtimes
+from reusing IDs. Routing preserves source metadata, tags, identity, causality
+and semantic keys while remapping only receiver coordinates. A bounded ingress
+ledger owns bytes and duplicate knowledge outside snapshots. Newly received
+inputs pause forward work until scope rewind incorporates them. Explicit
+ancestor rewind can recover before an input that precedes a younger checkpoint.
+Committed clocks and semantic trace gating remain unchanged.
+
+New native evidence covers an input retained after provisional local completion,
+inputs arriving during a numerical trial, repeated replay, byte ownership,
+unchanged message identity/timing, identical occurrences in reverse arrival
+order, duplicate/conflict handling, stale receiver epochs, malformed keys and
+bounded ledger retention. Provisional routed inputs are explicitly rejected
+until cancellation is implemented. This is an input retention mechanism, not
+Time Warp or a claim of completed exact-event composite scheduling. Full event
+boundary mapping, output routing/bounds and mixed event/numerical director
+examples remain M4 requirements; M5–M8 remain open.
+
+Validation: all 29 registered Meson tests passed, including Python/CFFI. Six
+focused suites passed under address/undefined-behavior sanitizers. Subsequent
+ingress cases covering same-physical-time stragglers by microstep and semantic
+key passed in normal and sanitizer builds. Replay-boundary validation now uses
+a saved semantic-key watermark instead of scanning the full committed trace
+on every receipt. After that change, five affected native suites passed again;
+ingress/scopes sanitizer checks passed. Generated declarations and whitespace
+checks passed.

@@ -1,5 +1,7 @@
 #include "runtime_internal.h"
 #include <math.h>
+#include <stdatomic.h>
+#include "tempo/composition.h"
 
 static int payload_valid(tempo_runtime_t *r, const tempo_port_desc_t *d, const tempo_payload_t *v)
 {
@@ -28,11 +30,21 @@ tempo_message_t *tempo__message_copy(const tempo_message_t *m)
     return copy;
 }
 
+/* Single-process instance namespace shared by independent/nested runtimes.
+ * Semantic order remains based on configured identities, never this counter. */
+static _Atomic uint64_t next_instance=1;
+int tempo__next_instance(tempo_runtime_t *r,uint64_t *out)
+{
+    uint64_t value=atomic_load_explicit(&next_instance,memory_order_relaxed);
+    do {
+        if (value==UINT64_MAX) return tempo__runtime_fail(r,TEMPO_ERR_OVERFLOW,"transmission instance space exhausted");
+    } while (!atomic_compare_exchange_weak_explicit(&next_instance,&value,value+1,memory_order_relaxed,memory_order_relaxed));
+    *out=value; return TEMPO_OK;
+}
 static int identity(tempo_runtime_t *r, tempo_message_t *m, uint32_t source)
 {
-    if (r->next_instance == UINT64_MAX)
-        return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "transmission instance space exhausted");
-    m->instance = r->next_instance++; m->epoch = r->epoch;
+    int rc=tempo__next_instance(r,&m->instance); if (rc<0) return rc;
+    m->epoch = r->epoch;
     if (r->trial || r->scope) { m->trial = r->trial ? tempo__trial_id(r->trial) : tempo__scope_id(r->scope); m->flags |= TEMPO_MESSAGE_PROVISIONAL; }
     m->source = source;
     m->cause = r->in_callback ? r->cause : 0;
@@ -148,8 +160,7 @@ int tempo_emit(const tempo_adapter_context_t *ctx, uint32_t output,
         m.order.destination = r->parts[m.destination].stable_id;
         /* Each transmission has a distinct identity, even multicast copies. */
         if (k != plan->out_route_off[port.global_index]) {
-            if (r->next_instance == UINT64_MAX) return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "transmission instance space exhausted");
-            m.instance = r->next_instance++;
+            if ((rc=tempo__next_instance(r,&m.instance))<0) return rc;
         }
         if ((rc = stage(r, &m)) < 0) return rc;
     }
@@ -247,6 +258,7 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
     if (!r) return TEMPO_ERR_INVALID_ARG;
     if (r->failure) return r->failure;
     if (!r->started || r->in_callback || r->trial) return TEMPO_ERR_STATE;
+    if (r->ingress_dirty) return TEMPO_WAITING;
     if (!r->coordinated && !r->hybrid) {
         for (uint32_t i = 0; i < r->plan->n_parts; i++)
             if (!(r->parts[i].caps.features & TEMPO_FEATURE_REGISTERED_WORK))
@@ -257,7 +269,7 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
     if (!peek || peek->receive.time >= r->execution_limit)
         return r->execution_limit < r->cfg.end ? TEMPO_WAITING : TEMPO_COMPLETE;
     if (peek->receive.microstep > r->cfg.max_microsteps)
-        return tempo__runtime_fail(r, TEMPO_ERR_NON_CONVERGENT, "event cycle at %llu:%u exceeds microstep limit %u; '%s' -> '%s' connection %u", (unsigned long long)peek->receive.time, peek->receive.microstep, r->cfg.max_microsteps, peek->source == TEMPO_ID_ANY ? "external" : r->parts[peek->source].ctx.name, r->parts[peek->destination].ctx.name, peek->connection);
+        return tempo__runtime_fail(r, TEMPO_ERR_NON_CONVERGENT, "event cycle at %llu:%u exceeds microstep limit %u; '%s' -> '%s' connection %u", (unsigned long long)peek->receive.time, peek->receive.microstep, r->cfg.max_microsteps, (peek->source == TEMPO_ID_ANY || (peek->flags&TEMPO_MESSAGE_ROUTED)) ? "external/routed" : r->parts[peek->source].ctx.name, r->parts[peek->destination].ctx.name, peek->connection);
     if (r->coordinated) {
         int ready = tempo__runtime_event_ready(r, peek);
         if (ready != TEMPO_OK) return ready;
@@ -317,6 +329,9 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
     }
     p->clocks.reached.reason = TEMPO_EVENT;
     r->committed[r->n_committed++] = m;
+    if (!r->has_semantic_key || tempo_semantic_key_compare(&m->order,&r->latest_semantic_key)>0)
+        r->latest_semantic_key=m->order;
+    r->has_semantic_key=true;
     if (r->latest_reaction==TEMPO_TIME_NEVER || m->receive.time>r->latest_reaction) r->latest_reaction=m->receive.time;
     p->commit_serial++;
     if (r->hybrid) for (uint32_t i=0; i<r->plan->n_parts; i++) r->parts[i].boundary_ready = TEMPO_TIME_NEVER;
@@ -337,11 +352,12 @@ int tempo_runtime_reset(tempo_runtime_t *r)
     if (r->epoch == UINT64_MAX) return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "run epoch exhausted");
     while (r->trial) tempo_trial_discard(r->trial);
     tempo__scope_release_all(r);
+    tempo__ingress_clear(r);
     tempo__runtime_release_checkpoints(r);
     tempo__runtime_clear_queue(r); tempo__runtime_clear_effects(r);
     for (uint32_t i = 0; i < r->n_committed; i++) free(r->committed[i]);
     r->n_committed = 0; r->n_observations = 0; r->failure = 0; r->error[0] = 0;
-    r->finished = false; r->latest_reaction=TEMPO_TIME_NEVER; r->epoch++;
+    r->finished = false; r->has_semantic_key=false; r->latest_reaction=TEMPO_TIME_NEVER; r->epoch++;
     bool coordinated = r->coordinated;
     tempo__runtime_coordination_free(r);
     memset(&r->stats, 0, sizeof(r->stats));
@@ -370,10 +386,10 @@ int tempo_runtime_reset(tempo_runtime_t *r)
     }
     r->initializing = false; r->active = TEMPO_ID_ANY;
     for (uint32_t i = 0; i < r->n_seeds; i++) {
-        if (r->next_instance == UINT64_MAX) return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "transmission instance space exhausted");
         tempo_message_t *m = tempo__message_copy(r->seeds[i]);
         if (!m) return tempo__runtime_fail(r, TEMPO_ERR_NO_MEMORY, "cannot replay ingress");
-        m->instance = r->next_instance++; m->epoch = r->epoch;
+        int allocated=tempo__next_instance(r,&m->instance); if (allocated<0) { free(m); return allocated; }
+        m->epoch = r->epoch;
         int rc = tempo__runtime_enqueue(r, m);
         if (rc < 0) { free(m); return rc; }
     }
@@ -383,5 +399,73 @@ int tempo_runtime_reset(tempo_runtime_t *r)
     if (rc < 0) return rc;
     rc = r->policy.reset(r->policy_state);
     if (rc != TEMPO_OK) return tempo__runtime_fail(r, rc, "policy '%s': reset failed", r->policy.name);
+    return TEMPO_OK;
+}
+
+uint64_t tempo_runtime_epoch(const tempo_runtime_t *r) { return r?r->epoch:0; }
+bool tempo_runtime_pending_ingress(const tempo_runtime_t *r) { return r && r->ingress_dirty; }
+void tempo__ingress_clear(tempo_runtime_t *r)
+{
+    for (uint32_t i=0;i<r->n_ingress;i++) {
+        r->stats.state_bytes-=sizeof(tempo_message_t)+r->ingress[i]->value.size;
+        free(r->ingress[i]);
+    }
+    free(r->ingress); r->ingress=NULL; r->n_ingress=r->cap_ingress=0; r->ingress_dirty=false;
+}
+static bool same_received(const tempo_message_t *a,const tempo_message_t *b)
+{
+    return a->instance==b->instance && a->epoch==b->epoch && a->origin_sequence==b->origin_sequence &&
+        a->cause==b->cause && a->source==b->source && a->destination==b->destination &&
+        a->source_port==b->source_port && a->destination_port==b->destination_port &&
+        a->connection==b->connection && a->flags==b->flags && a->trial==b->trial &&
+        !tempo_tag_cmp(a->production,b->production) && !tempo_tag_cmp(a->receive,b->receive) &&
+        !tempo_semantic_key_compare(&a->order,&b->order) && tempo__payload_equal(&a->value,&b->value);
+}
+int tempo_runtime_receive(tempo_runtime_t *r,uint64_t epoch,uint32_t id,uint32_t input,const tempo_message_t *message)
+{
+    if (!r || !message || id>=r->plan->n_parts) return TEMPO_ERR_INVALID_ARG;
+    if (epoch!=r->epoch) return TEMPO_COORD_STALE;
+    if (r->failure) return r->failure;
+    if (!r->started || !r->scope || r->in_callback || r->coordinated || r->periodic) return TEMPO_ERR_STATE;
+    tempo_port_desc_t port;
+    if (tempo_plan_local_port(r->plan,id,TEMPO_PORT_INPUT,input,&port)<0) return TEMPO_ERR_INVALID_ARG;
+    if (!(r->parts[id].caps.features&TEMPO_FEATURE_EVENT) ||
+        (r->plan->input_writer[port.global_index]!=TEMPO_ID_ANY &&
+         r->plan->exchange[r->plan->input_writer[port.global_index]].kind==TEMPO_COMM_SAMPLED))
+        return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"routed event to '%s.%s' requires an exact event boundary",r->parts[id].ctx.name,port.name);
+    if (!message->instance || !message->epoch || !message->origin_sequence ||
+        message->receive.time==TEMPO_TIME_NEVER || message->receive.time<r->cfg.start ||
+        tempo_tag_cmp(message->production,message->receive)>0 || tempo_tag_cmp(message->order.tag,message->receive) ||
+        (message->flags & ~(TEMPO_MESSAGE_TIMER|TEMPO_MESSAGE_PROVISIONAL|TEMPO_MESSAGE_ROUTED)))
+        return tempo__runtime_fail(r,TEMPO_ERR_PARTICIPANT,"malformed routed event %llu",(unsigned long long)message->instance);
+    if (message->flags&TEMPO_MESSAGE_PROVISIONAL)
+        return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"provisional routed input requires a cancellation ledger");
+    int rc=payload_valid(r,&port,&message->value); if (rc<0) return rc;
+    tempo_message_t mapped=*message; mapped.destination=id; mapped.destination_port=input; mapped.flags|=TEMPO_MESSAGE_ROUTED;
+    for (uint32_t i=0;i<r->n_ingress;i++) if (r->ingress[i]->instance==mapped.instance) {
+        if (same_received(r->ingress[i],&mapped)) return TEMPO_COORD_DUPLICATE;
+        return tempo__runtime_fail(r,TEMPO_ERR_PARTICIPANT,"conflicting routed instance %llu",(unsigned long long)mapped.instance);
+    }
+    for (uint32_t i=0;i<r->n_ingress;i++)
+        if (!tempo_semantic_key_compare(&r->ingress[i]->order,&mapped.order))
+            return tempo__runtime_fail(r,TEMPO_ERR_PARTICIPANT,"routed event semantic key collision between instances %llu and %llu",
+                (unsigned long long)r->ingress[i]->instance,(unsigned long long)mapped.instance);
+    for (uint32_t i=0;i<r->queue.n;i++) {
+        const tempo_message_t *pending=r->queue.items[i].record;
+        if (pending->instance==mapped.instance || !tempo_semantic_key_compare(&pending->order,&mapped.order))
+            return tempo__runtime_fail(r,TEMPO_ERR_PARTICIPANT,"routed event collides with a locally pending instance/order");
+    }
+    const tempo_scope_t *scope=r->scope;
+    if (!tempo__scope_accepts(scope,id,&mapped))
+        return tempo__runtime_fail(r,TEMPO_ERR_TIME_REGRESSION,"routed event %llu at %llu:%u precedes the enclosing replay boundary",
+            (unsigned long long)mapped.instance,(unsigned long long)mapped.receive.time,mapped.receive.microstep);
+    if (r->n_ingress>=r->cfg.max_pending) return tempo__runtime_fail(r,TEMPO_ERR_OVERFLOW,"routed ingress retention limit %u reached",r->cfg.max_pending);
+    size_t retained=sizeof(mapped)+(size_t)mapped.value.size;
+    if (retained>UINT64_MAX-r->stats.state_bytes) return TEMPO_ERR_OVERFLOW;
+    rc=TEMPO_RESERVE(&r->ingress,&r->cap_ingress,r->n_ingress+1,tempo_message_t *); if (rc<0) return rc;
+    tempo_message_t *copy=tempo__message_copy(&mapped); if (!copy) return TEMPO_ERR_NO_MEMORY;
+    r->ingress[r->n_ingress++]=copy; r->ingress_dirty=true;
+    r->stats.state_bytes+=retained;
+    if (r->stats.state_bytes>r->stats.state_peak) r->stats.state_peak=r->stats.state_bytes;
     return TEMPO_OK;
 }

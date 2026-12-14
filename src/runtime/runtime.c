@@ -102,7 +102,7 @@ tempo_runtime_t *tempo_runtime_new(const tempo_plan_t *plan, const tempo_runtime
         return NULL;
     r = calloc(1, sizeof(*r));
     if (!r) return NULL;
-    r->plan = plan; r->cfg = *cfg; r->execution_limit = cfg->end; r->latest_reaction = TEMPO_TIME_NEVER; r->next_instance = 1; r->epoch = 1;
+    r->plan = plan; r->cfg = *cfg; r->execution_limit = cfg->end; r->latest_reaction = TEMPO_TIME_NEVER; r->epoch = 1;
     r->composition_height=1;
     r->active = TEMPO_ID_ANY;
     tempo__dq_init(&r->queue, NULL);
@@ -151,6 +151,7 @@ void tempo_runtime_free(tempo_runtime_t *r)
 {
     if (!r) return;
     tempo__scope_release_all(r);
+    tempo__ingress_clear(r);
     if ((r->policy_created || r->policy_state) && r->policy.destroy) r->policy.destroy(r->policy_state);
     while (r->trial) tempo_trial_discard(r->trial);
     tempo__runtime_release_checkpoints(r);
@@ -285,6 +286,7 @@ int tempo_runtime_progress(tempo_runtime_t *r)
     if (!r) return TEMPO_ERR_INVALID_ARG;
     if (r->failure) return r->failure;
     if (!r->started) return TEMPO_ERR_STATE;
+    if (r->ingress_dirty) return TEMPO_WAITING;
     if (r->finished) return TEMPO_COMPLETE;
     rc = r->policy.progress(r->policy_state, r->cfg.work_budget);
     if (r->failure) return r->failure;
@@ -367,7 +369,7 @@ tempo_time_t tempo_runtime_limit(const tempo_runtime_t *r)
 }
 bool tempo_runtime_at_limit(const tempo_runtime_t *r)
 {
-    if (!r || !r->started || r->failure || r->in_callback || r->trial) return false;
+    if (!r || !r->started || r->failure || r->in_callback || r->trial || r->ingress_dirty) return false;
     const tempo_message_t *m=tempo_runtime_peek(r);
     if (m && m->receive.time<r->execution_limit) return false;
     for (uint32_t i=0; i<r->plan->n_parts; i++) {
