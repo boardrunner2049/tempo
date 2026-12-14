@@ -33,6 +33,7 @@ static int identity(tempo_runtime_t *r, tempo_message_t *m, uint32_t source)
     if (r->next_instance == UINT64_MAX)
         return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "transmission instance space exhausted");
     m->instance = r->next_instance++; m->epoch = r->epoch;
+    if (r->trial) { m->trial = r->next_trial; m->flags |= TEMPO_MESSAGE_PROVISIONAL; }
     m->source = source;
     m->cause = r->in_callback ? r->cause : 0;
     if (source == TEMPO_ID_ANY) {
@@ -121,6 +122,7 @@ int tempo_emit(const tempo_adapter_context_t *ctx, uint32_t output,
     tempo_port_desc_t port;
     if (!r) return TEMPO_ERR_STATE;
     if (r->failure) return r->failure;
+    if (r->evaluating) return tempo__runtime_fail(r, TEMPO_ERR_PARTICIPANT, "algebraic evaluation cannot emit events or timers");
     if (tempo_plan_local_port(r->plan, r->active, TEMPO_PORT_OUTPUT, output, &port) < 0)
         return tempo__runtime_fail(r, TEMPO_ERR_INVALID_ARG, "participant '%s': invalid emission output %u", ctx->name, output);
     if ((!r->advancing && tempo_tag_cmp(production, r->callback_tag) != 0) ||
@@ -160,6 +162,7 @@ int tempo_schedule(const tempo_adapter_context_t *ctx, uint32_t input,
     tempo_port_desc_t port;
     if (!r) return TEMPO_ERR_STATE;
     if (r->failure) return r->failure;
+    if (r->evaluating) return tempo__runtime_fail(r, TEMPO_ERR_PARTICIPANT, "algebraic evaluation cannot emit events or timers");
     if (tempo_plan_local_port(r->plan, r->active, TEMPO_PORT_INPUT, input, &port) < 0)
         return tempo__runtime_fail(r, TEMPO_ERR_INVALID_ARG, "participant '%s': invalid timer input %u", ctx->name, input);
     if (receive.time == TEMPO_TIME_NEVER || tempo_tag_cmp(receive, r->callback_tag) < (r->initializing ? 0 : 1))
@@ -213,7 +216,7 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
     int rc;
     if (!r) return TEMPO_ERR_INVALID_ARG;
     if (r->failure) return r->failure;
-    if (!r->started || r->in_callback) return TEMPO_ERR_STATE;
+    if (!r->started || r->in_callback || r->trial) return TEMPO_ERR_STATE;
     if (!r->coordinated) {
         for (uint32_t i = 0; i < r->plan->n_parts; i++)
             if (!(r->parts[i].caps.features & TEMPO_FEATURE_REGISTERED_WORK))
@@ -278,6 +281,7 @@ int tempo_runtime_reset(tempo_runtime_t *r)
         if (!(r->parts[i].caps.features & TEMPO_FEATURE_RESET))
             return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s' lacks RESET", r->parts[i].ctx.name);
     if (r->epoch == UINT64_MAX) return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "run epoch exhausted");
+    if (r->trial) tempo_trial_discard(r->trial);
     tempo__runtime_release_checkpoints(r);
     tempo__runtime_clear_queue(r); tempo__runtime_clear_effects(r);
     for (uint32_t i = 0; i < r->n_committed; i++) free(r->committed[i]);
@@ -313,7 +317,8 @@ int tempo_runtime_reset(tempo_runtime_t *r)
         if (r->next_instance == UINT64_MAX) return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "transmission instance space exhausted");
         tempo_message_t *m = copy_message(r->seeds[i]);
         if (!m) return tempo__runtime_fail(r, TEMPO_ERR_NO_MEMORY, "cannot replay ingress");
-        m->instance = r->next_instance++; m->epoch = r->epoch; m->epoch = r->epoch;
+        m->instance = r->next_instance++; m->epoch = r->epoch;
+    if (r->trial) { m->trial = r->next_trial; m->flags |= TEMPO_MESSAGE_PROVISIONAL; } m->epoch = r->epoch;
         int rc = tempo__runtime_enqueue(r, m);
         if (rc < 0) { free(m); return rc; }
     }

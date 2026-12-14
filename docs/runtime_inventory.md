@@ -144,3 +144,38 @@ Address/undefined-behavior sanitizer tests pass for `runtime`, `coordination`,
 `native_events_example` and `native_conservative_example`. Generated CFFI
 checks, compiler layout probes and `git diff --check` pass. The conservative
 example prints the same `sink count=2, last tag=3:1, committed events=3` result.
+
+## Numerical exchange and trial increment
+
+Added `include/tempo/numerical.h`, native view/trial services in
+`src/runtime/numerical.c`, and a director in `src/policies/numerical.c` that uses
+only public headers. Views own samples/provenance independently of restoration;
+whole-runtime trials checkpoint all participants and keep candidate effects
+private. Queues stay unchanged until acceptance. New public declarations are
+installed and generated into CFFI, with a compiler layout probe for the numerical
+configuration. Legacy ABI layouts remain unchanged.
+
+Executable behavior now covers the exact Jacobi/Gauss–Seidel tables in both
+orders, both iterative solutions, same-time algebraic evaluation and divergent
+iteration (T07–T11). Trial tests exercise private candidate timers, restoration
+after failure, and exact-once acceptance of the timer (part of T12). The native
+example uses unchanged integrator adapters under all four method combinations.
+Tests also compare errors under step refinement against the analytic solution.
+See `docs/numerical.md` for the profile, ownership and commands.
+
+This completes the initial numerical views and smooth whole-region trial slice
+of the common M1 services. It does not complete M3: early-boundary recovery,
+periodic/multirate execution and step doubling remain. Nested provisional trial
+acceptance is needed before implementing the adaptive controller. Numerical
+TOML/Python setup, composite/runtime hierarchy, process transport, Time Warp,
+real adapters and final extension/performance delivery remain outstanding.
+
+Validation before the runnable example addition: all twelve normal suites
+passed, including Python/CFFI layout checks; address/undefined-behavior builds
+passed `numerical`, `runtime` and `coordination`. Final example and subsequent
+focused checks are recorded below when run.
+
+Final focused verification: the numerical test and all four native numerical
+examples pass in normal and address/undefined-behavior builds. Generated CFFI
+and whitespace checks pass. The complete twelve-suite run above preceded
+the addition of those four separately verified example registrations.

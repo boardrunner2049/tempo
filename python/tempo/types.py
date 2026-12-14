@@ -180,3 +180,8 @@ class CoordinationResult(IntEnum):
     OK = 0
     DUPLICATE = 3
     STALE = 4
+
+
+class Coupling(IntEnum):
+    JACOBI = 0
+    GAUSS_SEIDEL = 1

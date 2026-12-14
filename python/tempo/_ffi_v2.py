@@ -269,6 +269,41 @@ int tempo_participant_save(tempo_runtime_t *, uint32_t, tempo_checkpoint_t **);
 int tempo_participant_restore(tempo_runtime_t *, const tempo_checkpoint_t *);
 void tempo_checkpoint_release(tempo_checkpoint_t *);
 
+typedef struct tempo_sample_view tempo_sample_view_t;
+typedef struct tempo_trial tempo_trial_t;
+
+int tempo_sample_view_capture(tempo_runtime_t *, tempo_sample_view_t **);
+int tempo_sample_view_refresh(tempo_sample_view_t *, uint32_t participant);
+int tempo_sample_view_bind(tempo_runtime_t *, const tempo_sample_view_t *,
+                                    uint32_t participant, tempo_time_t start, tempo_time_t end);
+int tempo_sample_view_value(const tempo_sample_view_t *, uint32_t global_output,
+                                     tempo_payload_t *, tempo_sample_provenance_t *);
+void tempo_sample_view_free(tempo_sample_view_t *);
+
+int tempo_trial_begin(tempo_runtime_t *, tempo_time_t end, tempo_trial_t **);
+
+tempo_trial_t *tempo_runtime_trial(tempo_runtime_t *);
+int tempo_trial_residual(tempo_trial_t *, uint32_t iteration, double residual);
+int tempo_trial_rewind(tempo_trial_t *);
+int tempo_trial_advance(tempo_trial_t *, uint32_t, tempo_step_result_t *);
+int tempo_trial_evaluate(tempo_trial_t *, uint32_t);
+int tempo_trial_accept(tempo_trial_t *);
+int tempo_trial_discard(tempo_trial_t *);
+
+typedef enum tempo_coupling {
+    TEMPO_JACOBI = 0, TEMPO_GAUSS_SEIDEL = 1
+} tempo_coupling_t;
+typedef struct tempo_numerical_config {
+    uint32_t abi_version, struct_size;
+    tempo_coupling_t coupling;
+    uint32_t iterative, algebraic, max_iterations;
+    tempo_time_t step;
+    double absolute_tolerance, relative_tolerance;
+    const uint32_t *order;
+    uint32_t order_count, _reserved;
+} tempo_numerical_config_t;
+const tempo_policy_t *tempo_numerical_policy(void);
+
 
 int tempo_spec_connect(tempo_federation_spec_t *, const char *, const char *,
                        const tempo_connection_config_t *, uint32_t *);

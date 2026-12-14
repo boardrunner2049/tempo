@@ -10,6 +10,7 @@ project('tempo', 'c',
   ])
 
 cc = meson.get_compiler('c')
+math_dep = cc.find_library('m', required: true)
 
 # Warnings we want, minus the ones that only produce noise for a C API whose
 # vtable entries legitimately ignore arguments.
@@ -42,6 +43,8 @@ tempo_sources = files(
   'src/runtime/runtime.c',
   'src/runtime/exchange.c',
   'src/state/state.c',
+  'src/runtime/numerical.c',
+  'src/policies/numerical.c',
   'src/policies/event.c',
   'src/policies/conservative.c',
   'adapters/mock/mock.c',
@@ -55,6 +58,7 @@ tempo_headers = files(
   'include/tempo/policy.h',
   'include/tempo/runtime.h',
   'include/tempo/state.h',
+  'include/tempo/numerical.h',
   'include/tempo/base.h',
   'include/tempo/event.h',
   'include/tempo/federation.h',
@@ -70,6 +74,7 @@ tempo_headers = files(
 # surface the Python bindings dlopen.
 libtempo = library('tempo',
   tempo_sources,
+  dependencies: math_dep,
   include_directories: tempo_inc,
   c_args: cc.get_supported_arguments(['-fvisibility=hidden']),
   gnu_symbol_visibility: 'hidden',
@@ -85,11 +90,13 @@ tempo_dep = declare_dependency(
 # internals when a unit test genuinely needs to.
 libtempo_internal = static_library('tempo_internal',
   tempo_sources,
+  dependencies: math_dep,
   include_directories: tempo_inc,
   install: false)
 
 tempo_internal_dep = declare_dependency(
   link_with: libtempo_internal,
+  dependencies: math_dep,
   include_directories: tempo_inc)
 
 install_headers(tempo_headers, subdir: 'tempo')

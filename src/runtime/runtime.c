@@ -147,6 +147,7 @@ void tempo_runtime_free(tempo_runtime_t *r)
 {
     if (!r) return;
     if ((r->policy_created || r->policy_state) && r->policy.destroy) r->policy.destroy(r->policy_state);
+    if (r->trial) tempo_trial_discard(r->trial);
     tempo__runtime_release_checkpoints(r);
     tempo__runtime_coordination_free(r);
     tempo__runtime_clear_effects(r);

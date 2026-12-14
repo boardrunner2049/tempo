@@ -112,3 +112,9 @@ additive. They do not reinterpret the legacy ABI. See
 [runtime_api.md](runtime_api.md) for current operations, ownership, implemented
 profiles and explicit limitations. New policies use public runtime services;
 the compiler and delivery heap are shared with the legacy implementation.
+
+The V2 numerical director uses public sample-view and trial services in
+`tempo/numerical.h`. Runtime code owns private effects and complete participant
+snapshots; policy code owns its iteration guesses and execution permutation.
+[The numerical profile](numerical.md) documents the implemented smooth-interval
+methods and the remaining hybrid/adaptive boundary work.

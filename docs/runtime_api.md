@@ -165,3 +165,11 @@ coverage. See [coordination.md](coordination.md) for the supported pre-event
 profile, positive-delay closure rule and native acceptance evidence. The new
 operations preserve native execution; Python bindings configure/inspect them,
 not service repeated callbacks.
+
+## Numerical extension
+
+`tempo/numerical.h` supplies owned sample views and complete native trial
+save/rewind/accept/discard services. The public-only numerical director implements
+Jacobi, Gauss–Seidel, both iterative variants and algebraic reevaluation.
+See [numerical regions](numerical.md) for capability requirements, provisional
+visibility, ownership, executable commands and current profile restrictions.

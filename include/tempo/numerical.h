@@ -1,0 +1,66 @@
+#ifndef TEMPO_NUMERICAL_H
+#define TEMPO_NUMERICAL_H
+#include "tempo/state.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct tempo_sample_view tempo_sample_view_t;
+typedef struct tempo_trial tempo_trial_t;
+/* Owned output generation, independent of subsequent model restoration.
+ * All output types are copied, including byte payloads. Owner runtime must
+ * outlive views. Refresh changes only the selected producer's entries.
+ * Binding resolves sampled connections only; it preserves original sample
+ * tags and records the intended constant-input interval. Delayed signals
+ * require a history resolver and are rejected by this first profile. */
+TEMPO_API int tempo_sample_view_capture(tempo_runtime_t *, tempo_sample_view_t **);
+TEMPO_API int tempo_sample_view_refresh(tempo_sample_view_t *, uint32_t participant);
+TEMPO_API int tempo_sample_view_bind(tempo_runtime_t *, const tempo_sample_view_t *,
+                                    uint32_t participant, tempo_time_t start, tempo_time_t end);
+TEMPO_API int tempo_sample_view_value(const tempo_sample_view_t *, uint32_t global_output,
+                                     tempo_payload_t *, tempo_sample_provenance_t *);
+TEMPO_API void tempo_sample_view_free(tempo_sample_view_t *);
+
+/* One whole-runtime numerical region, complete restoration required.
+ * No coordination grants/committed event dispatch while a trial is active.
+ * begin saves every participant; rewind restores model, values and counters
+ * and discards all trial effects. Views owned by policies survive rewind.
+ * Advance is provisional and reports actual reached time. evaluate calls
+ * the distinct algebraic operation, never advance(0), and forbids emission.
+ * accept publishes only a complete smooth interval, then commits once.
+ * discard restores the baseline and releases it, even after callback error.
+ * Tokens are released automatically on reset/free. No nested trials yet. */
+TEMPO_API int tempo_trial_begin(tempo_runtime_t *, tempo_time_t end, tempo_trial_t **);
+/* Borrowed current token, or NULL; reset invalidates owned trial tokens even
+ * when a later adapter reset fails. Useful for policy cleanup after failure. */
+TEMPO_API tempo_trial_t *tempo_runtime_trial(tempo_runtime_t *);
+TEMPO_API int tempo_trial_residual(tempo_trial_t *, uint32_t iteration, double residual);
+TEMPO_API int tempo_trial_rewind(tempo_trial_t *);
+TEMPO_API int tempo_trial_advance(tempo_trial_t *, uint32_t, tempo_step_result_t *);
+TEMPO_API int tempo_trial_evaluate(tempo_trial_t *, uint32_t);
+TEMPO_API int tempo_trial_accept(tempo_trial_t *);
+TEMPO_API int tempo_trial_discard(tempo_trial_t *);
+
+/* The first director covers the whole plan: zero-delay constant sampled
+ * connections, floating coupling variables, explicit permutation order.
+ * iterative=0 is a single sweep; iterative=1 restores before every retry.
+ * algebraic=1 evaluates at the current time and requires iterative=1.
+ * Scalar tolerances apply to every connected floating output; residuals
+ * include each coupling variable once. Configuration/order are copied. */
+typedef enum tempo_coupling {
+    TEMPO_JACOBI = 0, TEMPO_GAUSS_SEIDEL = 1
+} tempo_coupling_t;
+typedef struct tempo_numerical_config {
+    uint32_t abi_version, struct_size;
+    tempo_coupling_t coupling;
+    uint32_t iterative, algebraic, max_iterations;
+    tempo_time_t step;
+    double absolute_tolerance, relative_tolerance;
+    const uint32_t *order;
+    uint32_t order_count, _reserved;
+} tempo_numerical_config_t;
+TEMPO_API const tempo_policy_t *tempo_numerical_policy(void);
+#ifdef __cplusplus
+}
+#endif
+#endif

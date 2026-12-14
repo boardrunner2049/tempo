@@ -3,3 +3,10 @@ native_events = executable('native_events', 'native_events.c',
 test('native_events_example', native_events)
 
 test('native_conservative_example', native_events, args: ['--conservative'])
+
+native_numerical = executable('native_numerical', 'native_numerical.c',
+  include_directories: include_directories('../include'), link_with: libtempo)
+test('native_jacobi_example', native_numerical)
+test('native_gauss_seidel_example', native_numerical, args: ['--gauss-seidel', '--reverse'])
+test('native_iterative_jacobi_example', native_numerical, args: ['--iterate'])
+test('native_iterative_gauss_seidel_example', native_numerical, args: ['--iterate', '--gauss-seidel'])

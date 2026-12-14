@@ -110,6 +110,7 @@ int tempo_runtime_enable_coordination(tempo_runtime_t *r, const tempo_bound_prov
 {
     if (!r) return TEMPO_ERR_INVALID_ARG;
     if (r->failure) return r->failure;
+    if (r->trial) return TEMPO_ERR_STATE;
     if (r->in_callback || r->coordinated) return TEMPO_ERR_STATE;
     for (uint32_t i = 0; i < r->plan->n_parts; i++) if (!r->parts[i].initialized) return TEMPO_ERR_STATE;
     if (provider) {
@@ -124,6 +125,7 @@ int tempo_runtime_refresh_bounds(tempo_runtime_t *r)
 {
     if (!r || !r->coordinated || r->in_callback) return TEMPO_ERR_STATE;
     if (r->failure) return r->failure;
+    if (r->trial) return TEMPO_ERR_STATE;
     for (uint32_t i = 0; i < r->plan->n_parts; i++) {
         tempo_bound_t *b = &r->production_bounds[i];
         *b = unknown_bound(r);
@@ -169,6 +171,7 @@ int tempo_runtime_request(tempo_runtime_t *r, uint32_t id, const tempo_time_requ
 {
     if (!r || !req || id >= r->plan->n_parts || !req->request_id) return TEMPO_ERR_INVALID_ARG;
     if (r->failure) return r->failure;
+    if (r->trial) return TEMPO_ERR_STATE;
     if (!r->started || !r->coordinated || r->in_callback) return TEMPO_ERR_STATE;
     tempo_runtime_part_t *p = &r->parts[id];
     if (req->request_id < p->clocks.requested.request_id) return TEMPO_COORD_STALE;
@@ -187,6 +190,7 @@ int tempo_runtime_grant(tempo_runtime_t *r, uint32_t id, tempo_time_grant_t *out
 {
     if (!r || !out || id >= r->plan->n_parts) return TEMPO_ERR_INVALID_ARG;
     if (r->failure) return r->failure;
+    if (r->trial) return TEMPO_ERR_STATE;
     if (!r->started || !r->coordinated || r->in_callback) return TEMPO_ERR_STATE;
     tempo_runtime_part_t *p = &r->parts[id];
     if (!p->request_pending || !p->adapter.advance) return TEMPO_ERR_STATE;
@@ -237,6 +241,7 @@ int tempo_runtime_advance(tempo_runtime_t *r, uint32_t id, const tempo_time_gran
 {
     if (!r || !grant || !out || id >= r->plan->n_parts) return TEMPO_ERR_INVALID_ARG;
     if (r->failure) return r->failure;
+    if (r->trial) return TEMPO_ERR_STATE;
     if (!r->started || !r->coordinated || r->in_callback) return TEMPO_ERR_STATE;
     tempo_runtime_part_t *p = &r->parts[id];
     if (!p->grant_pending || grant->request_id != p->clocks.granted.request_id ||
@@ -317,6 +322,7 @@ int tempo_runtime_completion(tempo_runtime_t *r)
 {
     if (!r || !r->started || !r->coordinated) return TEMPO_ERR_STATE;
     if (r->failure) return r->failure;
+    if (r->trial) return TEMPO_ERR_STATE;
     const tempo_message_t *m = tempo_runtime_peek(r);
     if (m && m->receive.time < r->cfg.end) return TEMPO_WAITING;
     for (uint32_t i = 0; i < r->plan->n_parts; i++) {

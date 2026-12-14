@@ -5,6 +5,7 @@
 #include "tempo/analysis.h"
 #include "tempo/runtime.h"
 #include "tempo/state.h"
+#include "tempo/numerical.h"
 #include "tempo/base.h"
 #include "tempo/event.h"
 #include "tempo/federation.h"

@@ -1,0 +1,292 @@
+#include "runtime_internal.h"
+#include <math.h>
+
+struct tempo_sample_view {
+    tempo_runtime_t *owner;
+    tempo_slot_t *values;
+    uint8_t *bytes;
+    tempo_sample_provenance_t *provenance;
+};
+struct tempo_trial {
+    tempo_runtime_t *owner;
+    tempo_checkpoint_t **states;
+    tempo_time_t start, end;
+    uint32_t saved;
+    uint8_t *completed;
+};
+
+int tempo_sample_view_refresh(tempo_sample_view_t *v, uint32_t id)
+{
+    if (!v || id >= v->owner->plan->n_parts) return TEMPO_ERR_INVALID_ARG;
+    tempo_runtime_t *r = v->owner;
+    if (r->in_callback) return TEMPO_ERR_STATE;
+    tempo_runtime_part_t *p = &r->parts[id];
+    const plan_participant_t *pp = &r->plan->parts[id];
+    int rc = tempo__runtime_validate_outputs(r, id);
+    if (rc < 0) return rc;
+    if (pp->n_outputs) tempo__slots_copy(v->values + pp->output_base, p->outputs, pp->n_outputs);
+    for (uint32_t i = 0; i < pp->n_outputs; i++) {
+        v->provenance[pp->output_base + i] = (tempo_sample_provenance_t){
+            .sample = p->clocks.reached.reached, .generation = p->outputs[i].generation,
+            .rule = TEMPO_SAMPLE_CONSTANT, .valid = 1 };
+    }
+    return TEMPO_OK;
+}
+int tempo_sample_view_capture(tempo_runtime_t *r, tempo_sample_view_t **out)
+{
+    if (!r || !out) return TEMPO_ERR_INVALID_ARG;
+    *out = NULL;
+    if (!r->started || r->in_callback) return TEMPO_ERR_STATE;
+    tempo_sample_view_t *v = calloc(1, sizeof(*v));
+    if (!v) return TEMPO_ERR_NO_MEMORY;
+    v->owner = r;
+    uint32_t n = tempo_plan_n_output_slots(r->plan);
+    int rc = tempo__slots_new(r->plan->outputs, n, &v->values, &v->bytes);
+    if (rc < 0) { tempo_sample_view_free(v); return rc; }
+    v->provenance = calloc(n ? n : 1, sizeof(*v->provenance));
+    if (!v->provenance) { tempo_sample_view_free(v); return TEMPO_ERR_NO_MEMORY; }
+    for (uint32_t i = 0; i < r->plan->n_parts; i++) {
+        rc = tempo_sample_view_refresh(v, i);
+        if (rc < 0) { tempo_sample_view_free(v); return rc; }
+    }
+    *out = v;
+    return TEMPO_OK;
+}
+void tempo_sample_view_free(tempo_sample_view_t *v)
+{
+    if (!v) return;
+    free(v->values); free(v->bytes); free(v->provenance); free(v);
+}
+int tempo_sample_view_value(const tempo_sample_view_t *v, uint32_t output,
+                            tempo_payload_t *value, tempo_sample_provenance_t *provenance)
+{
+    if (!v || !value || output >= tempo_plan_n_output_slots(v->owner->plan)) return TEMPO_ERR_INVALID_ARG;
+    const tempo_slot_t *slot = &v->values[output];
+    *value = (tempo_payload_t){ .type = v->owner->plan->outputs[output].type,
+        .size = slot->len, .bytes = slot->bytes };
+    memcpy(&value->scalar, &slot->scalar, sizeof(value->scalar));
+    if (provenance) *provenance = v->provenance[output];
+    return TEMPO_OK;
+}
+int tempo_sample_view_bind(tempo_runtime_t *r, const tempo_sample_view_t *v,
+                           uint32_t id, tempo_time_t start, tempo_time_t end)
+{
+    if (!r || !v || v->owner != r || id >= r->plan->n_parts || start > end || end > r->cfg.end)
+        return TEMPO_ERR_INVALID_ARG;
+    if (!r->trial || r->in_callback || start != r->trial->start || end != r->trial->end)
+        return TEMPO_ERR_STATE;
+    tempo_runtime_part_t *p = &r->parts[id];
+    if (!(p->caps.features & TEMPO_FEATURE_CONSTANT_INPUT))
+        return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s': constant input approximation unavailable", p->ctx.name);
+    for (uint32_t i = 0; i < r->plan->n_routes; i++) {
+        const tempo_route_t *route = &r->plan->routes[i];
+        if (route->dst_participant != id || r->plan->exchange[i].kind != TEMPO_COMM_SAMPLED) continue;
+        if (route->delay)
+            return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "sampled connection %u: delayed signal history resolver unavailable", i);
+        uint32_t local = r->plan->inputs[route->dst_global].local_index;
+        tempo_slot_t *dst = &p->inputs[local];
+        if (dst->generation == UINT64_MAX) return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "sample generation exhausted");
+        uint64_t generation = dst->generation + 1;
+        tempo__slots_copy(dst, &v->values[route->src_global], 1);
+        dst->generation = generation;
+        p->provenance[local] = v->provenance[route->src_global];
+        p->provenance[local].interval_start = start;
+        p->provenance[local].interval_end = end;
+    }
+    return TEMPO_OK;
+}
+
+static void release_trial(tempo_trial_t *t)
+{
+    for (uint32_t i = 0; i < t->saved; i++) tempo_checkpoint_release(t->states[i]);
+    t->owner->trial = NULL;
+    free(t->states); free(t->completed); free(t);
+}
+int tempo_trial_begin(tempo_runtime_t *r, tempo_time_t end, tempo_trial_t **out)
+{
+    if (!r || !out || end > r->cfg.end) return TEMPO_ERR_INVALID_ARG;
+    *out = NULL;
+    if (!r->started || r->in_callback || r->trial || r->coordinated || r->n_effects) return TEMPO_ERR_STATE;
+    if (r->failure) return r->failure;
+    tempo_time_t start = r->plan->n_parts ? r->parts[0].clocks.reached.reached.time : r->cfg.start;
+    if (end < start) return TEMPO_ERR_TIME_REGRESSION;
+    const tempo_message_t *pending = tempo_runtime_peek(r);
+    if (pending && pending->receive.time <= end)
+        return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED,
+            "numerical trial [%llu,%llu]: exact boundary at %llu:%u requires a hybrid director",
+            (unsigned long long)start, (unsigned long long)end,
+            (unsigned long long)pending->receive.time, pending->receive.microstep);
+    for (uint32_t i = 0; i < r->plan->n_parts; i++) {
+        tempo_runtime_part_t *p = &r->parts[i];
+        if (p->clocks.reached.reached.time != start || p->grant_pending || p->request_pending)
+            return tempo__runtime_fail(r, TEMPO_ERR_STATE, "numerical region: participant '%s' is not at a common idle boundary", p->ctx.name);
+        uint64_t required = TEMPO_FEATURE_RESTORE_COMPLETE | TEMPO_FEATURE_STAGED_EFFECTS;
+        if ((p->caps.features & required) != required)
+            return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "numerical trial: participant '%s' requires complete restoration and staged effects", p->ctx.name);
+    }
+    if (r->next_trial == UINT64_MAX) return TEMPO_ERR_OVERFLOW;
+    tempo_trial_t *t = calloc(1, sizeof(*t));
+    if (!t) return TEMPO_ERR_NO_MEMORY;
+    t->owner = r; t->start = start; t->end = end;
+    uint32_t n = r->plan->n_parts;
+    t->states = calloc(n ? n : 1, sizeof(*t->states));
+    t->completed = calloc(n ? n : 1, 1);
+    if (!t->states || !t->completed) { release_trial(t); return TEMPO_ERR_NO_MEMORY; }
+    for (uint32_t i = 0; i < n; i++) {
+        int rc = tempo_participant_save(r, i, &t->states[i]);
+        if (rc < 0) { release_trial(t); return rc; }
+        t->saved++;
+    }
+    r->trial = t; r->next_trial++;
+    tempo_observation_t o = { .kind = TEMPO_OBS_TRIAL, .participant = TEMPO_ID_ANY,
+        .tag = tempo_tag(start, 0), .trial = r->next_trial, .value = (double)(end-start) };
+    tempo_runtime_observe(r, &o);
+    *out = t;
+    return TEMPO_OK;
+}
+tempo_trial_t *tempo_runtime_trial(tempo_runtime_t *r) { return r ? r->trial : NULL; }
+int tempo_trial_residual(tempo_trial_t *t, uint32_t iteration, double residual)
+{
+    if (!t || t->owner->trial != t || !iteration || isnan(residual) || residual < 0)
+        return TEMPO_ERR_INVALID_ARG;
+    tempo_runtime_t *r = t->owner;
+    r->stats.iterations++;
+    tempo_observation_t o = { .kind = TEMPO_OBS_TRIAL, .participant = TEMPO_ID_ANY,
+        .tag = tempo_tag(t->end, 0), .trial = r->next_trial, .instance = iteration, .value = residual };
+    tempo_runtime_observe(r, &o);
+    return TEMPO_OK;
+}
+int tempo_trial_rewind(tempo_trial_t *t)
+{
+    if (!t || t->owner->trial != t || t->owner->in_callback) return TEMPO_ERR_STATE;
+    tempo_runtime_t *r = t->owner;
+    tempo__runtime_clear_effects(r);
+    int result = TEMPO_OK;
+    for (uint32_t i = 0; i < t->saved; i++) {
+        int rc = tempo_participant_restore(r, t->states[i]);
+        if (rc < 0) result = rc;
+    }
+    memset(t->completed, 0, t->saved);
+    r->stats.rejected_steps++; r->stats.retries++;
+    tempo_observation_t o = { .kind = TEMPO_OBS_REJECT, .participant = TEMPO_ID_ANY,
+        .tag = tempo_tag(t->start, 0), .trial = r->next_trial };
+    tempo_runtime_observe(r, &o);
+    return result;
+}
+int tempo_trial_discard(tempo_trial_t *t)
+{
+    if (!t || t->owner->in_callback) return TEMPO_ERR_STATE;
+    int rc = tempo_trial_rewind(t);
+    release_trial(t);
+    return rc;
+}
+int tempo_trial_advance(tempo_trial_t *t, uint32_t id, tempo_step_result_t *out)
+{
+    if (!t || !out || id >= t->saved) return TEMPO_ERR_INVALID_ARG;
+    tempo_runtime_t *r = t->owner;
+    if (r->failure) return r->failure;
+    if (r->trial != t || r->in_callback || t->completed[id] || t->start == t->end) return TEMPO_ERR_STATE;
+    tempo_runtime_part_t *p = &r->parts[id];
+    tempo_time_t duration = t->end - t->start;
+    if (!p->adapter.advance || !(p->caps.features & TEMPO_FEATURE_PRE_EVENT) || (duration % p->caps.resolution) ||
+        (p->caps.fixed_step && duration != p->caps.fixed_step))
+        return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "numerical trial: participant '%s' cannot honor interval duration", p->ctx.name);
+    tempo_time_grant_t grant = { .request_id = r->next_trial, .allowed = tempo_tag(t->end, 0),
+        .phase = TEMPO_PRE_EVENT, .provisional = 1 };
+    p->clocks.requested = (tempo_time_request_t){ .request_id = grant.request_id, .desired = grant.allowed };
+    p->clocks.granted = grant;
+    r->active = id; r->callback_tag = p->clocks.reached.reached; r->cause = 0;
+    r->in_callback = r->advancing = true;
+    *out = (tempo_step_result_t){0};
+    int rc = p->adapter.advance(p->self, &grant, out);
+    r->in_callback = r->advancing = false; r->active = TEMPO_ID_ANY;
+    r->stats.advances++; r->stats.grants++;
+    if (rc != TEMPO_OK || r->failure)
+        return tempo__runtime_fail(r, rc, "participant '%s': numerical advance failed", p->ctx.name);
+    if (out->request_id != grant.request_id || tempo_tag_cmp(out->reached, r->callback_tag) < 0 ||
+        tempo_tag_cmp(out->reached, grant.allowed) > 0 || (out->phase != TEMPO_PRE_EVENT && out->phase != TEMPO_CLOSED_BOUNDARY) ||
+        (out->reached.time - t->start) % p->caps.resolution ||
+        (out->reason != TEMPO_TARGET_REACHED && out->reason != TEMPO_EVENT && out->reason != TEMPO_BLOCKED && out->reason != TEMPO_FINISHED) ||
+        (out->reason == TEMPO_TARGET_REACHED && tempo_tag_cmp(out->reached, grant.allowed)) ||
+        (!tempo_tag_cmp(out->reached, grant.allowed) && out->phase != grant.phase) ||
+        (out->reached.time < t->end && !(p->caps.features & TEMPO_FEATURE_EARLY_RETURN)))
+        return tempo__runtime_fail(r, TEMPO_ERR_PARTICIPANT, "participant '%s': malformed numerical advance result", p->ctx.name);
+    for (uint32_t i = 0; i < r->n_effects; i++)
+        if (r->effects[i]->source == id && tempo_tag_cmp(r->effects[i]->production, out->reached) > 0)
+            return tempo__runtime_fail(r, TEMPO_ERR_PARTICIPANT, "participant '%s': effect produced beyond actual reached tag", p->ctx.name);
+    rc = tempo__runtime_validate_outputs(r, id);
+    if (rc < 0) return rc;
+    p->clocks.reached = *out; p->clocks.speculative = out->reached;
+    t->completed[id] = out->reason == TEMPO_TARGET_REACHED && out->reached.time == t->end ? 1 : 2;
+    for (uint32_t i = 0; i < p->ctx.n_outputs; i++) {
+        if (p->outputs[i].generation == UINT64_MAX) return TEMPO_ERR_OVERFLOW;
+        p->outputs[i].generation++;
+    }
+    tempo_observation_t o = { .kind = TEMPO_OBS_REACHED, .participant = id,
+        .tag = out->reached, .trial = r->next_trial };
+    tempo_runtime_observe(r, &o);
+    return TEMPO_OK;
+}
+int tempo_trial_evaluate(tempo_trial_t *t, uint32_t id)
+{
+    if (!t || id >= t->saved) return TEMPO_ERR_INVALID_ARG;
+    tempo_runtime_t *r = t->owner;
+    if (r->failure) return r->failure;
+    if (r->trial != t || r->in_callback || t->start != t->end || t->completed[id]) return TEMPO_ERR_STATE;
+    tempo_runtime_part_t *p = &r->parts[id];
+    if (!(p->caps.features & TEMPO_FEATURE_EVALUATE))
+        return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s': numerical reevaluation unavailable", p->ctx.name);
+    r->active = id; r->callback_tag = p->clocks.reached.reached;
+    r->in_callback = r->evaluating = true;
+    int rc = p->adapter.evaluate(p->self);
+    r->in_callback = r->evaluating = false; r->active = TEMPO_ID_ANY;
+    if (rc != TEMPO_OK || r->failure) return tempo__runtime_fail(r, rc, "participant '%s': algebraic evaluation failed", p->ctx.name);
+    if ((rc = tempo__runtime_validate_outputs(r, id)) < 0) return rc;
+    for (uint32_t i = 0; i < p->ctx.n_outputs; i++) {
+        if (p->outputs[i].generation == UINT64_MAX) return TEMPO_ERR_OVERFLOW;
+        p->outputs[i].generation++;
+    }
+    t->completed[id] = 1;
+    return TEMPO_OK;
+}
+int tempo_trial_accept(tempo_trial_t *t)
+{
+    if (!t) return TEMPO_ERR_INVALID_ARG;
+    tempo_runtime_t *r = t->owner;
+    if (r->failure) return r->failure;
+    if (r->trial != t || r->in_callback) return TEMPO_ERR_STATE;
+    for (uint32_t i = 0; i < t->saved; i++) {
+        if (t->completed[i] != 1) return tempo__runtime_fail(r, TEMPO_ERR_STATE, "numerical trial: participant '%s' has not completed the interval", r->parts[i].ctx.name);
+        if (r->parts[i].commit_serial == UINT64_MAX) return TEMPO_ERR_OVERFLOW;
+    }
+    for (uint32_t i = 0; i < r->n_effects; i++) {
+        if (r->effects[i]->receive.time < t->end)
+            return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "numerical trial discovered an interior event; hybrid boundary recovery required");
+    }
+    /* Reserve the complete batch before publication: no allocation failure
+     * may leave a prefix of rejected trial effects in the public queue. */
+    if (r->n_effects > r->cfg.max_pending - r->queue.n)
+        return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "trial publication exceeds pending limit");
+    for (uint32_t id = 0; id < t->saved; id++) {
+        uint64_t count = 0;
+        for (uint32_t i = 0; i < r->n_effects; i++) count += r->effects[i]->source == id;
+        if (count > UINT64_MAX - r->parts[id].origin_sequence)
+            return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "trial origin sequence exhausted");
+    }
+    int reserved = TEMPO_RESERVE(&r->queue.items, &r->queue.cap,
+                                 r->queue.n + r->n_effects, tempo_delivery_t);
+    if (reserved < 0) return tempo__runtime_fail(r, reserved, "cannot reserve trial publication");
+    for (uint32_t i = 0; i < r->n_effects; i++) r->effects[i]->flags &= ~TEMPO_MESSAGE_PROVISIONAL;
+    int rc = tempo__runtime_publish_effects(r);
+    if (rc < 0) return rc;
+    for (uint32_t i = 0; i < t->saved; i++) {
+        r->parts[i].clocks.committed = r->parts[i].clocks.reached.reached;
+        r->parts[i].commit_serial++;
+    }
+    r->stats.accepted_steps++;
+    tempo_observation_t o = { .kind = TEMPO_OBS_ACCEPT, .participant = TEMPO_ID_ANY,
+        .tag = tempo_tag(t->end, 0), .trial = r->next_trial };
+    tempo_runtime_observe(r, &o);
+    release_trial(t);
+    return TEMPO_OK;
+}

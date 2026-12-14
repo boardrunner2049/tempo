@@ -3,6 +3,7 @@
 #include "tempo_internal.h"
 #include "tempo/runtime.h"
 #include "tempo/state.h"
+#include "tempo/numerical.h"
 
 typedef struct tempo_runtime_part {
     tempo_adapter_t adapter;
@@ -41,6 +42,9 @@ struct tempo_runtime {
     size_t n_observations;
     tempo_runtime_stats_t stats;
     tempo_checkpoint_t *checkpoints;
+    tempo_trial_t *trial;
+    bool evaluating;
+    uint64_t next_trial;
 };
 
 int tempo__runtime_fail(tempo_runtime_t *, int, const char *format, ...);

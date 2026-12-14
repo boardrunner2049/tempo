@@ -56,3 +56,12 @@ It produces the same count, logical tag and accepted event count. Conservative
 advancement of native source/integrator fixtures is exercised by
 `meson test -C build coordination`; the bound/grant contract is documented in
 [coordination.md](../docs/coordination.md).
+
+## Native sampled numerical coupling
+
+`native_numerical.c` runs two restorable integrators through the public numerical
+director. `build/examples/native_numerical` uses Jacobi; add `--gauss-seidel`,
+`--reverse`, and/or `--iterate` to change only policy configuration, not adapters.
+The default one-step result is `A=2 B=2.5 reached=500000000 ns`; iteration
+converges to `A=2.66666666667 B=3.33333333333`. See
+[the numerical profile](../docs/numerical.md) for the exact conventions.
