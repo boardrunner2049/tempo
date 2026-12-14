@@ -173,3 +173,10 @@ class Feature(IntFlag):
     STAGED_EFFECTS = 1 << 10
     RESET = 1 << 11
     OUTPUT_BOUND = 1 << 12
+    KNOWN_ACTIVITY = 1 << 13
+
+
+class CoordinationResult(IntEnum):
+    OK = 0
+    DUPLICATE = 3
+    STALE = 4

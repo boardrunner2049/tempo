@@ -13,7 +13,7 @@ typedef struct tempo_connection_config {
     uint32_t abi_version, struct_size;
     tempo_communication_kind_t kind;
     tempo_sampling_rule_t sampling;
-    tempo_time_t delay; 
+    tempo_time_t delay;
 } tempo_connection_config_t;
 
 typedef union tempo_value_scalar {
@@ -33,14 +33,15 @@ typedef struct tempo_payload {
 
 typedef struct tempo_semantic_key {
     tempo_tag_t tag;
-    uint32_t source;       
+    uint32_t source;
     uint32_t destination;
-    uint64_t emission;     
-    uint32_t port, _reserved; 
+    uint64_t emission;
+    uint32_t port, _reserved;
 } tempo_semantic_key_t;
 
 typedef struct tempo_message {
     uint64_t instance, cause, trial;
+    uint64_t epoch, origin_sequence;
     uint32_t source, destination, source_port, destination_port;
     uint32_t connection, flags;
     tempo_tag_t production, receive;
@@ -96,6 +97,21 @@ typedef struct tempo_progress_state {
     tempo_tag_t speculative, committed;
 } tempo_progress_state_t;
 
+typedef struct tempo_stream tempo_stream_t;
+typedef struct tempo_channel tempo_channel_t;
+tempo_stream_t *tempo_stream_new(uint64_t epoch, uint32_t origin, uint32_t window);
+void tempo_stream_free(tempo_stream_t *);
+int tempo_stream_seen(const tempo_stream_t *, uint64_t epoch, uint64_t sequence);
+int tempo_stream_receive(tempo_stream_t *, uint64_t epoch, uint64_t sequence);
+uint64_t tempo_stream_prefix(const tempo_stream_t *);
+tempo_channel_t *tempo_channel_new(tempo_stream_t *, uint32_t connection);
+void tempo_channel_free(tempo_channel_t *);
+int tempo_channel_offer(tempo_channel_t *, const tempo_bound_t *);
+int tempo_channel_effective(tempo_channel_t *, tempo_bound_t *);
+int tempo_channel_validate(const tempo_channel_t *, uint64_t epoch,
+                                      uint64_t origin_sequence, tempo_tag_t receive);
+const char *tempo_channel_error(const tempo_channel_t *);
+
 bool tempo_bound_closes(const tempo_bound_t *bound, tempo_tag_t tag);
 
 typedef struct tempo_capabilities_v2 {
@@ -110,9 +126,10 @@ typedef struct tempo_adapter_context {
     const char *name;
     const tempo_port_desc_t *input_desc, *output_desc;
     const tempo_slot_t *inputs;
-    tempo_slot_t *outputs; 
+    tempo_slot_t *outputs;
     const tempo_sample_provenance_t *input_provenance;
-    void *host; 
+    tempo_tag_t start;
+    void *host;
 } tempo_adapter_context_t;
 
 typedef struct tempo_adapter {
@@ -123,7 +140,10 @@ typedef struct tempo_adapter {
     int (*event)(void *, const tempo_message_t *);
     int (*advance)(void *, const tempo_time_grant_t *, tempo_step_result_t *);
     int (*evaluate)(void *);
+
     int (*output_bound)(void *, tempo_bound_t *);
+
+    int (*next_activity)(void *, tempo_tag_t *);
     int (*save_state)(void *, void **token, size_t *bytes);
     int (*restore_state)(void *, const void *token);
     void (*release_state)(void *, void *token);
@@ -140,12 +160,12 @@ int tempo_schedule(const tempo_adapter_context_t *, uint32_t input,
 typedef struct tempo_runtime tempo_runtime_t;
 typedef enum tempo_progress {
     TEMPO_PROGRESSED = 0, TEMPO_WAITING = 1, TEMPO_COMPLETE = 2
-} tempo_progress_t; 
+} tempo_progress_t;
 
 typedef struct tempo_policy_requirements {
     uint32_t abi_version, struct_size;
     uint64_t participant_features;
-    uint32_t communication_kinds; 
+    uint32_t communication_kinds;
     uint32_t _reserved;
 } tempo_policy_requirements_t;
 
@@ -161,10 +181,18 @@ typedef struct tempo_policy {
 } tempo_policy_t;
 
 const tempo_policy_t *tempo_event_policy(void);
+struct tempo_bound_provider;
+typedef struct tempo_conservative_config {
+    uint32_t abi_version, struct_size;
+    tempo_time_t window;
+    uint32_t stall_limit, _reserved;
+    const struct tempo_bound_provider *provider;
+} tempo_conservative_config_t;
+const tempo_policy_t *tempo_conservative_policy(void);
 
 typedef struct tempo_runtime_config {
     uint32_t abi_version, struct_size;
-    tempo_time_t start, end; 
+    tempo_time_t start, end;
     uint32_t work_budget, max_microsteps, max_payload, max_pending;
     uint32_t diagnostic_capacity, _reserved;
 } tempo_runtime_config_t;
@@ -194,7 +222,7 @@ void tempo_runtime_free(tempo_runtime_t *);
 int tempo_runtime_bind(tempo_runtime_t *, uint32_t, const tempo_adapter_t *, void *self);
 int tempo_runtime_start(tempo_runtime_t *, const tempo_policy_t *, const void *configuration);
 int tempo_runtime_progress(tempo_runtime_t *);
-int tempo_runtime_run(tempo_runtime_t *); 
+int tempo_runtime_run(tempo_runtime_t *);
 int tempo_runtime_reset(tempo_runtime_t *);
 const char *tempo_runtime_error(const tempo_runtime_t *);
 int tempo_runtime_fail(tempo_runtime_t *, int status, const char *message);
@@ -203,6 +231,25 @@ tempo_runtime_config_t tempo_runtime_configuration(const tempo_runtime_t *);
 int tempo_runtime_capabilities(const tempo_runtime_t *, uint32_t, tempo_capabilities_v2_t *);
 int tempo_runtime_clocks(const tempo_runtime_t *, uint32_t, tempo_progress_state_t *);
 int tempo_runtime_value(const tempo_runtime_t *, uint32_t, tempo_port_dir_t, uint32_t, tempo_payload_t *);
+
+typedef struct tempo_bound_provider {
+    uint32_t abi_version, struct_size;
+    const char *name;
+    void *context;
+    int (*production)(void *context, tempo_runtime_t *, uint32_t, tempo_bound_t *);
+} tempo_bound_provider_t;
+int tempo_runtime_activity_bound(tempo_runtime_t *, uint32_t, tempo_bound_t *);
+int tempo_runtime_next_activity(tempo_runtime_t *, uint32_t, tempo_tag_t *);
+int tempo_runtime_enable_coordination(tempo_runtime_t *, const tempo_bound_provider_t *);
+int tempo_runtime_refresh_bounds(tempo_runtime_t *);
+int tempo_runtime_connection_bound(tempo_runtime_t *, uint32_t, tempo_bound_t *);
+int tempo_runtime_request(tempo_runtime_t *, uint32_t, const tempo_time_request_t *);
+
+int tempo_runtime_grant(tempo_runtime_t *, uint32_t, tempo_time_grant_t *);
+int tempo_runtime_advance(tempo_runtime_t *, uint32_t,
+                                   const tempo_time_grant_t *, tempo_step_result_t *);
+
+int tempo_runtime_completion(tempo_runtime_t *);
 
 int tempo_runtime_inject(tempo_runtime_t *, uint32_t destination,
                                   uint32_t input, tempo_tag_t, const tempo_payload_t *);

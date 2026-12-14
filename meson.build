@@ -37,10 +37,13 @@ tempo_sources = files(
   'src/federation/graph.c',
   'src/scheduler/scheduler.c',
   'src/coordination/time.c',
+  'src/coordination/channel.c',
+  'src/coordination/runtime.c',
   'src/runtime/runtime.c',
   'src/runtime/exchange.c',
   'src/state/state.c',
   'src/policies/event.c',
+  'src/policies/conservative.c',
   'adapters/mock/mock.c',
 )
 

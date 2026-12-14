@@ -1,6 +1,7 @@
 /* Native exact-event example: one timer emits two identical occurrences. */
 #include <tempo/tempo.h>
 #include <stdio.h>
+#include <string.h>
 
 typedef struct {
     const tempo_adapter_context_t *context;
@@ -36,8 +37,12 @@ static const tempo_adapter_t adapter = {
         .resolution = 1 },
     .initialize = initialize, .event = event
 };
-int main(void)
+int main(int argc, char **argv)
 {
+    bool conservative = argc == 2 && !strcmp(argv[1], "--conservative");
+    if (argc > 1 && !conservative) {
+        fprintf(stderr, "usage: native_events [--conservative]\n"); return 2;
+    }
     tempo_federation_spec_t *spec = tempo_spec_new();
     tempo_plan_t *plan = NULL;
     tempo_runtime_t *runtime = NULL;
@@ -47,7 +52,7 @@ int main(void)
     int result = 1;
     if (!spec) return 1;
 #define REQUIRE(call) do { if ((call) < 0) goto cleanup; } while (0)
-    REQUIRE(tempo_spec_set_policy(spec, "event"));
+    REQUIRE(tempo_spec_set_policy(spec, conservative ? "conservative" : "event"));
     REQUIRE(tempo_spec_set_end_time(spec, 10));
     REQUIRE(tempo_spec_add_participant(spec, "source", "counter", &source_id));
     REQUIRE(tempo_spec_add_participant(spec, "sink", "counter", &sink_id));
@@ -65,7 +70,9 @@ int main(void)
     if (!runtime) goto cleanup;
     REQUIRE(tempo_runtime_bind(runtime, source_id, &adapter, &source));
     REQUIRE(tempo_runtime_bind(runtime, sink_id, &adapter, &sink));
-    REQUIRE(tempo_runtime_start(runtime, tempo_event_policy(), NULL));
+    tempo_conservative_config_t coordination = {TEMPO_V2_INIT(tempo_conservative_config_t), .window = 1, .stall_limit = 8};
+    REQUIRE(tempo_runtime_start(runtime, conservative ? tempo_conservative_policy() : tempo_event_policy(),
+                                conservative ? &coordination : NULL));
     if (tempo_runtime_run(runtime) != TEMPO_COMPLETE) goto cleanup;
     printf("sink count=%u, last tag=%llu:%u, committed events=%zu\n",
            sink.count, (unsigned long long)sink.last.time, sink.last.microstep,

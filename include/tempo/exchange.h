@@ -54,6 +54,7 @@ typedef struct tempo_semantic_key {
  * identity and tags. Only modeled emission/delay changes the receive tag. */
 typedef struct tempo_message {
     uint64_t instance, cause, trial;
+    uint64_t epoch, origin_sequence; /* Producer stream, unchanged by routing. */
     uint32_t source, destination, source_port, destination_port;
     uint32_t connection, flags;
     tempo_tag_t production, receive;

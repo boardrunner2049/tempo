@@ -45,3 +45,14 @@ sink at microstep 1 without changing physical time. This uses the new public
 adapter/runtime/policy interfaces; no Python callbacks execute the run.
 See [runtime_api.md](../docs/runtime_api.md) for the implemented profile and
 remaining runtime assignment work.
+
+The same native event adapters also run under the conservative policy:
+
+```
+./build/examples/native_events --conservative
+```
+
+It produces the same count, logical tag and accepted event count. Conservative
+advancement of native source/integrator fixtures is exercised by
+`meson test -C build coordination`; the bound/grant contract is documented in
+[coordination.md](../docs/coordination.md).

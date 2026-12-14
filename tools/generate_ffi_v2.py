@@ -14,7 +14,7 @@ parts = []
 for header in headers:
     source = (root / "include" / "tempo" / f"{header}.h").read_text()
     source = re.sub(r"/\*.*?\*/", "", source, flags=re.S)
-    source = "\n".join(line for line in source.splitlines()
+    source = "\n".join(line.rstrip() for line in source.splitlines()
                        if not line.lstrip().startswith("#")
                        and line.strip() not in ('extern "C" {', '}'))
     source = source.replace("TEMPO_API ", "")

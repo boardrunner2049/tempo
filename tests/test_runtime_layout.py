@@ -13,6 +13,7 @@ STRUCTS = [
     "tempo_time_request_t", "tempo_time_grant_t", "tempo_step_result_t",
     "tempo_progress_state_t", "tempo_capabilities_v2_t", "tempo_adapter_context_t",
     "tempo_adapter_t", "tempo_policy_requirements_t", "tempo_policy_t",
+    "tempo_bound_provider_t", "tempo_conservative_config_t",
     "tempo_runtime_config_t", "tempo_observation_t", "tempo_runtime_stats_t",
 ]
 

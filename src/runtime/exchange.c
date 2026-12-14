@@ -32,7 +32,7 @@ static int identity(tempo_runtime_t *r, tempo_message_t *m, uint32_t source)
 {
     if (r->next_instance == UINT64_MAX)
         return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "transmission instance space exhausted");
-    m->instance = r->next_instance++;
+    m->instance = r->next_instance++; m->epoch = r->epoch;
     m->source = source;
     m->cause = r->in_callback ? r->cause : 0;
     if (source == TEMPO_ID_ANY) {
@@ -72,9 +72,31 @@ static int stage(tempo_runtime_t *r, const tempo_message_t *message)
 int tempo__runtime_publish_effects(tempo_runtime_t *r)
 {
     for (uint32_t i = 0; i < r->n_effects; i++) {
-        int rc = tempo__runtime_enqueue(r, r->effects[i]);
+        tempo_message_t *m = r->effects[i];
+        tempo_runtime_part_t *source = &r->parts[m->source];
+        int rc = TEMPO_OK;
+        if (source->origin_sequence == UINT64_MAX)
+            rc = tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "origin sequence exhausted");
+        else {
+            m->origin_sequence = ++source->origin_sequence;
+            if (r->coordinated && m->connection != TEMPO_ID_ANY)
+                rc = tempo_channel_validate(r->channels[m->connection], r->epoch, m->origin_sequence, m->receive);
+            if (rc != TEMPO_OK)
+                rc = tempo__runtime_fail(r, rc, "participant '%s' connection %u: effect %llu at %llu:%u violates an irrevocable bound",
+                    source->ctx.name, m->connection, (unsigned long long)m->instance,
+                    (unsigned long long)m->receive.time, m->receive.microstep);
+        }
+        bool registered = false;
+        if (rc == TEMPO_OK) {
+            rc = tempo__runtime_enqueue(r, m);
+            registered = rc == TEMPO_OK;
+        }
+        if (rc == TEMPO_OK && source->stream) {
+            rc = tempo_stream_receive(source->stream, r->epoch, m->origin_sequence);
+            if (rc != TEMPO_OK) rc = tempo__runtime_fail(r, TEMPO_ERR_STATE, "origin coverage accounting failed after registration");
+        }
         if (rc < 0) {
-            for (uint32_t j = i; j < r->n_effects; j++) free(r->effects[j]);
+            for (uint32_t j = i + (registered ? 1 : 0); j < r->n_effects; j++) free(r->effects[j]);
             r->n_effects = 0;
             return rc;
         }
@@ -101,8 +123,10 @@ int tempo_emit(const tempo_adapter_context_t *ctx, uint32_t output,
     if (r->failure) return r->failure;
     if (tempo_plan_local_port(r->plan, r->active, TEMPO_PORT_OUTPUT, output, &port) < 0)
         return tempo__runtime_fail(r, TEMPO_ERR_INVALID_ARG, "participant '%s': invalid emission output %u", ctx->name, output);
-    if (tempo_tag_cmp(production, r->callback_tag) != 0)
-        return tempo__runtime_fail(r, TEMPO_ERR_PARTICIPANT, "participant '%s': event production must equal callback tag; register future work as timers", ctx->name);
+    if ((!r->advancing && tempo_tag_cmp(production, r->callback_tag) != 0) ||
+        (r->advancing && (tempo_tag_cmp(production, r->callback_tag) < 0 ||
+                         tempo_tag_cmp(production, r->parts[r->active].clocks.granted.allowed) > 0)))
+        return tempo__runtime_fail(r, TEMPO_ERR_PARTICIPANT, "participant '%s': event production lies outside the authorized callback interval", ctx->name);
     int rc = payload_valid(r, &port, value);
     if (rc < 0) return rc;
     tempo_message_t m = { .source_port = output, .production = production, .value = *value };
@@ -167,6 +191,7 @@ int tempo_runtime_inject(tempo_runtime_t *r, uint32_t destination, uint32_t inpu
         .production = receive, .receive = receive, .value = *value };
     if ((rc = identity(r, &m, TEMPO_ID_ANY)) < 0) return rc;
     m.order.tag = receive; m.order.port = input; m.order.destination = r->parts[destination].stable_id;
+    m.origin_sequence = m.order.emission + 1;
     rc = TEMPO_RESERVE(&r->seeds, &r->cap_seeds, r->n_seeds + 1, tempo_message_t *);
     if (rc < 0) return tempo__runtime_fail(r, rc, "cannot retain external ingress");
     tempo_message_t *seed = copy_message(&m), *pending = copy_message(&m);
@@ -189,10 +214,20 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
     if (!r) return TEMPO_ERR_INVALID_ARG;
     if (r->failure) return r->failure;
     if (!r->started || r->in_callback) return TEMPO_ERR_STATE;
+    if (!r->coordinated) {
+        for (uint32_t i = 0; i < r->plan->n_parts; i++)
+            if (!(r->parts[i].caps.features & TEMPO_FEATURE_REGISTERED_WORK))
+                return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED,
+                    "uncoordinated dispatch requires REGISTERED_WORK for participant '%s'", r->parts[i].ctx.name);
+    }
     peek = tempo_runtime_peek(r);
     if (!peek || peek->receive.time >= r->cfg.end) return TEMPO_COMPLETE;
     if (peek->receive.microstep > r->cfg.max_microsteps)
         return tempo__runtime_fail(r, TEMPO_ERR_NON_CONVERGENT, "event cycle at %llu:%u exceeds microstep limit %u; '%s' -> '%s' connection %u", (unsigned long long)peek->receive.time, peek->receive.microstep, r->cfg.max_microsteps, peek->source == TEMPO_ID_ANY ? "external" : r->parts[peek->source].ctx.name, r->parts[peek->destination].ctx.name, peek->connection);
+    if (r->coordinated) {
+        int ready = tempo__runtime_event_ready(r, peek);
+        if (ready != TEMPO_OK) return ready;
+    }
     tempo_runtime_part_t *p = &r->parts[peek->destination];
     if (!(p->caps.features & TEMPO_FEATURE_EVENT)) return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s' cannot process exact events", p->ctx.name);
     if (tempo_tag_cmp(peek->receive, p->clocks.reached.reached) < 0)
@@ -221,6 +256,11 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
     if ((rc = tempo__runtime_publish_effects(r)) < 0) { free(m); return rc; }
     p->clocks.reached.reached = p->clocks.speculative = p->clocks.committed = m->receive;
     p->clocks.reached.phase = TEMPO_CLOSED_BOUNDARY;
+    for (uint32_t i = 0; i < r->queue.n; i++) {
+        const tempo_message_t *pending = r->queue.items[i].record;
+        if (pending->destination == m->destination && tempo_tag_cmp(pending->receive, m->receive) == 0)
+            p->clocks.reached.phase = TEMPO_PRE_EVENT;
+    }
     p->clocks.reached.reason = TEMPO_EVENT;
     r->committed[r->n_committed++] = m;
     p->commit_serial++;
@@ -243,12 +283,15 @@ int tempo_runtime_reset(tempo_runtime_t *r)
     for (uint32_t i = 0; i < r->n_committed; i++) free(r->committed[i]);
     r->n_committed = 0; r->n_observations = 0; r->failure = 0; r->error[0] = 0;
     r->finished = false; r->epoch++;
+    bool coordinated = r->coordinated;
+    tempo__runtime_coordination_free(r);
     memset(&r->stats, 0, sizeof(r->stats));
     /* Reset callbacks may register initial timers via their retained context. */
     r->initializing = true;
     for (uint32_t i = 0; i < r->plan->n_parts; i++) {
         tempo_runtime_part_t *p = &r->parts[i];
-        p->emission = p->commit_serial = 0; memset(&p->clocks, 0, sizeof(p->clocks));
+        p->emission = p->commit_serial = p->origin_sequence = 0;
+        p->permanent_finished = p->request_pending = p->grant_pending = false; memset(&p->clocks, 0, sizeof(p->clocks));
         p->clocks.reached.reached = p->clocks.speculative = p->clocks.committed = tempo_tag(r->cfg.start, 0);
         for (uint32_t j = 0; j < p->ctx.n_inputs; j++) {
             p->inputs[j].generation = p->inputs[j].len = 0; p->inputs[j].scalar.raw = 0;
@@ -270,11 +313,13 @@ int tempo_runtime_reset(tempo_runtime_t *r)
         if (r->next_instance == UINT64_MAX) return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "transmission instance space exhausted");
         tempo_message_t *m = copy_message(r->seeds[i]);
         if (!m) return tempo__runtime_fail(r, TEMPO_ERR_NO_MEMORY, "cannot replay ingress");
-        m->instance = r->next_instance++;
+        m->instance = r->next_instance++; m->epoch = r->epoch; m->epoch = r->epoch;
         int rc = tempo__runtime_enqueue(r, m);
         if (rc < 0) { free(m); return rc; }
     }
-    int rc = r->policy.reset(r->policy_state);
+    int rc = coordinated ? tempo__runtime_coordination_reset(r) : TEMPO_OK;
+    if (rc < 0) return rc;
+    rc = r->policy.reset(r->policy_state);
     if (rc != TEMPO_OK) return tempo__runtime_fail(r, rc, "policy '%s': reset failed", r->policy.name);
     return TEMPO_OK;
 }

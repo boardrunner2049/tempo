@@ -28,8 +28,8 @@ inside the scheduler's loop.
 | Path | What lives there |
 | --- | --- |
 | `include/tempo/` | The public C API. Nothing outside this directory is part of the ABI. |
-| `src/runtime/`, `src/policies/` | Versioned registry/exchange services and public-only event policy; see [runtime_api.md](runtime_api.md). |
-| `src/state/`, `src/coordination/` | Owned local checkpoints and checked tag/bound contracts; interval/transport coordination remains in progress. |
+| `src/runtime/`, `src/policies/` | Versioned registry/exchange services and public-only event/conservative policies; see [runtime_api.md](runtime_api.md). |
+| `src/state/`, `src/coordination/` | Owned local checkpoints, checked grants, replaceable bound discovery and coverage ledgers; region trials/transport remain in progress. |
 | `src/scheduler/` | The scheduler: windows, horizons, communication points, microsteps. |
 | `src/federation/` | The federation compiler: spec → validation → plan, plus dependency analysis. |
 | `src/routing/` | The delivery queue: values in flight between participants. |

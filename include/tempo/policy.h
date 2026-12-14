@@ -35,6 +35,14 @@ typedef struct tempo_policy {
 } tempo_policy_t;
 
 TEMPO_API const tempo_policy_t *tempo_event_policy(void);
+struct tempo_bound_provider;
+typedef struct tempo_conservative_config {
+    uint32_t abi_version, struct_size;
+    tempo_time_t window; /* Execution limit, never a modeled delay. */
+    uint32_t stall_limit, _reserved;
+    const struct tempo_bound_provider *provider; /* NULL selects native contracts. */
+} tempo_conservative_config_t;
+TEMPO_API const tempo_policy_t *tempo_conservative_policy(void);
 #ifdef __cplusplus
 }
 #endif

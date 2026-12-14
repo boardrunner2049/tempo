@@ -52,6 +52,33 @@ TEMPO_API int tempo_runtime_capabilities(const tempo_runtime_t *, uint32_t, temp
 TEMPO_API int tempo_runtime_clocks(const tempo_runtime_t *, uint32_t, tempo_progress_state_t *);
 TEMPO_API int tempo_runtime_value(const tempo_runtime_t *, uint32_t, tempo_port_dir_t, uint32_t, tempo_payload_t *);
 
+/* Replaceable intrinsic bound discovery, separate from synchronization.
+ * The provider context is borrowed until runtime_free. Results obey the
+ * adapter output_bound contract, not an unconditional guess about channels.
+ * The default provider invokes native adapter contracts/fallback reached time.
+ * Enable during policy validation/create, after adapters are initialized. */
+typedef struct tempo_bound_provider {
+    uint32_t abi_version, struct_size;
+    const char *name;
+    void *context;
+    int (*production)(void *context, tempo_runtime_t *, uint32_t, tempo_bound_t *);
+} tempo_bound_provider_t;
+TEMPO_API int tempo_runtime_activity_bound(tempo_runtime_t *, uint32_t, tempo_bound_t *);
+TEMPO_API int tempo_runtime_next_activity(tempo_runtime_t *, uint32_t, tempo_tag_t *);
+TEMPO_API int tempo_runtime_enable_coordination(tempo_runtime_t *, const tempo_bound_provider_t *);
+TEMPO_API int tempo_runtime_refresh_bounds(tempo_runtime_t *);
+TEMPO_API int tempo_runtime_connection_bound(tempo_runtime_t *, uint32_t, tempo_bound_t *);
+TEMPO_API int tempo_runtime_request(tempo_runtime_t *, uint32_t, const tempo_time_request_t *);
+/* Compute and record a safe grant for the current request. WAITING means no
+ * positive interval can be authorized. An issued grant cannot be replaced
+ * until advance reports its result; request IDs prevent stale completion. */
+TEMPO_API int tempo_runtime_grant(tempo_runtime_t *, uint32_t, tempo_time_grant_t *);
+TEMPO_API int tempo_runtime_advance(tempo_runtime_t *, uint32_t,
+                                   const tempo_time_grant_t *, tempo_step_result_t *);
+/* Complete means every advancing participant reached end/finished and no
+ * relevant event remains; WAITING means unfinished work, never success. */
+TEMPO_API int tempo_runtime_completion(tempo_runtime_t *);
+
 /* External ingress is closed at start for the complete-registration event
  * profile. Injected occurrences are retained for reset/replay. Runtime owns
  * the copied bytes. No inference from equal payloads, type or slot changes. */

@@ -9,9 +9,10 @@ typedef struct tempo_runtime_part {
     tempo_capabilities_v2_t caps;
     tempo_adapter_context_t ctx;
     void *self;
-    bool bound, initialized;
+    bool bound, initialized, permanent_finished, request_pending, grant_pending;
     uint32_t stable_id;
-    uint64_t emission, commit_serial;
+    uint64_t emission, commit_serial, origin_sequence;
+    tempo_stream_t *stream;
     tempo_progress_state_t clocks;
     tempo_slot_t *inputs, *outputs;
     uint8_t *input_bytes, *output_bytes;
@@ -25,7 +26,10 @@ struct tempo_runtime {
     tempo_delivery_queue_t queue;
     tempo_policy_t policy;
     void *policy_state;
-    bool started, initializing, finished, in_callback, policy_created;
+    bool started, initializing, finished, in_callback, policy_created, coordinated, advancing;
+    tempo_bound_provider_t provider;
+    tempo_bound_t *production_bounds;
+    tempo_channel_t **channels;
     uint32_t active;
     tempo_tag_t callback_tag;
     uint64_t cause, next_instance, external_sequence, epoch;
@@ -47,5 +51,8 @@ void tempo__runtime_clear_queue(tempo_runtime_t *);
 void tempo__runtime_clear_effects(tempo_runtime_t *);
 int tempo__runtime_publish_effects(tempo_runtime_t *);
 int tempo__runtime_enqueue(tempo_runtime_t *, tempo_message_t *);
+int tempo__runtime_event_ready(tempo_runtime_t *, const tempo_message_t *);
+void tempo__runtime_coordination_free(tempo_runtime_t *);
+int tempo__runtime_coordination_reset(tempo_runtime_t *);
 void tempo__runtime_release_checkpoints(tempo_runtime_t *);
 #endif

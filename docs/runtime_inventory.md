@@ -57,8 +57,8 @@ layout tests together with that migration.
 | Milestone | Planned implementation locations | Evidence/status |
 |---|---|---|
 | M0 | `src/scheduler/scheduler.c`, `tests/test_causality.c` | Three numeric outcomes and reversed registrations pass; opaque cycle diagnoses lack of progress. Legacy scheduler tests pass. |
-| M1 | `include/tempo/{participant,policy,coordination,state}.h`, `src/routing/`, Python bindings | In progress: V2 descriptors, owned event exchange, policy lifecycle and local checkpoint ownership pass tests; interval/grant services remain. |
-| M2 | `src/policies/`, `src/coordination/` | Event reference passes occurrence/microstep tests; validated open/closed grants, bound providers and coverage remain. |
+| M1 | `include/tempo/{participant,policy,coordination,state}.h`, `src/routing/`, Python bindings | In progress: V2 descriptors, owned event exchange, policy lifecycle and local checkpoint ownership pass tests; validated grant services exist; numerical interval views/region trials remain. |
+| M2 | `src/policies/`, `src/coordination/` | Local event and conservative profiles pass occurrence, grant, closure and coverage tests; worker transport evidence is tracked under M5. |
 | M3 | `src/state/`, `src/policies/`, native numerical fixtures | Pending numerical, periodic, adaptive and hybrid policies. |
 | M4 | `src/composition/` | Pending composite director and state. |
 | M5 | `transport/`, native worker/broker tools | Pending framing, coverage and process coordination. |
@@ -114,3 +114,33 @@ Python layout probe and `native_events_example`. The example prints
 `meson setup /tmp/tempo-v2-asan --buildtype=debug -Db_sanitize=address,undefined`
 passes `meson test -C /tmp/tempo-v2-asan runtime native_events_example`.
 `python3 tools/generate_ffi_v2.py --check` and `git diff --check` pass.
+
+## Conservative coordination increment
+
+Added replaceable intrinsic bound providers; native request/grant/reached
+services; pre-event/closed phase validation; epoch and producer-sequence receipt
+ledgers; pending channel promises gated by coverage; and a public-only
+conservative policy. Producer sequence allocation is outside local snapshots.
+Outputs are registered and checked against promises before progress statements.
+A later coverage watermark cannot mask violation of an older promise.
+
+The V2 source/integrator suite exercises the three required delays in both
+registration orders, truthful bounds and non-authoritative predictions,
+reset/replay, coordinated known cycles and rejected opaque cycles. It retains
+exact receive tags and numeric integrals. Additional cases exercise T16/T17 at
+the channel ledger, T18 through actual native adapter calls, stale requests,
+false promises, overshoot and bounded impossible waits. The same event adapters
+run under event and conservative policies without source changes.
+
+M1 still needs numerical input views and complete region trials; those are the
+next common services needed for M3. The local event/conservative execution
+portion of M2 now has executable evidence. Transport-level coverage and broker
+failure evidence remain M5 work, not something proved by the local ledger test.
+
+Validation: all eleven normal Meson tests pass. The augmented native equality
+case also passes separately: two advances emit at one production tag, the first
+leaves it open, and no consumer callback runs before both effects exist.
+Address/undefined-behavior sanitizer tests pass for `runtime`, `coordination`,
+`native_events_example` and `native_conservative_example`. Generated CFFI
+checks, compiler layout probes and `git diff --check` pass. The conservative
+example prints the same `sink count=2, last tag=3:1, committed events=3` result.

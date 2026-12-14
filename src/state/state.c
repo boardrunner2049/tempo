@@ -4,6 +4,7 @@ struct tempo_checkpoint {
     tempo_runtime_t *owner;
     uint32_t participant;
     uint64_t emission, commit_serial;
+    bool permanent_finished, request_pending;
     tempo_progress_state_t clocks;
     void *token;
     size_t bytes;
@@ -21,6 +22,7 @@ int tempo_participant_save(tempo_runtime_t *r, uint32_t id, tempo_checkpoint_t *
     *out = NULL;
     if (!r->started || r->in_callback) return TEMPO_ERR_STATE;
     tempo_runtime_part_t *p = &r->parts[id];
+    if (p->grant_pending) return tempo__runtime_fail(r, TEMPO_ERR_STATE, "participant '%s': cannot snapshot an outstanding irreversible grant", p->ctx.name);
     if (!(p->caps.features & TEMPO_FEATURE_RESTORE_COMPLETE))
         return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s': complete restoration required", p->ctx.name);
     cp = calloc(1, sizeof(*cp));
@@ -49,6 +51,7 @@ int tempo_participant_save(tempo_runtime_t *r, uint32_t id, tempo_checkpoint_t *
     }
     cp->bytes += owned;
     cp->emission = p->emission; cp->commit_serial = p->commit_serial; cp->clocks = p->clocks;
+    cp->permanent_finished = p->permanent_finished; cp->request_pending = p->request_pending;
     cp->next = r->checkpoints; r->checkpoints = cp;
     r->stats.checkpoints++; r->stats.state_bytes += cp->bytes;
     if (r->stats.state_bytes > r->stats.state_peak) r->stats.state_peak = r->stats.state_bytes;
@@ -69,7 +72,7 @@ int tempo_participant_restore(tempo_runtime_t *r, const tempo_checkpoint_t *cp)
     /* A local snapshot is usable for numerical trials. Optimistic restoration
      * will require an explicit uncommitted context; never rewind committed
      * event work with this service. */
-    if (cp->commit_serial != p->commit_serial ||
+    if (p->grant_pending || cp->commit_serial != p->commit_serial ||
         tempo_tag_cmp(cp->clocks.reached.reached, p->clocks.committed) < 0)
         return tempo__runtime_fail(r, TEMPO_ERR_STATE, "participant '%s': restore would cross committed frontier", p->ctx.name);
     int rc = p->adapter.restore_state(p->self, cp->token);
@@ -78,6 +81,7 @@ int tempo_participant_restore(tempo_runtime_t *r, const tempo_checkpoint_t *cp)
     tempo__slots_copy(p->outputs, cp->outputs, p->ctx.n_outputs);
     if (p->ctx.n_inputs) memcpy(p->provenance, cp->provenance, p->ctx.n_inputs * sizeof(*p->provenance));
     p->emission = cp->emission; p->clocks = cp->clocks;
+    p->permanent_finished = cp->permanent_finished; p->request_pending = cp->request_pending;
     r->stats.restores++;
     tempo_observation_t o = { .kind = TEMPO_OBS_RESTORE, .participant = cp->participant, .tag = p->clocks.reached.reached };
     tempo_runtime_observe(r, &o);

@@ -7,9 +7,10 @@ explicit V2 communication. Conversely, the V2 event policy rejects legacy
 value connections. There is no silent conversion between these interfaces.
 
 This is an incremental implementation, not the completed runtime assignment.
-The implemented V2 policy is the complete-registration event reference.
-Numerical input-view services, interval trials, safe opaque advancement,
-transport and speculative commitment are still required. Their capability
+The implemented V2 policies are the complete-registration event reference and
+the native conservative profile described in [coordination.md](coordination.md).
+Numerical input-view services, interval trials, transport and speculative
+commitment are still required. Their capability
 names do not constitute implementations. In particular, state serialization
 is rejected until its operations and profile are supplied.
 
@@ -78,10 +79,11 @@ for reset. This event profile closes external ingress at start. Live external
 input needs a separate bound/coverage protocol; it cannot enter this profile
 without such a protocol.
 
-`tempo_emit()` emits one occurrence per call. Writing a slot does not emit an
-event. Two equal payloads remain two records and cause two callbacks. Emission
-must use the current callback's production tag. Future production is expressed
-by scheduling future work, not by advancing a hidden model inside a callback.
+In an event callback, `tempo_emit()` emits one occurrence per call. Writing a slot does not emit an
+event. Two equal payloads remain two records and cause two callbacks. Event-callback emission must use the current callback's production tag. In a
+validated advance callback, production can lie in its authorized interval, but
+cannot exceed the actual reached result. Future event-callback production is
+expressed by scheduling work, not by advancing a hidden model inside a callback.
 A zero-delay modeled connection increments the microstep; positive delay uses
 the later physical time at microstep zero. Overflow is an error.
 
@@ -153,3 +155,13 @@ registration-order equivalence, half-open termination, reset/replay, payload
 ownership/limits, failed callback publication, partial initialization cleanup,
 checkpoint release and capability rejection. These cover parts of T04–T06,
 T31, T34 and T35; they do not establish the remaining acceptance requirements.
+
+## Conservative services
+
+`tempo_runtime_request`, `tempo_runtime_grant` and `tempo_runtime_advance`
+provide separate validated clocks. `tempo_runtime_enable_coordination` selects
+a versioned bound provider; channel/stream services gate promises by receipt
+coverage. See [coordination.md](coordination.md) for the supported pre-event
+profile, positive-delay closure rule and native acceptance evidence. The new
+operations preserve native execution; Python bindings configure/inspect them,
+not service repeated callbacks.

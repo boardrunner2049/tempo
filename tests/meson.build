@@ -47,3 +47,6 @@ endif
 runtime_test = executable('test_runtime', 'test_runtime.c',
   include_directories: include_directories('../include'), link_with: libtempo)
 test('runtime', runtime_test, timeout: 60)
+coordination_test = executable('test_coordination', 'test_coordination.c',
+  include_directories: include_directories('../include'), link_with: libtempo)
+test('coordination', coordination_test, timeout: 60)

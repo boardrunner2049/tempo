@@ -18,6 +18,7 @@ extern "C" {
 #define TEMPO_FEATURE_STAGED_EFFECTS    (UINT64_C(1) << 10)
 #define TEMPO_FEATURE_RESET             (UINT64_C(1) << 11)
 #define TEMPO_FEATURE_OUTPUT_BOUND      (UINT64_C(1) << 12)
+#define TEMPO_FEATURE_KNOWN_ACTIVITY    (UINT64_C(1) << 13)
 
 typedef struct tempo_capabilities_v2 {
     uint32_t abi_version, struct_size;
@@ -33,6 +34,7 @@ typedef struct tempo_adapter_context {
     const tempo_slot_t *inputs;
     tempo_slot_t *outputs; /* Candidate sampled values, never an event queue. */
     const tempo_sample_provenance_t *input_provenance;
+    tempo_tag_t start;
     void *host; /* Opaque; use only with public services below. */
 } tempo_adapter_context_t;
 
@@ -53,7 +55,15 @@ typedef struct tempo_adapter {
     int (*event)(void *, const tempo_message_t *);
     int (*advance)(void *, const tempo_time_grant_t *, tempo_step_result_t *);
     int (*evaluate)(void *);
+    /* Intrinsic/autonomous production bound: earlier input-triggered effects
+     * are accounted for separately by the runtime dependency graph. Include
+     * delivered but unfinished local work. Unknown is known=0, not infinity.
+     * A promise's closed phase excludes its exact tag, not all microsteps at
+     * the same physical time. Callback must be side-effect-free. */
     int (*output_bound)(void *, tempo_bound_t *);
+    /* A prediction can cap a desired deadline, but grants never treat it as
+     * an output promise. NEVER means no currently known activity. */
+    int (*next_activity)(void *, tempo_tag_t *);
     int (*save_state)(void *, void **token, size_t *bytes);
     int (*restore_state)(void *, const void *token);
     void (*release_state)(void *, void *token);

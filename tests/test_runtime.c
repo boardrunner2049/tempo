@@ -73,7 +73,7 @@ static tempo_runtime_config_t config(uint32_t diagnostics)
 static tempo_plan_t *graph(unsigned n, bool cycle, bool reverse, tempo_type_t type)
 {
     tempo_federation_spec_t *spec = tempo_spec_new();
-    CHECK_I(tempo_spec_set_policy(spec, "event"), TEMPO_OK);
+    CHECK_I(tempo_spec_set_policy(spec, "external"), TEMPO_OK);
     CHECK_I(tempo_spec_set_end_time(spec, 10), TEMPO_OK);
     CHECK_I(tempo_spec_set_quantum(spec, 1), TEMPO_OK);
     uint32_t ids[3];
@@ -106,6 +106,7 @@ static uint32_t participant(const tempo_plan_t *p, const char *name)
 static void repeated_events_and_reset(void)
 {
     tempo_semantic_key_t reference[6] = {0};
+    for (unsigned selected = 0; selected < 2; selected++)
     for (unsigned reverse = 0; reverse < 2; reverse++) {
         tempo_plan_t *p = graph(3, false, reverse, TEMPO_TYPE_INT64);
         tempo_runtime_config_t cfg = config(reverse ? 2 : 0);
@@ -118,7 +119,9 @@ static void repeated_events_and_reset(void)
         CHECK_I(tempo_runtime_inject(r, a, 0, tempo_tag(3, 0), &one), TEMPO_OK);
         CHECK_I(tempo_runtime_inject(r, a, 0, tempo_tag(3, 0), &one), TEMPO_OK);
         CHECK_I(tempo_runtime_inject(r, a, 0, tempo_tag(10, 0), &one), TEMPO_OK);
-        CHECK_I(tempo_runtime_start(r, tempo_event_policy(), NULL), TEMPO_OK);
+        tempo_conservative_config_t conservative = {TEMPO_V2_INIT(tempo_conservative_config_t), .window = 1, .stall_limit = 8};
+        CHECK_I(tempo_runtime_start(r, selected ? tempo_conservative_policy() : tempo_event_policy(),
+                                    selected ? &conservative : NULL), TEMPO_OK);
         for (unsigned replay = 0; replay < 2; replay++) {
             CHECK_I(tempo_runtime_run(r), TEMPO_COMPLETE);
             CHECK_U64(models[a].count, 2); CHECK_U64(models[b].count, 2); CHECK_U64(models[c].count, 2);
@@ -201,6 +204,12 @@ static void bytes_are_owned_and_bounded(void)
     CHECK_U64(tempo_runtime_committed_count(r), 0);
     tempo_runtime_free(r); tempo_plan_free(p);
 }
+static int unsafe_requirements(const void *cfg, tempo_policy_requirements_t *out)
+{
+    *out = (tempo_policy_requirements_t){TEMPO_V2_INIT(tempo_policy_requirements_t),
+        .participant_features = TEMPO_FEATURE_EVENT, .communication_kinds = 1u << TEMPO_COMM_EVENT};
+    return TEMPO_OK;
+}
 static void invalid_configuration_and_atomic_failure(void)
 {
     tempo_federation_spec_t *s = tempo_spec_new();
@@ -233,6 +242,15 @@ static void invalid_configuration_and_atomic_failure(void)
     CHECK_I(tempo_runtime_bind(r, 1, &adapter, &models[1]), TEMPO_OK);
     CHECK_I(tempo_runtime_start(r, tempo_event_policy(), NULL), TEMPO_ERR_UNSUPPORTED);
     CHECK(strstr(tempo_runtime_error(r), "policy 'event': participant 'a'") != NULL);
+    tempo_runtime_free(r);
+    r = tempo_runtime_new(p, &cfg);
+    CHECK_I(tempo_runtime_bind(r, 0, &broken, &models[0]), TEMPO_OK);
+    CHECK_I(tempo_runtime_bind(r, 1, &adapter, &models[1]), TEMPO_OK);
+    tempo_policy_t unsafe = *tempo_event_policy();
+    unsafe.describe_requirements = unsafe_requirements;
+    CHECK_I(tempo_runtime_start(r, &unsafe, NULL), TEMPO_OK);
+    CHECK_I(tempo_runtime_run(r), TEMPO_ERR_UNSUPPORTED);
+    CHECK(strstr(tempo_runtime_error(r), "uncoordinated dispatch requires REGISTERED_WORK") != NULL);
     tempo_runtime_free(r); tempo_plan_free(p);
 }
 static void registered_timers_and_partial_initialization(void)

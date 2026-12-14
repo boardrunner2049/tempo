@@ -41,6 +41,28 @@ typedef struct tempo_progress_state {
     tempo_tag_t speculative, committed;
 } tempo_progress_state_t;
 
+/* Reliable producer-stream accounting. These return OK, DUPLICATE, STALE,
+ * or a negative error. Sequence zero is reserved. Receipt is recorded only
+ * AFTER the corresponding effect has been registered by the authority.
+ * The bounded receive window permits data/control to use different routes.
+ * A stream must outlive every channel referencing it. */
+#define TEMPO_COORD_DUPLICATE 3
+#define TEMPO_COORD_STALE 4
+typedef struct tempo_stream tempo_stream_t;
+typedef struct tempo_channel tempo_channel_t;
+TEMPO_API tempo_stream_t *tempo_stream_new(uint64_t epoch, uint32_t origin, uint32_t window);
+TEMPO_API void tempo_stream_free(tempo_stream_t *);
+TEMPO_API int tempo_stream_seen(const tempo_stream_t *, uint64_t epoch, uint64_t sequence);
+TEMPO_API int tempo_stream_receive(tempo_stream_t *, uint64_t epoch, uint64_t sequence);
+TEMPO_API uint64_t tempo_stream_prefix(const tempo_stream_t *);
+TEMPO_API tempo_channel_t *tempo_channel_new(tempo_stream_t *, uint32_t connection);
+TEMPO_API void tempo_channel_free(tempo_channel_t *);
+TEMPO_API int tempo_channel_offer(tempo_channel_t *, const tempo_bound_t *);
+TEMPO_API int tempo_channel_effective(tempo_channel_t *, tempo_bound_t *);
+TEMPO_API int tempo_channel_validate(const tempo_channel_t *, uint64_t epoch,
+                                      uint64_t origin_sequence, tempo_tag_t receive);
+TEMPO_API const char *tempo_channel_error(const tempo_channel_t *);
+
 /* True only if the promise excludes another arrival at tag. */
 TEMPO_API bool tempo_bound_closes(const tempo_bound_t *bound, tempo_tag_t tag);
 #ifdef __cplusplus
