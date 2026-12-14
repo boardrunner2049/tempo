@@ -486,6 +486,33 @@ int tempo_wire_unpack_capabilities(const tempo_wire_frame_t *,tempo_capabilities
 int tempo_wire_pack_event(const tempo_wire_message_t *,const tempo_message_t *,uint32_t limit,tempo_wire_frame_t **);
 int tempo_wire_unpack_event(const tempo_wire_frame_t *,tempo_message_t *);
 
+typedef enum tempo_broker_peer_role {
+    TEMPO_BROKER_PARENT=1, TEMPO_BROKER_CHILD=2,
+    TEMPO_BROKER_WORKER=3, TEMPO_BROKER_COORDINATOR=4
+} tempo_broker_peer_role_t;
+typedef struct tempo_broker_config {
+    uint32_t abi_version, struct_size;
+    uint32_t id, authority, max_peers, max_routes;
+    uint64_t epoch;
+} tempo_broker_config_t;
+typedef struct tempo_broker_stats {
+    uint64_t received, forwarded, stale, shutdowns;
+    uint64_t held_frames, peak_held_frames;
+} tempo_broker_stats_t;
+typedef struct tempo_broker tempo_broker_t;
+tempo_broker_t *tempo_broker_new(const tempo_broker_config_t *);
+
+void tempo_broker_free(tempo_broker_t *);
+int tempo_broker_add_peer(tempo_broker_t *,uint32_t endpoint,
+    tempo_broker_peer_role_t,const tempo_wire_peer_config_t *,uint32_t *peer_index);
+
+int tempo_broker_add_route(tempo_broker_t *,uint32_t destination,uint32_t peer_index);
+int tempo_broker_start(tempo_broker_t *);
+
+int tempo_broker_progress(tempo_broker_t *,uint32_t units,size_t byte_budget);
+tempo_broker_stats_t tempo_broker_statistics(const tempo_broker_t *);
+const char *tempo_broker_error(const tempo_broker_t *);
+
 
 int tempo_spec_connect(tempo_federation_spec_t *, const char *, const char *,
                        const tempo_connection_config_t *, uint32_t *);

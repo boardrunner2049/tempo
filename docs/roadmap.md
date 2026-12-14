@@ -72,8 +72,9 @@ Still missing:
 
 The [native stream layer](../transport/README.md) now implements a versioned,
 bounded, explicit-endian envelope and nonblocking partial IO. Native process
-and loopback tests exercise it. Next are the authoritative conservative worker
-protocol, root/child broker routing, origin coverage and failure cleanup tests.
+and loopback tests exercise it. Root/child forwarding brokers now preserve
+producer metadata with bounded queues and diagnosed failures. Next are reusable
+worker execution and the authoritative conservative coordinator state machine.
 The codec alone does not enable process execution in runtime configuration.
 Shared-memory optimization follows correctness and measured need.
 

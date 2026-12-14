@@ -8,6 +8,7 @@ from tempo._ffi import ffi, lib
 
 ROOT = Path(__file__).resolve().parents[1]
 STRUCTS = [
+    "tempo_broker_config_t", "tempo_broker_stats_t",
     "tempo_wire_message_t", "tempo_wire_peer_config_t",
     "tempo_connection_config_t", "tempo_payload_t", "tempo_semantic_key_t",
     "tempo_message_t", "tempo_sample_provenance_t", "tempo_bound_t",
@@ -101,3 +102,21 @@ def test_wire_typed_control_binding():
         assert (decoded.request_id, decoded.desired.time, decoded.desired.microstep) == (42, 10000000, 7)
     finally:
         lib.tempo_wire_frame_free(frame[0])
+
+
+def test_broker_public_binding():
+    from tempo.types import BrokerPeerRole
+    for role in BrokerPeerRole:
+        assert getattr(lib, "TEMPO_BROKER_" + role.name) == int(role)
+    config = ffi.new("tempo_broker_config_t *", {
+        "abi_version": 2, "struct_size": ffi.sizeof("tempo_broker_config_t"),
+        "id": 10, "authority": 0, "epoch": 17, "max_peers": 2, "max_routes": 4,
+    })
+    broker = lib.tempo_broker_new(config)
+    assert broker != ffi.NULL
+    try:
+        assert lib.tempo_broker_statistics(broker).forwarded == 0
+        assert lib.tempo_broker_start(broker) < 0
+        assert b"no parent/coordinator" in ffi.string(lib.tempo_broker_error(broker))
+    finally:
+        lib.tempo_broker_free(broker)

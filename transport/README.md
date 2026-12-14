@@ -5,8 +5,8 @@ The native framing and reliable-stream layer is implemented in
 in C. Linux sockets are the first supported IO profile. Python/CFFI can construct
 configuration or inspect a frame; no Python callback participates in IO.
 
-The authoritative coordinator, native participant worker, broker routing and
-run-state validation are the next M5 increment. A working frame codec is not a
+Native broker routing is implemented as described below. The authoritative
+coordinator, reusable participant worker and run-state validation remain M5 work. A working frame codec is not a
 completed distributed scheduler. Distributed Time Warp remains unsupported.
 
 ## Version 1 envelope
@@ -183,3 +183,66 @@ byte payloads, and rejects malformed lengths, enums, watermarks, tags and
 nonfinite data. The native TCP test now uses typed records for request 42:
 10 ms desired, 8 ms allowed, 7.3 ms actually reported. It still tests transport
 rather than claiming a simulator executed that advance.
+
+## Native forwarding brokers
+
+Installed `tempo/broker.h` provides a native broker entry point independent of
+any numerical/event director. Bind connected stream descriptors, declare stable
+destination-to-peer routes, then call `tempo_broker_start` to freeze and sort
+those routes. Progress uses indexed peers and binary route lookup; names are
+for diagnostics. The API accepts at most 65,536 peers and 1,048,576 routes, with
+smaller explicit allocation limits in each broker configuration.
+
+A root binds one coordinator peer; a child binds one parent. Other peers are
+child brokers or workers. Every directly connected endpoint has an explicit
+route; a child may forward unknown destinations toward its parent. An unknown
+root destination or a route reflecting back to the incoming peer is an error.
+Upstream worker/child traffic must address the authoritative coordinator. The
+broker checks worker ownership and child-subtree origin routes, so participants
+cannot bypass authority accounting just because they share a broker.
+
+Forwarding transfers the existing immutable frame, without rebuilding its
+payload, changing time, or replacing origin/sequence/coverage with hop-local
+values. Older run epochs are discarded and counted; future epochs fail. A
+broker deliberately preserves duplicate control frames: the coordinator's
+request ledger, not network arrival order, must determine their meaning.
+
+Each bounded progress unit flushes and receives one peer, rotating fairly.
+A full outgoing queue pauses that input peer with at most one retained complete
+frame. It never drops a simulation message to satisfy a queue budget. A frame
+that can never fit the destination's payload/queue limit fails immediately.
+Wire-peer budgets separately bound partial decode and output allocations.
+Statistics report received/forwarded/stale counts and peak retained frames.
+
+An empty SHUTDOWN frame addressed to the broker is accepted only from its
+configured authority through the parent/coordinator link. It stops receiving
+new work and completes after retained/output frames drain. The authority must
+already have established run quiescence; queue emptiness is not proof of global
+completion. EOF from a peer is expected only after its own shutdown was
+forwarded. An unexpected disconnect fails the run with broker/endpoint/operation
+details. Destruction closes all successfully transferred descriptors, including
+after partial setup or failure. No broker grants time, reconnects, or advances
+simulated time on a timeout.
+
+```sh
+.venv/bin/meson test -C build broker --print-errorlogs
+```
+
+The test compares one root with a root plus two children, with two native worker
+processes in both deployments. All edges are real loopback TCP streams. Tiny
+5–9-byte broker/worker IO budgets, short deterministic host delays and 320-byte
+outgoing queues exercise fragmentation and backpressure. Two equal-valued
+occurrences per worker survive separately with the same IDs, tags, semantic
+keys and payloads through either topology. Every effect goes through the parent
+test authority before being returned to its worker; REACHED coverage follows
+the earlier effects. Repeated time requests are forwarded unchanged and the
+fixture authority issues only one grant. A stale-epoch request never reaches it.
+Shutdown drains traffic and every child process is reaped.
+
+Focused negative cases check unexpected EOF, a future epoch, unknown routing,
+worker-to-worker bypass, an impossible destination queue limit, and a spoofed
+origin. They require a sticky named failure rather than a stall or fabricated
+grant. These tests prove the routing/transport layer, not yet a distributed
+Tempo participant run. The worker and authority bodies are native protocol
+fixtures, not the reusable adapter execution and coordinator state machines
+required for the remainder of M5. Multi-host deployment is still untested.

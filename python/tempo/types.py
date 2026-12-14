@@ -214,3 +214,10 @@ class WireMessageType(IntEnum):
     FAILURE = 12
     FINISHED = 13
     SHUTDOWN = 14
+
+
+class BrokerPeerRole(IntEnum):
+    PARENT = 1
+    CHILD = 2
+    WORKER = 3
+    COORDINATOR = 4

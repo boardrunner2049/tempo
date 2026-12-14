@@ -720,3 +720,36 @@ M5 work. M6–M8 and the full original assignment remain active.
 Final verification: all 37 Meson suites pass, including Python/CFFI (40.75 s).
 Both transport sanitizer suites, generated declaration consistency and whitespace
 checks pass. This increment does not enable distributed execution in configuration.
+
+## M5 native forwarding broker hierarchy
+
+Inspected `517bba5` with a clean worktree. Added installed `tempo/broker.h`
+with opaque broker ownership, versioned configuration, compiled destination
+routes and bounded fair progress. It forwards immutable existing wire frames,
+never chooses a policy/grant, requires upstream worker effects to traverse the
+authority, preserves original metadata, and checks subtree/source ownership.
+Stale epochs are counted/dropped; future epochs and invalid routes fail. Queue
+backpressure retains one frame per input peer; permanently oversized forwarding
+fails instead of waiting forever. Explicit authority shutdown drains output;
+unexpected EOF is a named run failure.
+
+The public-library broker test forks a root, two child brokers and two worker
+protocol fixtures, connected by real loopback TCP. It compares the same traffic
+with a single root: four separate same-valued event records retain identity,
+tags, semantic keys and payloads. Small byte budgets, deterministic host delays
+and bounded queues exercise fragmentation/backpressure. Duplicate requests,
+stale epochs, ordered effect/REACHED traffic, authority-routed effects and
+shutdown/reaping are checked. Additional local failures cover worker EOF,
+future epoch, unknown destination, authority bypass, an impossible queue limit
+and a spoofed origin. The API/CFFI layouts and Python role enum are updated.
+
+This is working broker transport with native protocol fixtures. It is not yet
+the reusable worker adapter execution loop or a coordinator making safe grants
+from live participant bounds. Those state machines, full initialization/batch
+schemas and distributed conservative equivalence remain M5 work. No multi-host
+or distributed Time Warp support is claimed; M6–M8 remain active.
+
+Final verification: all 38 Meson suites pass (Python ABI/binding suite 40.77 s).
+Broker and both wire suites pass with address/undefined-behavior sanitizers;
+generated declaration and whitespace checks pass. The test waits/reaps each
+forked broker/worker; a post-run process check finds no remaining test brokers.
