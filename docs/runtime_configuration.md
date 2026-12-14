@@ -52,8 +52,9 @@ and deterministic transport delay/duplicate options shown in the example.
 Delay `turns` counts host dispatch operations, never simulated time.
 
 `[deployment].transport` is explicitly `in_process`. Native conservative workers and broker hierarchies have separate public APIs/tests;
-their TOML deployment configuration is not yet connected by this profile. Multiple root regions in one director, process transport and real adapter
-declarations are rejected here rather than flattened or replaced. Distributed Time Warp remains unsupported. This is an incremental
+their TOML deployment configuration is not yet connected by this profile. Multiple root regions in one director, process deployment and undeclared adapter
+types are rejected here rather than flattened or replaced. Native FMI declarations
+are supported below; the FastDyn-owned adapter retains its separate setup path. Distributed Time Warp remains unsupported. This is an incremental
 configuration surface, not a claim that M8 parity is complete.
 
 `[runtime]` defines `start_time`, required `end_time`, `time_unit="ns"`, work,
@@ -146,3 +147,31 @@ binding. Python retains their immutable plans and policy configuration through
 parent destruction, then releases plans recursively. Reset delegates through the
 native tree. Ten-level event equivalence/reset and unequal input port index
 mapping are tested, including child port 1 mapped to parent port 0.
+
+## Native FMI declarations
+
+With the optional FMI library built, run `examples/runtime/fmi.toml`. It uses
+the repository fixture and reaches `plant.x=0.7` at 1 s with one exact internal
+boundary at 0.3 s. Use `simulation.output("plant", "x")` to inspect it. The
+`directory` is an extracted FMU, resolved relative to the TOML file (relative
+to the working directory for a Python dictionary). XML parsing, host-binary
+selection, port creation, FMI state transitions and every DoStep call remain
+inside `libtempo_fmi`. The control plane does not duplicate an FMI stepping loop.
+
+`type="fmi3"` accepts `directory`, explicit `replay_safe` assurance,
+`max_event_iterations`, `checkpoint_budget` and `time_tolerance_ns`. The native
+adapter declares the exact XML input/output names and their types. Scalar
+Float64 FMU inputs are sampled; the private INT64 `__fmi_event` input is reserved
+for native boundary processing and cannot be injected or connected by this
+configuration. `replay_safe` defaults false; the numerical/hybrid capability
+check rejects missing complete restoration. It is an assertion about a known
+model's behavior, not a way to manufacture missing FMU state support.
+
+`TEMPO_FMI_LIB` explicitly selects the optional shared library. Otherwise the
+loader tries alongside `TEMPO_LIB`, its build's `adapters/fmi/`, and the platform
+loader path. A missing library is a setup error; core tests/builds still work
+without it. Instance errors append the adapter's own diagnostic, including an
+observed time outside its grant. Runtime ownership and opaque FMU checkpoint
+release follow the native API. Reset, serialization and arbitrary event inputs
+are not advertised by the initial FMU profile. Numerical/hybrid composite
+boundaries use the same native restoration checks as reference models.

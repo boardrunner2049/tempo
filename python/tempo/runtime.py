@@ -51,6 +51,8 @@ class RuntimeSimulation:
         self._children = {}
         self._borrowed = False
         self._ports = []
+        self._fmi = {}
+        self._unbound_fmi = set()
         self.configuration = copy.deepcopy(configuration)
         self.source = source
         self._spec = self._plan = self._runtime = ffi.NULL
@@ -121,10 +123,18 @@ class RuntimeSimulation:
         self.models = []
         for i, entry in enumerate(participants):
             location = f"participants[{i}]"
-            _reject_unknown(entry, {"name", "type", "initial", "gain", "bias", "emit_events", "period", "phase", "composition", "inputs", "outputs", "max_progress_calls"}, location)
+            _reject_unknown(entry, {"name", "type", "initial", "gain", "bias", "emit_events", "period", "phase", "composition", "inputs", "outputs", "max_progress_calls", "directory", "replay_safe", "max_event_iterations", "checkpoint_budget", "time_tolerance_ns"}, location)
             name = entry.get("name")
             if not isinstance(name, str) or not name or "." in name or name in self.ids:
                 raise ConfigError("name must be unique, nonempty and contain no dot", location)
+            if entry.get("type") == "fmi3":
+                _reject_unknown(entry, {"name", "type", "directory", "replay_safe", "max_event_iterations", "checkpoint_budget", "time_tolerance_ns"}, location)
+                if not isinstance(entry.get("directory"), str): raise ConfigError("extracted FMU directory is required", location)
+                if not isinstance(entry.get("replay_safe", False), bool): raise ConfigError("replay_safe must be an explicit boolean assurance", location)
+                self.ids[name] = i
+                self.models.append(None)
+                self._ports.append(([], []))  # The native XML adapter supplies ports before compilation.
+                continue
             if entry.get("type") == "composite":
                 _reject_unknown(entry, {"name", "type", "composition", "inputs", "outputs", "max_progress_calls"}, location)
                 if "composition" not in entry: raise ConfigError("composition is required", location)
@@ -171,12 +181,35 @@ class RuntimeSimulation:
         try:
             name, port = endpoint.split(".")
             pid = self.ids[name]
+            if self.configuration["participants"][pid]["type"] == "fmi3":
+                if port == "__fmi_event": raise ConfigError("private FMI boundary port cannot be configured as an input", location)
+                return "sampled"  # XML name/type validation is authoritative in native compilation.
             if port not in self._ports[pid][0]: raise KeyError(port)
             if name in self._children:
                 return self.configuration["participants"][pid]["inputs"][port]["kind"]
             return "event" if port == "command" else "sampled"
         except (ValueError, KeyError, AttributeError):
             raise ConfigError("unknown input endpoint "+repr(endpoint), location) from None
+
+    def _open_fmi(self, pid):
+        from .fmi import native_library
+        entry = self.configuration["participants"][pid]
+        library = native_library()
+        directory = Path(entry["directory"]).expanduser()
+        if not directory.is_absolute():
+            base = Path(self.source).resolve().parent if not self.source.startswith("<") else Path.cwd()
+            directory = base / directory
+        encoded = ffi.new("char[]", str(directory.resolve()).encode())
+        config = _v2("tempo_fmi_config_t", directory=encoded, replay_safe=int(entry.get("replay_safe", False)),
+            max_event_iterations=int(entry.get("max_event_iterations", 100)),
+            checkpoint_budget=int(entry.get("checkpoint_budget", 1024*1024)),
+            time_tolerance_ns=_number(entry.get("time_tolerance_ns", .001), "participants.fmi3.time_tolerance_ns"))
+        pointer, error = ffi.new("tempo_fmi_t **"), ffi.new("char[1024]")
+        result = library.tempo_fmi_open(config, pointer, error, 1024)
+        if result < 0: raise ConfigError(ffi.string(error).decode(), "participants."+entry["name"])
+        self._fmi[pid] = (library, pointer[0])
+        self._unbound_fmi.add(pid)
+        check(library.tempo_fmi_add_ports(pointer[0], self._spec, pid), "FMU ports "+entry["name"])
 
     def _bind_composite(self, name, pid):
         child = self._children[name]
@@ -213,6 +246,9 @@ class RuntimeSimulation:
     def _native(self, result, operation):
         if result < 0:
             detail = ffi.string(lib.tempo_runtime_error(self._runtime)).decode() if self._runtime else operation
+            for pid, (library, pointer) in self._fmi.items():
+                adapter_error = ffi.string(library.tempo_fmi_error(pointer)).decode()
+                if adapter_error: detail += "; " + self.configuration["participants"][pid]["name"] + ": " + adapter_error
             raise TempoError(f"{self.source}: {operation}: {detail}", result)
         return result
 
@@ -293,6 +329,9 @@ class RuntimeSimulation:
             for name in self.ids:
                 pid = ffi.new("uint32_t *")
                 check(lib.tempo_spec_add_participant(self._spec, name.encode(), b"reference", pid), "participant "+name)
+                if self.configuration["participants"][pid[0]]["type"] == "fmi3":
+                    self._open_fmi(pid[0])
+                    continue
                 for direction, ports in enumerate(self._ports[pid[0]]):
                     for port in ports:
                         check(lib.tempo_spec_add_port(self._spec, pid[0], port.encode(), direction, lib.TEMPO_TYPE_FLOAT64, 0, ffi.NULL), "port "+name+"."+port)
@@ -311,6 +350,16 @@ class RuntimeSimulation:
             diagnostic = ffi.new("tempo_diagnostics_t *")
             self._plan = lib.tempo_compile(self._spec, diagnostic)
             if not self._plan: raise CompileError(diagnostic[0])
+            for pid in self._fmi:
+                groups = []
+                for direction, counter in ((0, lib.tempo_plan_n_inputs), (1, lib.tempo_plan_n_outputs)):
+                    ports = []
+                    for index in range(counter(self._plan, pid)):
+                        port = ffi.new("tempo_port_desc_t *")
+                        check(lib.tempo_plan_local_port(self._plan, pid, direction, index, port), "FMU port metadata")
+                        ports.append(ffi.string(port.name).decode())
+                    groups.append(ports)
+                self._ports[pid] = tuple(groups)
             settings = self.configuration["runtime"]
             config = _v2("tempo_runtime_config_t", start=self.start, end=self.end,
                 work_budget=int(settings.get("work_budget", 32)), max_microsteps=int(settings.get("max_microsteps", 100)),
@@ -318,6 +367,11 @@ class RuntimeSimulation:
             self._runtime = lib.tempo_runtime_new(self._plan, config)
             if not self._runtime: raise TempoError("invalid runtime limits or allocation failure")
             for i, model in enumerate(self.models):
+                if i in self._fmi:
+                    library, pointer = self._fmi[i]
+                    self._native(lib.tempo_runtime_bind(self._runtime, i, library.tempo_fmi_adapter(pointer), pointer), "bind FMI participant "+str(i))
+                    self._unbound_fmi.remove(i)
+                    continue
                 if model is None:
                     self._bind_composite(self.configuration["participants"][i]["name"], i)
                     continue
@@ -420,7 +474,7 @@ class RuntimeSimulation:
                 production=[int(r.production.time), int(r.production.microstep)],
                 receive=[int(r.receive.time), int(r.receive.microstep)],
                 order=[int(r.order.source), int(r.order.destination), int(r.order.emission), int(r.order.port)],
-                value=float(r.value.scalar.f64)))
+                type=int(r.value.type), value=_payload_value(r.value)))
         return result
 
     def reset(self):
@@ -434,6 +488,11 @@ class RuntimeSimulation:
         for child in self._children.values():
             child.close()
         self._borrowed = False
+        for pid in self._unbound_fmi:
+            library, pointer = self._fmi[pid]
+            library.tempo_fmi_free(pointer)
+        self._fmi.clear()
+        self._unbound_fmi.clear()
         lib.tempo_plan_free(self._plan)
         lib.tempo_spec_free(self._spec)
         self._runtime = self._plan = self._spec = ffi.NULL
@@ -454,3 +513,11 @@ class RuntimeTrace:
         Path(path).write_text(json.dumps(dict(schema="tempo-runtime-v2", interval="half_open",
             diagnostic_dropped=self.dropped, diagnostics=self.records,
             committed_events=self.committed), indent=2)+"\n")
+
+
+def _payload_value(value):
+    if value.type == 0: return bool(value.scalar.b)
+    if value.type == 1: return int(value.scalar.i64)
+    if value.type == 2: return float(value.scalar.f32)
+    if value.type == 3: return float(value.scalar.f64)
+    return bytes(ffi.buffer(value.bytes, value.size)).hex()

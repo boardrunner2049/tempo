@@ -1232,3 +1232,28 @@ Python suite. The original failing unequal-port case produced an ASan heap-buffe
 overread at hybrid.c:51 before the ownership fix; it now passes with the same
 mapped ports and timestamps. CFFI/ABI and external installed-policy tests remain
 in the full suite.
+
+
+### M8 increment: optional native FMI configuration
+
+`fmi3` declarations now open the optional native adapter, ask it to add its XML
+ports, and bind its actual descriptor through the existing public runtime.
+All model transitions remain native. File-relative FMU paths, explicit replay
+assurance and checkpoint/time-resolution settings are supported; private boundary
+ports cannot be used as configured input. Exact trace payloads now decode by
+their declared type (including FMI's INT64 internal boundary), instead of assuming
+all configured participants emit Float64 events. Instance ownership transfers
+only after successful binding, with cleanup for partial spec/plan failure.
+
+The reproducible FMU runs through Python/TOML with ordinary and short-return
+behavior, actual 1 s reach/x=0.7, a 0.3 s internal event, and a nested hybrid
+director. Missing complete state/assurance and unsupported arrays fail setup;
+overshoot reports the native adapter's observed-time diagnostic. Reset remains
+an explicit unavailable capability. Process deployment and FastDyn-owned plugin
+configuration, final acceptance/support audit and measurements remain active.
+
+Validation: five optional FMI configuration tests passed with the
+address/undefined-instrumented adapter/core (Python host leak detection disabled),
+and the full normal suite passed 54/54. The unchanged externally maintained
+Dahlquist integration tests remain registered and passing. No FMU reset or
+restoration capability was inferred by the configuration layer.

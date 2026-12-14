@@ -1,0 +1,16 @@
+# Requires the optional native FMI build and its reproducible fixture package.
+[runtime]
+end_time = "1s"
+[[regions]]
+name = "native_fmu"
+execution = "hybrid"
+step = "1s"
+[[participants]]
+name = "plant"
+type = "fmi3"
+directory = "../../build/tests/fmus/normal"
+# This assurance applies to the repository fixture, whose full state is known.
+replay_safe = true
+max_event_iterations = 32
+checkpoint_budget = 4096
+time_tolerance_ns = 0.001
