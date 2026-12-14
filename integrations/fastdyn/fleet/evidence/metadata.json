@@ -1,0 +1,32 @@
+{
+  "tempo_base": "176e4834e33b00327a05a8e2ecac1a2d56b6af5d",
+  "fastdyn_revision": "936621b0196b254c6d55a040810443081bdec4e6",
+  "scope": "200 independent native FMI fixtures + 20 source-only managed FastDyn guests; lifecycle/correctness check, not repeated performance benchmark",
+  "storage": "/dev/shm; earlier disk-backed startup encountered host I/O throttling",
+  "inputs": {
+    "tempo": {
+      "path": "/data/tempo/build/libtempo.so.0.1.0",
+      "sha256": "053ab2bc0932c6c97e8ab7fef6a78c2acbaa87004e697eb8324852bef78e7d33"
+    },
+    "fmi_adapter": {
+      "path": "/data/tempo/build/adapters/fmi/libtempo_fmi.so",
+      "sha256": "e81baa42d72b0b5f7f7965a0a40f8975a4b7920221e666ef2cf5ac4697f9cc37"
+    },
+    "fmu": {
+      "path": "/data/tempo/build/tests/fmus/normal/binaries/x86_64-linux/TempoIntegrator.so",
+      "sha256": "dac9feecf3ba1bcfe1075c37578dc63a39fc7624e2a4c7064be5f447d3f042df"
+    },
+    "fastdyn_adapter": {
+      "path": "/tmp/tempo-fastdyn-build/adapters/tempo/libfastdyn_tempo.so",
+      "sha256": "7bb137ccbb6f998479b981ab365b500ce046ee6e86381962e225d2866413cb38"
+    },
+    "qemu": {
+      "path": "/tmp/tempo-qemu/build/qemu-system-arm",
+      "sha256": "a03d590310fe5c8d01ddc6b3073ff3f2319a9b390bb765a9b2e41c55686dee74"
+    },
+    "firmware": {
+      "path": "/data/fastdyn/tests/binaries/world_rlc_gpio/world_rlc_gpio.elf",
+      "sha256": "4521c0b23de0752f28585d816ced108efb14caf64d326f95eab0ef60a0a149c9"
+    }
+  }
+}

@@ -57,7 +57,8 @@ class RuntimeSimulation:
         self._external_declarations = {}
         self._external_instances = {}
         self._timewarp_statistics = ffi.NULL
-        self.configuration = copy.deepcopy(configuration)
+        from .expansion import expand
+        self.configuration = expand(configuration)
         self.source = source
         self._configuration_source = source if _configuration_source is None else _configuration_source
         self._spec = self._plan = self._runtime = ffi.NULL
@@ -456,11 +457,13 @@ class RuntimeSimulation:
             self._native(lib.tempo_runtime_start(self._runtime, descriptor, self._owned[-1]), "start policy "+self.policy)
             return self
         except (TypeError, ValueError, OverflowError) as exc:
-            self.close()
+            try: self.close()
+            except BaseException as cleanup: exc.add_note("cleanup: "+str(cleanup))
             if isinstance(exc, ConfigError): raise
             raise ConfigError(str(exc), self.source) from None
-        except Exception:
-            self.close()
+        except BaseException as exc:
+            try: self.close()
+            except BaseException as cleanup: exc.add_note("cleanup: "+str(cleanup))
             raise
 
     def describe(self):
@@ -485,13 +488,19 @@ class RuntimeSimulation:
         self.compile()
         if until is not None:
             self._native(lib.tempo_runtime_set_limit(self._runtime, _time(until, "until")), "execution limit")
-        result = self._native(lib.tempo_runtime_run(self._runtime), "run")
+        try:
+            result = self._native(lib.tempo_runtime_run(self._runtime), "run")
+        except BaseException as exc:
+            try: self._stop_external()
+            except BaseException as cleanup: exc.add_note("external cleanup: "+str(cleanup))
+            raise
         self._finished = result == 2
         if self._finished and self._deployment:
             try: self._deployment.finish()
             except Exception:
                 self._finished = False
                 raise
+        if self._finished: self._stop_external()
         return self
 
     def output(self, name, port="out"):
@@ -600,15 +609,28 @@ class RuntimeSimulation:
         self._finished = False
         return self
 
+    def _stop_external(self):
+        # Setup-owned processes stop after the final native callback, never per event.
+        error = None
+        for cleanup in ([child._stop_external for child in self._children.values()] +
+                        [instance.stop for instance in self._external_instances.values()]):
+            try: cleanup()
+            except BaseException as exc:
+                if error is None: error = exc
+        if error: raise error
+
     def close(self):
         if not self._borrowed: lib.tempo_runtime_free(self._runtime)
         if self._deployment:
             self._deployment.close()
             self._deployment = None
-        for child in self._children.values():
-            child.close()
+        error = None
+        for cleanup in ([child.close for child in self._children.values()] +
+                        [instance.close for instance in self._external_instances.values()]):
+            try: cleanup()
+            except BaseException as exc:
+                if error is None: error = exc
         self._borrowed = False
-        for instance in self._external_instances.values(): instance.close()
         self._external_instances.clear()
         for pid in self._unbound_fmi:
             library, pointer = self._fmi[pid]
@@ -621,6 +643,7 @@ class RuntimeSimulation:
         self._owned.clear()
         self._timewarp_statistics = ffi.NULL
         self._finished = False
+        if error: raise error
 
     def __enter__(self): return self
     def __exit__(self, *unused): self.close()

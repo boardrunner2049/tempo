@@ -55,8 +55,7 @@ Delay `turns` counts host dispatch operations, never simulated time.
 profile described below. Director hierarchy and broker topology are independent. Multiple root regions in one director and undeclared adapter types are rejected
 here rather than flattened or replaced. Numerical, optimistic and composite
 process boundaries remain rejected by the initial transport profile. Native FMI declarations
-are supported below; the FastDyn-owned adapter retains its separate setup path. Distributed Time Warp remains unsupported. This is an incremental
-configuration surface, not a claim that M8 parity is complete.
+are supported below; the FastDyn-owned adapter retains its separate setup path. Distributed Time Warp remains unsupported. The supported combinations are listed in the support matrix.
 
 `[runtime]` defines `start_time`, required `end_time`, `time_unit="ns"`, work,
 microstep, pending-message and payload limits. Durations are strings or integer
@@ -248,8 +247,8 @@ shutdown; they are released only afterward. No simulator-specific scheduling
 branch is introduced. Registered packages cannot replace built-in types.
 
 The FastDyn-owned `fastdyn.tempo` plugin is supplied in the
-[integration delivery patches](../integrations/fastdyn/README.md). It connects to
-an already launched paused guest through FastDyn's native adapter. Its TOML
+[integration delivery patches](../integrations/fastdyn/README.md). It can launch and own a paused guest, or explicitly attach to an existing
+QMP socket, through FastDyn's native adapter. Its TOML
 profile and live reproduction command live in FastDyn's `docs/TempoNative.md`.
 FastDyn remains optional, and no QEMU implementation or repeated control loop
 is copied into Tempo. External native adapters are currently local; the explicit
@@ -270,3 +269,28 @@ child table overrides it. `diagnostic_dropped` is the sum over exported regions,
 with per-region counters retained. Exact committed records are unchanged.
 See [the diagnostic field contract](observability.md#grant-justification-and-director-identity)
 for bound coverage, grant dependencies, phases, stop reasons and semantic IDs.
+
+## Large configurations and managed simulator lifecycle
+
+Participants, connections and initial events can carry `count = N` (1..10000).
+Expansion happens before validation and native compilation. String values in a
+counted entry replace `{index}` with each zero-based index; participant names
+must contain it when count exceeds one. Sections are limited to 10000 expanded
+entries. Omit count for ordinary unchanged declarations. Expanded instances
+retain separate native state; FMI adapter library discovery is shared, not FMU
+instances. Do not nest a counted template using the same placeholder inside a
+counted composite; use explicit inner names/configuration instead.
+
+The downstream FastDyn plugin now supports managed `launch.machine` tables or a
+`launch.configuration` path. It creates and owns the guests; no manual QMP
+startup is needed. `library` optionally specifies the native adapter library
+relative to the experiment. Existing `qmp_socket` attachment remains available.
+See the [single-file fleet example](../integrations/fastdyn/fleet/README.md) for
+200 FMUs/20 guests, path isolation, shutdown and logging semantics. These launch
+settings do not expand the adapter's supported simulator coupling capabilities.
+
+A setup-created `NativeInstance` may provide `shutdown`, an idempotently invoked
+cleanup-only callback. Runtime completion/failure and context exit stop owned
+processes; partial runs retain them. Native destruction still owns participant
+state. On failed binding, `release` frees unbound native state before shutdown.
+No shutdown/factory callback executes per communication step or event.

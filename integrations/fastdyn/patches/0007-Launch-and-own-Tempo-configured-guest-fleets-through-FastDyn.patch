@@ -1,0 +1,449 @@
+From 936621b0196b254c6d55a040810443081bdec4e6 Mon Sep 17 00:00:00 2001
+From: Arslan8 <arslankhan52@gmail.com>
+Date: Mon, 14 Dec 2026 05:35:21 -0500
+Subject: [PATCH] Launch and own Tempo-configured guest fleets through FastDyn
+
+---
+ docs/TempoNative.md             |  62 ++++++++++++++
+ src/fastdyn/tempo.py            |  80 +++++++++++++++---
+ src/fastdyn/tempo_guest.py      | 138 ++++++++++++++++++++++++++++++++
+ tests/unit/test_tempo_native.py |  86 ++++++++++++++++++++
+ 4 files changed, 357 insertions(+), 9 deletions(-)
+ create mode 100644 src/fastdyn/tempo_guest.py
+
+diff --git a/docs/TempoNative.md b/docs/TempoNative.md
+index 9c9996e..bc1f55d 100644
+--- a/docs/TempoNative.md
++++ b/docs/TempoNative.md
+@@ -293,3 +293,65 @@ excluded from those deltas. The deterministic peer fragments every frame into
+ seven-byte writes and independently verifies native counts against its actual
+ commands, frames and byte totals, including STOP-before-reply ordering. CFFI
+ layout and repeated nonmutating observation are also tested.
++
++## Managed guests in a single Tempo configuration
++
++The setup plugin accepts `launch` as an alternative to attaching to `qmp_socket`:
++
++```toml
++[runtime]
++end_time = "6ms"
++plugins = ["fastdyn.tempo"]
++[[regions]]
++execution = "event"
++[coordination]
++mode = "conservative"
++window = "0.5ms"
++[[participants]]
++name = "controller{index}"
++count = 20
++type = "fastdyn"
++library = "/absolute/fastdyn-build/adapters/tempo/libfastdyn_tempo.so"
++[participants.launch]
++configuration = "controller-machine.toml"
++timeout_ms = 20000
++log_directory = "guest-logs"
++```
++
++Alternatively, embed the complete FastDyn configuration under
++`participants.launch.machine` (`Machine`, `CPU`, `Memory`, `Device`, etc.) in that
++same experiment file. `library` is optional when the adapter is installed on the
++loader path or `FASTDYN_TEMPO_LIB` is set. Reference paths resolve relative to
++the experiment; paths inside a machine file resolve relative to that file.
++Standard QEMU/firmware/plugin paths are made absolute before rendering a private
++configuration. Other FastDyn-relative paths use the machine source directory as
++working directory.
++
++Each managed instance uses public `run_config` in a separate process session,
++with private QMP socket and file-backed RAM. Monitor port and writable endpoint
++settings are overridden to avoid accidental cross-instance sharing. The guest
++must start paused with exact budget stopping; false settings fail setup. QMP
++handshake and every time request remain in the native adapter. Python handles
++only launch/readiness and process cleanup, not simulation steps.
++
++A completed run or failed execution shuts down owned guests automatically, while
++partial runs retain them. Context exit and partial initialization failure also
++stop/reap every successfully launched guest. Controller pipe EOF interrupts the
++private launcher group if the controller exits unexpectedly. Normal shutdown
++reaps QEMU through FastDyn's launch path; bounded fallback kills surviving helper
++processes. Temporary files are removed. `log_directory` optionally preserves
++uniquely named logs, rendered configuration and timing data. Attach-only
++`qmp_socket` instances retain their original ownership: the guest is not killed.
++
++This requires the Tempo setup lifecycle extension (`NativeInstance.shutdown`)
++and its pre-compilation `count` expansion. It adds no firmware input or snapshot
++capability: the existing source-only conservative restrictions still apply.
++The Tempo delivery's `integrations/fastdyn/fleet/fleet.toml` embeds a complete
++machine definition with 200 FMUs and 20 managed firmware instances. Its optional
++`verify.py` checks reached times, launcher/QEMU reaping and temporary file cleanup.
++
++Optional `launch.work_root` selects an existing scratch directory for private
++socket/RAM/work files. It defaults to the system temporary directory; a suitably
++sized tmpfs can avoid host disk contention for large fleets. This has no effect
++on modeled time or physical connection delay. Startup and QMP wall-clock timeouts
++remain separately configurable.
+diff --git a/src/fastdyn/tempo.py b/src/fastdyn/tempo.py
+index 43a6cdf..aab22c6 100644
+--- a/src/fastdyn/tempo.py
++++ b/src/fastdyn/tempo.py
+@@ -1,6 +1,8 @@
+ """Optional Tempo configuration plugin; all guest execution stays native."""
+ from pathlib import Path
+ import os
++import copy
++import tomli
+ 
+ from tempo.config import ConfigError
+ from tempo.native import NativeInstance, NativeParticipant, NativePort, ffi, register_native_participant_type
+@@ -28,14 +30,62 @@ void fastdyn_tempo_free(FastdynTempo *);
+ 
+ def _declare(entry, source):
+     location = "participants." + entry["name"]
+-    extra = set(entry)-{"name", "type", "qmp_socket", "timeout_ms", "resolution_ns", "stop_output"}
++    extra = set(entry)-{"name", "type", "qmp_socket", "timeout_ms", "resolution_ns", "stop_output", "launch", "library"}
+     if extra:
+         raise ConfigError("unknown FastDyn settings: " + ", ".join(sorted(extra)), location)
+-    if not isinstance(entry.get("qmp_socket"), str):
+-        raise ConfigError("qmp_socket is required for an already launched paused guest", location)
+-    socket_path = Path(entry["qmp_socket"]).expanduser()
+-    if not socket_path.is_absolute():
+-        socket_path = (Path(source).resolve().parent if not source.startswith("<") else Path.cwd()) / socket_path
++    base = Path(source).resolve().parent if not source.startswith("<") else Path.cwd()
++    library_path = entry.get("library")
++    if library_path is not None:
++        if not isinstance(library_path, str): raise ConfigError("library must be a path", location)
++        library_path = str((base / library_path).expanduser().resolve())
++    launch = entry.get("launch")
++    machine = None
++    log_directory = None
++    work_root = None
++    startup_timeout = 20000
++    if launch is not None:
++        if "qmp_socket" in entry or not isinstance(launch, dict):
++            raise ConfigError("choose launch or an existing qmp_socket", location)
++        extra = set(launch)-{"configuration", "machine", "timeout_ms", "log_directory", "work_root"}
++        if extra: raise ConfigError("unknown launch settings: "+", ".join(sorted(extra)), location)
++        if ("configuration" in launch) == ("machine" in launch):
++            raise ConfigError("launch requires exactly one of configuration or machine", location)
++        if "configuration" in launch:
++            path = (base / launch["configuration"]).resolve()
++            try: machine = tomli.loads(path.read_text())
++            except (OSError, ValueError) as exc: raise ConfigError(str(exc), location) from None
++            base = path.parent
++        else:
++            machine = copy.deepcopy(launch["machine"])
++        if not isinstance(machine, dict) or not isinstance(machine.get("Machine"), dict):
++            raise ConfigError("launch machine requires a Machine table", location)
++        for key in ("stop_on_start", "exact_budget_stop"):
++            if machine["Machine"].get(key, True) is not True:
++                raise ConfigError("managed launch requires Machine."+key+"=true", location)
++        startup_timeout = launch.get("timeout_ms", 20000)
++        if isinstance(startup_timeout, bool) or not isinstance(startup_timeout, int) or not 1 <= startup_timeout <= 3600000:
++            raise ConfigError("launch.timeout_ms must be in 1..3600000", location)
++        if "log_directory" in launch:
++            log_directory = (Path(source).resolve().parent if not source.startswith("<") else Path.cwd()) / launch["log_directory"]
++        if "work_root" in launch:
++            work_root = (Path(source).resolve().parent if not source.startswith("<") else Path.cwd()) / launch["work_root"]
++            if not work_root.is_dir(): raise ConfigError("launch.work_root must be an existing directory", location)
++        # The generated configuration lives in a private directory. Resolve
++        # standard input paths before moving it; other FastDyn paths use cwd=base.
++        def paths(value):
++            for key, item in value.items():
++                if isinstance(item, dict): paths(item)
++                elif isinstance(item, list):
++                    for child in item:
++                        if isinstance(child, dict): paths(child)
++                elif key in {"qemu_path", "binary", "plugin_library", "drive_file", "device_scroll"} and isinstance(item, str) and item:
++                    value[key] = str((base / item).resolve())
++        paths(machine)
++        socket_path = None
++    else:
++        if not isinstance(entry.get("qmp_socket"), str):
++            raise ConfigError("provide launch to own a guest, or qmp_socket to attach", location)
++        socket_path = (base / entry["qmp_socket"]).expanduser().resolve()
+     resolution = parse_duration(entry.get("resolution_ns", "32ns"))
+     timeout = entry.get("timeout_ms", 10000)
+     if isinstance(timeout, bool) or not isinstance(timeout, int) or not 1 <= timeout <= 3600000 or resolution <= 0:
+@@ -45,12 +95,24 @@ def _declare(entry, source):
+         raise ConfigError("stop_output must be boolean", location)
+ 
+     def create():
+-        path = os.environ.get("FASTDYN_TEMPO_LIB", "libfastdyn_tempo.so")
++        path = library_path or os.environ.get("FASTDYN_TEMPO_LIB", "libfastdyn_tempo.so")
+         try:
+             library = ffi.dlopen(path)
+         except OSError as exc:
+             raise ConfigError("native FastDyn Tempo library unavailable: " + str(exc), location) from None
+-        encoded = ffi.new("char[]", str(socket_path.resolve()).encode())
++        guest = None
++        if machine is not None:
++            from .tempo_guest import ManagedGuest
++            try: guest = ManagedGuest(machine, base, startup_timeout, log_directory, work_root)
++            except Exception as exc: raise ConfigError(str(exc), location+".launch") from None
++        try:
++            return connect(library, guest)
++        except BaseException:
++            if guest: guest.close()
++            raise
++
++    def connect(library, guest):
++        encoded = ffi.new("char[]", str(guest.socket if guest else socket_path).encode())
+         config = ffi.new("FastdynTempoConfig *", dict(abi_version=2,
+             struct_size=ffi.sizeof("FastdynTempoConfig"), qmp_socket=encoded,
+             timeout_ms=timeout, resolution_ns=resolution))
+@@ -61,7 +123,7 @@ def _declare(entry, source):
+         return NativeInstance(library.fastdyn_tempo_adapter(pointer[0]), pointer[0],
+             release=lambda: library.fastdyn_tempo_free(pointer[0]),
+             error=lambda: ffi.string(library.fastdyn_tempo_error(pointer[0])).decode(),
+-            keepalive=library)
++            keepalive=(library, guest), shutdown=guest.close if guest else lambda: None)
+ 
+     return NativeParticipant({}, {"stop": NativePort("int64")} if output else {}, create)
+ 
+diff --git a/src/fastdyn/tempo_guest.py b/src/fastdyn/tempo_guest.py
+new file mode 100644
+index 0000000..85779ad
+--- /dev/null
++++ b/src/fastdyn/tempo_guest.py
+@@ -0,0 +1,138 @@
++"""Setup-only ownership of a FastDyn guest for the optional Tempo adapter.
++
++Execution uses run_config and the native budget client. This module never polls
++simulation time or handles simulator messages in Python.
++"""
++from __future__ import annotations
++import copy
++import json
++import math
++import os
++from pathlib import Path
++import shutil
++import signal
++import subprocess
++import sys
++import tempfile
++import threading
++import time
++
++
++def _toml(value):
++    if isinstance(value, bool): return str(value).lower()
++    if isinstance(value, str): return json.dumps(value)
++    if isinstance(value, int): return str(value)
++    if isinstance(value, float) and math.isfinite(value): return repr(value)
++    if isinstance(value, list): return '[' + ', '.join(_toml(v) for v in value) + ']'
++    if isinstance(value, dict): return '{' + ', '.join(json.dumps(k)+' = '+_toml(v) for k,v in value.items()) + '}'
++    raise ValueError('machine configuration contains a non-TOML value')
++
++
++class ManagedGuest:
++    """Own one isolated launch session; close is bounded and idempotent."""
++    def __init__(self, machine, base, timeout_ms=20000, log_directory=None, work_root=None):
++        self.temporary = tempfile.TemporaryDirectory(prefix='fastdyn-tempo-', dir=work_root)
++        self.work = Path(self.temporary.name)
++        self.socket = self.work / 'qmp.sock'
++        self.process = None
++        self.log_directory = log_directory
++        self.closed = False
++        try:
++            data = copy.deepcopy(machine)
++            settings = data.setdefault('Machine', {})
++            for key in ('stop_on_start', 'exact_budget_stop'):
++                if settings.get(key, True) is not True:
++                    raise ValueError('managed guest requires Machine.'+key+'=true')
++                settings[key] = True
++            # A managed instance owns its endpoints and writable memory. In
++            # particular monitor port 0 disables global port-based cleanup.
++            settings.update(qmp_socket=str(self.socket), monitor_port=0, reset_memory_files=True)
++            settings['exit_timeout_ms'] = min(timeout_ms, 5000)
++            for index, bank in enumerate(data.get('Memory', {}).values()):
++                if isinstance(bank, dict) and bank.get('backend', 'file') == 'file':
++                    bank['memory_file'] = str(self.work / f'ram-{index}.bin')
++            config = self.work / 'guest.toml'
++            config.write_text('\n'.join(json.dumps(k)+' = '+_toml(v) for k,v in data.items())+'\n')
++            env = dict(os.environ)
++            # An inherited single-guest override must not merge fleet endpoints.
++            env.pop('FASTDYN_QMP_SOCKET', None)
++            env['FASTDYN_QEMU_MEMORY_DIR'] = str(self.work)
++            with (self.work/'launch.log').open('wb') as log:
++                self.process = subprocess.Popen(
++                    [sys.executable, '-m', 'fastdyn.tempo_guest', str(config), str(self.work)],
++                    cwd=base, env=env, stdin=subprocess.PIPE, stdout=log, stderr=log,
++                    start_new_session=True)
++            deadline = time.monotonic() + timeout_ms / 1000
++            while not self.socket.exists():
++                code = self.process.poll()
++                if code is not None:
++                    raise RuntimeError(f'guest exited during startup ({code}): '+self.diagnostic())
++                if time.monotonic() >= deadline:
++                    raise RuntimeError('guest startup timed out: '+self.diagnostic())
++                time.sleep(.01)
++        except BaseException:
++            self.close()
++            raise
++
++    def diagnostic(self):
++        path = self.work/'launch.log'
++        if not path.exists(): return ''
++        with path.open('rb') as stream:
++            stream.seek(0, 2)
++            stream.seek(max(0, stream.tell()-4096))
++            return stream.read().decode(errors='replace')
++
++    def close(self):
++        if self.closed: return
++        self.closed = True
++        try:
++            if self.process is not None:
++                # EOF also stops the guest if the owning controller dies.
++                try:
++                    self.process.stdin.write(b"stop\n")
++                    self.process.stdin.flush()
++                except (BrokenPipeError, OSError): pass
++                try: self.process.stdin.close()
++                except (BrokenPipeError, OSError): pass
++                try: self.process.wait(timeout=10)
++                except subprocess.TimeoutExpired:
++                    try: os.killpg(self.process.pid, signal.SIGKILL)
++                    except ProcessLookupError: pass
++                    self.process.wait(timeout=5)
++                # Remove any helpers surviving an abnormal launcher exit.
++                try: os.killpg(self.process.pid, signal.SIGKILL)
++                except ProcessLookupError: pass
++            if self.log_directory:
++                self.log_directory.mkdir(parents=True, exist_ok=True)
++                for name in ('launch.log', 'guest.toml', 'fastdyn_timing.jsonl'):
++                    if (self.work/name).exists():
++                        shutil.copyfile(self.work/name, self.log_directory/(self.work.name+'-'+name))
++        finally:
++            self.temporary.cleanup()
++
++
++def main():
++    from fastdyn import run_config
++    # Keep the controller lifetime pipe out of QEMU's stdin and descendants.
++    # Firmware serial input must never consume a supervisor shutdown command.
++    control_fd = os.dup(0)
++    os.set_inheritable(control_fd, False)
++    with open(os.devnull, "rb") as null: os.dup2(null.fileno(), 0)
++    parent_gone = threading.Event()
++    def parent_lifetime():
++        with os.fdopen(control_fd, "rb") as control:
++            command = control.read()
++        if command != b"stop\n": parent_gone.set()
++        # Interrupt the entire private group so run_config reaps QEMU normally.
++        os.killpg(os.getpgrp(), signal.SIGINT)
++    threading.Thread(target=parent_lifetime, daemon=True).start()
++    try:
++        run_config(sys.argv[1], work_dir=sys.argv[2], persist_work_dir=True, build_fmu=False)
++    except KeyboardInterrupt:
++        pass
++    finally:
++        if parent_gone.is_set():
++            shutil.rmtree(sys.argv[2], ignore_errors=True)
++
++
++if __name__ == '__main__': main()
+diff --git a/tests/unit/test_tempo_native.py b/tests/unit/test_tempo_native.py
+index 0539751..b3b7af3 100644
+--- a/tests/unit/test_tempo_native.py
++++ b/tests/unit/test_tempo_native.py
+@@ -8,6 +8,7 @@ from pathlib import Path
+ import shlex
+ import socket
+ import subprocess
++import sys
+ import threading
+ 
+ import pytest
+@@ -264,3 +265,88 @@ def test_native_statistics_abi_and_observation(native_library, tmp_path):
+     finally:
+         library.fastdyn_tempo_free(instance[0])
+         peer.close()
++
++
++@pytest.mark.parametrize('failure', [None, 'old', 'overshoot'])
++def test_owned_guest_configuration_lifetime(native_library, tmp_path, monkeypatch, failure):
++    from tempo.config import from_dict, ConfigError
++    from tempo.errors import TempoError
++    import fastdyn.tempo_guest
++    peers = []
++    class Guest:
++        def __init__(self, machine, base, timeout, logs, work_root=None):
++            case = machine['Machine'].get('test_case', 'normal')
++            self.peer = Peer(tmp_path / f'owned-{len(peers)}.sock', case)
++            self.socket = Path(self.peer.path)
++            self.closed = False
++            peers.append(self)
++        def close(self):
++            assert not self.closed
++            self.closed = True
++            self.peer.close()
++    monkeypatch.setattr(fastdyn.tempo_guest, 'ManagedGuest', Guest)
++    raw = {'runtime': {'end_time': '1ms', 'plugins': ['fastdyn.tempo']},
++           'regions': [{'execution': 'event'}],
++           'coordination': {'mode': 'conservative', 'window': '0.5ms'},
++           'participants': [dict(name=f'guest{i}', type='fastdyn', library=str(native_library),
++                                 launch={'machine': {'Machine': {'test_case': failure if i==1 and failure else 'normal'}}})
++                            for i in range(3)]}
++    with from_dict(raw) as sim:
++        if failure:
++            with pytest.raises((ConfigError, TempoError)): sim.run()
++        else:
++            sim.run()
++            assert sim.finished and sim.now == 1000000
++        assert peers and all(p.closed for p in peers)
++    assert all(p.closed for p in peers)
++
++
++def test_managed_guest_process_and_files(tmp_path, monkeypatch):
++    import fastdyn.tempo_guest as module
++    original = subprocess.Popen
++    processes = []
++    def start(command, **kwargs):
++        # Real owned process and Unix endpoint, independent of QEMU availability.
++        code = ('import socket,sys; s=socket.socket(socket.AF_UNIX); '
++                's.bind(sys.argv[1]); s.listen(); sys.stdin.buffer.read(); s.close()')
++        process = original([sys.executable, '-c', code, str(Path(command[-1])/'qmp.sock')], **kwargs)
++        processes.append(process)
++        return process
++    monkeypatch.setattr(module.subprocess, 'Popen', start)
++    guest = module.ManagedGuest({'Machine': {}}, tmp_path, 2000)
++    assert guest.socket.exists()
++    guest.close()
++    guest.close()
++    assert processes[0].poll() is not None and not guest.work.exists()
++
++
++def test_managed_startup_exit_is_reaped(tmp_path, monkeypatch):
++    import fastdyn.tempo_guest as module
++    original = subprocess.Popen
++    processes, directories = [], []
++    def start(command, **kwargs):
++        directories.append(Path(command[-1]))
++        process = original([sys.executable, '-c', 'raise SystemExit(17)'], **kwargs)
++        processes.append(process)
++        return process
++    monkeypatch.setattr(module.subprocess, 'Popen', start)
++    with pytest.raises(RuntimeError, match='startup.*17'):
++        module.ManagedGuest({'Machine': {}}, tmp_path, 2000)
++    assert all(p.poll() is not None for p in processes)
++    assert all(not p.exists() for p in directories)
++
++
++def test_managed_startup_timeout_cleans_session(tmp_path, monkeypatch):
++    import fastdyn.tempo_guest as module
++    original = subprocess.Popen
++    processes, directories = [], []
++    def start(command, **kwargs):
++        directories.append(Path(command[-1]))
++        process = original([sys.executable, '-c', 'import sys; sys.stdin.buffer.read()'], **kwargs)
++        processes.append(process)
++        return process
++    monkeypatch.setattr(module.subprocess, 'Popen', start)
++    with pytest.raises(RuntimeError, match='startup timed out'):
++        module.ManagedGuest({'Machine': {}}, tmp_path, 50)
++    assert all(p.poll() is not None for p in processes)
++    assert all(not p.exists() for p in directories)
+-- 
+2.43.0
+

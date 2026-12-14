@@ -47,3 +47,12 @@ commands. [Acceptance evidence](acceptance.md) maps the assignment IDs to tests.
 
 See [configuration](runtime_configuration.md), [ownership/API](runtime_api.md),
 [transport](../transport/README.md) and [measurements](benchmarks.md).
+
+## Managed fleet configuration
+
+The FastDyn-owned setup plugin can now launch/reap guests from the experiment,
+not only attach to prestarted sockets. A single-file 200-FMU/20-FastDyn example
+and live verifier are in `integrations/fastdyn/fleet/`. Repeated declarations are
+expanded before compilation. This extends setup/deployment ownership, not native
+adapter capabilities: FastDyn remains source-only/nonrestorable, and unsupported
+numerical/mixed/process boundaries in the table still fail validation.

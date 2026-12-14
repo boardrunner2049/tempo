@@ -1,8 +1,8 @@
 # FastDyn-owned native integration
 
-Apply the six numbered patches in `patches/` to FastDyn base
+Apply the seven numbered patches in `patches/` to FastDyn base
 `dd2205ca74d04f9de52aa25f97e23651fa279a24` with `git am`. They reproduce FastDyn
-branch `tempo-native-adapter`, commits `743b726`, `b7122d8`, `fd93393`, `7f6d240` `a6a21d6` and `759cdc4`. The adapter source
+branch `tempo-native-adapter`, commits `743b726`, `b7122d8`, `fd93393`, `7f6d240` `a6a21d6` `759cdc4` and `936621b`. The adapter source
 belongs to FastDyn; these are delivery patches, not a second adapter in Tempo.
 FastDyn's resulting `docs/TempoNative.md` supplies complete build, firmware,
 configuration-template, launch and test commands. Its optional Meson target
@@ -95,3 +95,15 @@ benchmark output. The deterministic peer verifies the exact traffic totals,
 and the optional CFFI getter checks version/size and nonmutating observation.
 All 19 native/plugin cases pass normally and with address/undefined sanitizers.
 The benchmark script retains run-only and whole-session counters separately.
+
+## Managed fleet setup
+
+The seventh patch adds guest ownership to the configuration plugin. A single
+experiment can instantiate FMUs and launch FastDyn guests from embedded machine
+settings, with automatic cleanup. See [the fleet example](fleet/README.md) and
+`fleet/fleet.toml`. Its live verification ran 200 native FMU instances and 20 real
+firmware guests through 2,640 grants, then checked QEMU/launcher reaping and
+private-file removal. An abrupt-controller-exit test checks EOF cleanup. The
+new downstream suite passes 25 native/plugin/lifecycle tests. Existing simulator
+capability limits remain explicit; this adds managed setup, not GPIO coupling
+or firmware snapshots.

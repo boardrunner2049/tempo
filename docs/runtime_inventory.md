@@ -1464,3 +1464,40 @@ cases and live firmware at all twelve exact deadlines through 6000000 ns.
 `validation/observability-with-adapters.txt` records actual reached times and
 native coordination counters. Both working repositories were clean before the
 final documentation/data commit; no external service publication was performed.
+
+## Managed fleet follow-up
+
+The user requested one top-level configuration to launch, execute and clean up a
+large FMU/FastDyn fleet without manual guest startup. Implemented bounded `count`
+expansion for participants/connections/events, shared FMI library discovery with
+independent FMU instances, and a setup-only native-instance shutdown hook.
+Completed or failed runs stop managed resources; partial runs retain them.
+Cleanup continues across instances after one cleanup error and covers interrupted
+or partially initialized runs.
+
+FastDyn `936621b` owns the managed launcher through its public `run_config` API.
+`launch.machine` embeds a machine in the experiment; `launch.configuration`
+references one. Every guest gets isolated QMP/RAM files and a process session.
+The parent lifetime pipe is separate from guest stdin and is not inherited by
+QEMU. EOF on abrupt controller exit triggers guest cleanup. No Python loop was
+added to simulator execution. Explicit socket attachment remains non-owning.
+The seventh downstream patch is exported in `integrations/fastdyn/patches/`.
+
+A conservative validation check formerly equated any declared input port with an
+unresolved producer channel, rejecting unconnected FMUs. It now requires the
+extra channel-bound capability only for actual incoming routes. Existing unsafe
+cycle/causality tests pass, and an independent FMU still discovers/reacts at its
+exact 0.3 s boundary without fabricated lookahead.
+
+Evidence: 54/54 normal Meson tests; 25 FastDyn native/plugin/lifecycle tests;
+200 FMUs with repeated sampled connections and exact hybrid boundaries; 11
+focused expansion/ownership tests. The live single-file fleet instantiated 200
+FMUs plus 20 real firmware guests, completed 2640 native advances/grants to 6 ms,
+and verified every guest's reached tag, QEMU and launcher reclamation, and
+private-file removal. A separate abrupt-controller-exit check passed. Captured
+results, rendered configuration, hashes and reproducible verifier scripts are in
+`integrations/fastdyn/fleet/`; validation logs are indexed in `validation/README.md`.
+The live scale run used independent participants and does not claim new FastDyn
+GPIO or restoration support. The coupled FMU test separately checks numerical
+wiring. Shared-host disk I/O throttling caused a diagnosed repeat-run timeout;
+the final verifier used the explicitly configurable `/dev/shm` scratch root.

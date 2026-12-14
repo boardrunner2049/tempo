@@ -1,0 +1,33 @@
+{
+  "participants": 220,
+  "managed_guests": 20,
+  "fmus": 200,
+  "reached_ns": 6000000,
+  "statistics": {
+    "events": 0,
+    "advances": 2640,
+    "grants": 2640,
+    "checkpoints": 0,
+    "restores": 0,
+    "releases": 0,
+    "diagnostic_dropped": 0,
+    "pending_peak": 0,
+    "state_bytes": 0,
+    "state_peak": 0,
+    "iterations": 0,
+    "retries": 0,
+    "accepted_steps": 0,
+    "rejected_steps": 0,
+    "rollbacks": 0,
+    "cancellations": 0,
+    "committed": 0,
+    "error_estimates": 0,
+    "error_rejections": 0,
+    "provisional_accepts": 0,
+    "activations": 0
+  },
+  "qemu_processes_reaped": true,
+  "launcher_processes_reaped": true,
+  "private_files_removed": true,
+  "elapsed_seconds": 5.574835749808699
+}

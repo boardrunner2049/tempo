@@ -1,0 +1,69 @@
+# Edit the installation/model paths below. No guest is started manually.
+[runtime]
+end_time = "6ms"
+plugins = ["fastdyn.tempo"]
+
+[[regions]]
+name = "fleet"
+execution = "event"
+
+[coordination]
+mode = "conservative"
+window = "0.5ms"
+
+[deployment]
+transport = "in_process"
+
+[trace]
+enabled = true
+capacity = 20000
+
+[[participants]]
+name = "plant{index}"
+count = 200
+type = "fmi3"
+directory = "/absolute/extracted-fmu"
+
+[[participants]]
+name = "guest{index}"
+count = 20
+type = "fastdyn"
+library = "/absolute/fastdyn-build/adapters/tempo/libfastdyn_tempo.so"
+resolution_ns = "32ns"
+timeout_ms = 60000
+
+[participants.launch]
+timeout_ms = 60000
+log_directory = "fleet-logs"
+# Optional existing scratch directory; size it for all guests' RAM.
+# work_root = "/dev/shm"
+
+[participants.launch.machine.Machine]
+platform = "generic-cortexm"
+qemu_path = "/absolute/patched-qemu/build/qemu-system-arm"
+stop_on_start = true
+exact_budget_stop = true
+icount = { shift = 5, sleep = false, align = false }
+display = "none"
+monitor_port = 0
+log_options = "none"
+semihosting = true
+semihosting_config = "enable=on,target=native"
+
+[participants.launch.machine.Device.Models]
+
+[participants.launch.machine.Memory.main]
+id = "ram0"
+base_address = "0x20000000"
+memory_size = "8M"
+memory_type = "SRAM"
+backend = "file"
+share = true
+
+[[participants.launch.machine.CPU.cpu0]]
+arch = "arm"
+machine = "cortexm"
+cpu = "cortex-m3"
+binary = "/absolute/FastDyn/tests/binaries/world_rlc_gpio/world_rlc_gpio.elf"
+plugin_library = "/absolute/fastdyn-build/libfastdyn.so"
+init_nsvtor = "0x08000000"

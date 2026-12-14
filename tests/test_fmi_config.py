@@ -81,3 +81,29 @@ def test_nested_fmi_relative_path_uses_root_configuration(fmus, tmp_path):
     with from_dict(raw, source=str(tmp_path / "experiment.toml")) as sim:
         sim.run()
         assert sim.output("nested") == pytest.approx(.7)
+
+
+def test_two_hundred_fmu_instances_from_one_declaration(fmus):
+    raw = configured(fmus / 'normal')
+    raw['regions'][0]['step'] = '0.1s'
+    raw['participants'][0].update(name='plant{index}', count=200, checkpoint_budget=4096)
+    raw['connections'] = [dict(count=200, **{'from': 'plant{index}.x', 'to': 'plant{index}.u'},
+                               kind='sampled', sampling='constant', delay='0ns')]
+    with from_dict(raw) as sim:
+        sim.run()
+        assert len(sim.ids) == 200
+        assert sim.now == 1000000000
+        # Seven explicit held-input steps after the exact 0.3 s mode boundary.
+        assert all(sim.output('plant'+str(i), 'x') == pytest.approx(1.1**7-1) for i in range(200))
+        assert len(sim.committed_events) == 200
+
+
+def test_unconnected_fmu_ports_do_not_require_a_fictitious_producer_bound(fmus):
+    raw = configured(fmus / 'normal', replay_safe=False)
+    raw['regions'] = [{'execution': 'event'}]
+    raw['coordination'] = {'mode': 'conservative', 'window': '1s'}
+    with from_dict(raw) as sim:
+        sim.run()
+        assert sim.output('plant', 'x') == pytest.approx(.7)
+        assert sim.now == 1000000000
+        assert sim.committed_events[0]['receive'][0] == 300000000

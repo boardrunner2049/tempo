@@ -26,10 +26,20 @@ static int validate(tempo_runtime_t *r, const void *opaque)
         tempo_runtime_capabilities(r, i, &caps);
         uint64_t f = caps.features;
         const char *missing = NULL;
+        bool incoming = false;
+        for (uint32_t route_id = 0; route_id < tempo_plan_n_routes(plan); route_id++) {
+            tempo_route_t route;
+            tempo_plan_route(plan, route_id, &route);
+            if (route.dst_participant == i) { incoming = true; break; }
+        }
+        /* Unconnected declared ports are not unresolved producer channels.
+         * Initial ingress is already queued; private early boundaries are
+         * registered before the next grant. Do not demand a channel promise
+         * merely because an adapter exposes unused inputs. */
         if ((f & TEMPO_FEATURE_VARIABLE_STEP) || caps.fixed_step) {
             if (!(f & TEMPO_FEATURE_VARIABLE_STEP)) missing = "VARIABLE_STEP (fixed interval adapters require another compatible region)";
             else if (!(f & TEMPO_FEATURE_PRE_EVENT)) missing = "PRE_EVENT for exact and half-open end boundaries";
-            else if (tempo_plan_n_inputs(plan, i)) {
+            else if (incoming) {
                 if (!(f & TEMPO_FEATURE_EVENT)) missing = "EVENT reaction";
                 else if (!(f & (TEMPO_FEATURE_OUTPUT_BOUND | TEMPO_FEATURE_REGISTERED_WORK)))
                     missing = "OUTPUT_BOUND or REGISTERED_WORK to close input boundaries; opaque zero-lookahead cycles need restoration";

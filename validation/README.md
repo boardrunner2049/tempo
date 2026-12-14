@@ -52,3 +52,16 @@ multi-host evidence.
   Tempo tests, 19/19 FastDyn native protocol/plugin cases and live repository
   firmware reaching twelve exact deadlines through 6000000 ns. The native probe
   reports 72 run commands and 96 decoded incoming frames.
+
+## Managed fleet follow-up
+
+- `managed-fleet-acceptance.txt`: 54/54 normal Meson tests after the conservative
+  unconnected-port correction and managed configuration changes.
+- `managed-fleet-fmi-tests.txt`: 18 focused FMI/fleet cases, including 200 FMUs
+  with sampled connections and exact hybrid mode boundaries.
+- `managed-fleet-lifecycle-tests.txt`: 11 focused declaration/ownership tests,
+  including the subsequently added interruption-during-setup case.
+- `../integrations/fastdyn/fleet/evidence/`: 25 downstream adapter/setup tests,
+  actual 200-FMU/20-guest scale result, rendered input, input/library hashes and
+  abrupt-controller-exit check. The live verifier asserts actual guest reached
+  tags, disappearance of QEMU PIDs, launcher exit and removal of private files.

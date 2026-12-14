@@ -354,3 +354,11 @@ and scope replay. It resumes continuous evolution to `x=0.7` at 1 s. The public
 operations are used by the [hybrid composite adapter](composition.md#hybrid-child-directors).
 Its hierarchy tests additionally exercise transparent boundary routing and
 transactional trial exports across directors.
+
+Python native factories may return `NativeInstance(shutdown=...)` for setup-owned
+resources such as guest processes. This callback is invoked once after final run
+completion/failure, or during close/partial setup cleanup; partial runs keep the
+resources. It must finish cleanup within a bounded time. Native participant state
+still belongs exclusively to the C runtime after bind, and `release` owns it
+before bind. Shutdown does not run per event/step and must not implement simulator
+execution. Cleanup attempts continue for other instances if one hook fails.

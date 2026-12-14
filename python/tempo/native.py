@@ -38,19 +38,34 @@ class NativeInstance:
 
     release is called only on pre-bind failure. error is optional post-failure
     inspection. keepalive retains loaded libraries/configuration through native
-    destruction. Neither function runs per event or communication step.
+    destruction. shutdown releases setup-owned resources once after final
+    completion/failure or close, including bound instances. Partial runs retain
+    them. No lifecycle callback runs per event or communication step.
     """
     adapter: object
     state: object
     release: Callable[[], None]
     error: Callable[[], str] = lambda: ""
     keepalive: object = None
+    shutdown: Callable[[], None] = lambda: None
     bound: bool = field(default=False, init=False)
+    _stopped: bool = field(default=False, init=False)
+
+    def stop(self):
+        """Release setup-owned processes after the last native callback, once."""
+        if not self._stopped:
+            self._stopped = True
+            self.shutdown()
 
     def close(self):
         if not self.bound:
             self.bound = True
-            self.release()
+            try:
+                self.release()
+            finally:
+                self.stop()
+        else:
+            self.stop()
 
 
 @dataclass(frozen=True)
