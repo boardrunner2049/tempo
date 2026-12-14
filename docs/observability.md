@@ -258,3 +258,24 @@ checks that the original delayed input's message ID and producer coverage appear
 in grant justification. Python tests compare traced/untraced committed results,
 check route and semantic identity maps, verify reset epochs, and inspect nested
 local directors with inherited and exhausted child diagnostic buffers.
+
+## Transport and failed-run exports
+
+The authoritative process bridge has a bounded, public envelope-observation
+buffer. V2 JSON stores it under `transport`, separately from region records and
+committed model events. It retains original producer epoch/sequence/coverage,
+source/destination/origin endpoints, wire request and correlated runtime request,
+and payload length. SEND is queue admission and RECEIVE is decoding before
+validation, not proof of delivery or permission to advance. Pointer-free record
+layout, lifetime and overflow semantics are documented in `tempo/process.h` and
+[the transport contract](../transport/README.md#bounded-authoritative-transport-diagnostics).
+No transport observation is used for simulation ordering.
+
+`tempo-run --trace FILE` now writes available diagnostics even when native
+execution fails. The V2 JSON includes the failure text; rejected trials and
+prior committed results remain distinct. Exit status remains nonzero and no
+successful-completion message is printed. Setup errors occurring before a
+runtime exists still produce the configuration diagnostic rather than a fake
+execution trace. The native numerical nonconvergence CLI regression checks
+that the failed trial has no committed effects and its reject/failure records
+survive export.

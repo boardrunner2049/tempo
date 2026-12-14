@@ -1413,3 +1413,16 @@ Python configuration/process/FMI/factory cases, all passing. Semantic trace and
 numerical results remain unchanged with tracing, reset and child buffer overflow.
 The continuation audit is still checking remaining explicit trace requirements;
 this evidence is not a renewed assignment-wide completion claim.
+
+The transport part of Section 16.1 also needed a direct observation path, not
+just envelope codecs and counters. The process bridge now records bounded,
+pointer-free versioned envelope metadata before validation/after send admission,
+including producer epoch/sequence/coverage and wire/runtime request correlation.
+Its capacity follows the runtime trace setting and is zero-allocation when off;
+its separate saturating drop count is exported without affecting simulation.
+CFFI fields, Python direction enums and compiled layout checks were updated.
+Root/two-child/two-worker tests validate every observed prefix and grant/result
+correlation, then exhaust a two-slot buffer while retaining the same committed
+result. Failure/ownership paths passed the native process sanitizer test and 41
+Python runtime/process sanitizer cases. The CLI now saves requested failed-run
+traces, with nonconvergence/reject/failure evidence and no false success status.

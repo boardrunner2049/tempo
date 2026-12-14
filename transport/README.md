@@ -519,3 +519,31 @@ deterministic broker delays. A worker exiting in an advance fails the authority;
 every child is reaped. Only loopback TCP on one Linux host has been tested.
 
 The [V2 TOML/CLI deployment](../docs/runtime_configuration.md) now launches/reaps configured reference workers and independent broker trees (`examples/runtime/process.toml`). Native blocking session/broker entry points execute all protocol loops; Python only provisions local processes. Automatic cross-host provisioning and two-host measurements are unavailable. This evidence does not enable distributed numerical iteration or distributed Time Warp.
+
+### Bounded authoritative transport diagnostics
+
+`tempo_process_observations` borrows versioned `tempo_process_observation_t`
+records until coordinator destruction. The buffer capacity follows the runtime's
+configured diagnostic capacity; zero allocates no buffer. Each record preserves
+source/destination/origin endpoint IDs, epoch, original stream sequence and
+covered sequence, wire request ID, payload length and mapped local participant.
+An active advance also records its runtime request ID, which is distinct from
+the worker's request ID. This correlation allows a grant/reached observation to
+be checked against its actual transport exchange.
+
+SEND means the frame was accepted into the ordered output queue, not that a
+worker acknowledged it. RECEIVE means a complete frame was decoded before
+semantic validation; it does not endorse stale epochs, duplicates or invalid
+operations. Malformed byte frames that cannot be decoded still produce the
+ordinary named wire failure. Records retain no pointers or payload buffers.
+The transport diagnostic buffer has its own saturating drop count; losing an
+observation never loses a simulation message, alters a watermark or grants time.
+The public accessor is read-only and performs no I/O.
+
+V2 JSON's `transport` section includes these records, the worker/endpoint map,
+broker topology and drop count. Region/runtime diagnostics remain separate,
+and the total exported diagnostic loss includes both buffers. Configuration
+tests use a root plus two child brokers and two native workers, compare every
+observed worker sequence/coverage prefix, correlate wire grants and reached
+reports with runtime grants, and repeat with only two diagnostic slots. Both
+runs match the local committed trace and reach x=0.7.

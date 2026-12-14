@@ -1,0 +1,8 @@
+ninja: Entering directory `/tmp/tempo-v2-asan'
+ninja: no work to do.
+1/1 tempo:process OK              12.72s
+
+Ok:                1   
+Fail:              0   
+
+Full log written to /tmp/tempo-v2-asan/meson-logs/testlog.txt

@@ -573,7 +573,10 @@ class RuntimeSimulation:
             for name, child in sim._children.items():
                 collect(child, scope+[name])
         collect(self, [])
-        return RuntimeTrace(diagnostics, self.committed_events, dropped, regions) if enabled else None
+        transport = self._deployment.trace() if self._deployment else None
+        if transport: dropped += transport["diagnostic_dropped"]
+        return RuntimeTrace(diagnostics, self.committed_events, dropped, regions, transport,
+                            ffi.string(lib.tempo_runtime_error(self._runtime)).decode() or None) if enabled else None
 
     @property
     def committed_events(self):
@@ -625,15 +628,17 @@ class RuntimeSimulation:
 
 class RuntimeTrace:
     """Copied V2 diagnostics plus committed semantic records, exported as JSON."""
-    def __init__(self, diagnostics, committed, dropped, regions=None):
+    def __init__(self, diagnostics, committed, dropped, regions=None, transport=None, failure=None):
         self.records, self.committed, self.dropped = diagnostics, committed, dropped
         self.regions = regions or []
+        self.transport = transport
+        self.failure = failure
     def __len__(self): return len(self.records)
     def dump(self, limit=50): return json.dumps(self.records[:limit], indent=2)
     def save(self, path):
         Path(path).write_text(json.dumps(dict(schema="tempo-runtime-v2", interval="half_open",
-            diagnostic_dropped=self.dropped, diagnostics=self.records, regions=self.regions,
-            committed_events=self.committed), indent=2)+"\n")
+            diagnostic_dropped=self.dropped, diagnostics=self.records, regions=self.regions, transport=self.transport,
+            committed_events=self.committed, failure=self.failure), indent=2)+"\n")
 
 
 def _payload_value(value):

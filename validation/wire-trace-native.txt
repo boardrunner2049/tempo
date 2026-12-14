@@ -1,0 +1,9 @@
+ninja: Entering directory `/data/tempo/build'
+ninja: no work to do.
+1/2 tempo:worker_session OK               0.24s
+2/2 tempo:process        OK              12.66s
+
+Ok:                2   
+Fail:              0   
+
+Full log written to /data/tempo/build/meson-logs/testlog.txt

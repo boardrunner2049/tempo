@@ -167,6 +167,14 @@ class ProcessDeployment:
         result = lib.tempo_process_bind(self.process)
         if result < 0: raise TempoError(ffi.string(lib.tempo_process_error(self.process)).decode()+"; "+self.errors(), result)
 
+    def trace(self):
+        count, dropped = ffi.new("size_t *"), ffi.new("uint64_t *")
+        records = lib.tempo_process_observations(self.process, count, dropped)
+        fields = [name for name, _ in ffi.typeof("tempo_process_observation_t").fields if name != "_reserved"]
+        return dict(authority=0, workers={name: pid+1 for name, pid in self.simulation.ids.items()},
+                    topology=self.topology, diagnostic_dropped=int(dropped[0]),
+                    records=[{name: int(getattr(record, name)) for name in fields} for record in records[0:count[0]]])
+
     def errors(self):
         return "; ".join(f"endpoint {ident}: {Path(log.name).read_text()[-2000:].strip()}"
                          for ident, log in self.logs.items() if Path(log.name).stat().st_size)

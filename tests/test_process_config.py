@@ -119,3 +119,52 @@ def test_native_broker_idle_watchdog():
         lib.tempo_broker_free(broker)
         left.close()
         right.close()
+
+
+@pytest.mark.parametrize("capacity", [2048, 2])
+def test_process_trace_preserves_origin_coverage_and_grant_correlation(capacity, tmp_path):
+    import json
+    from tempo._ffi import lib
+    raw = event_run()
+    raw["runtime"]["end_time"] = "1s"
+    raw["participants"][1]["type"] = "integrator"
+    raw["events"] = [{"to": "A.command", "time": "0.3s", "value": 1}]
+    raw["connections"][0]["delay"] = 0
+    raw["coordination"]["window"] = "0.5s"
+    with from_dict(raw) as local:
+        local.run()
+        expected = local.committed_events
+    raw["deployment"] = deployment(True) | {"epoch": 7654321}
+    raw["trace"] = {"enabled": True, "capacity": capacity}
+    with from_dict(raw) as sim:
+        sim.run()
+        assert sim.output("B") == pytest.approx(.7)
+        assert sim.committed_events == expected
+        trace = sim.trace
+        transport = trace.transport
+        records = transport["records"]
+        assert transport["workers"] == {"A": 1, "B": 2}
+        assert records and all(r["epoch"] == 7654321 and r["abi_version"] == 2 for r in records)
+        assert transport == sim.trace.transport  # observation does not pump or consume
+        assert trace.dropped == sum(r["diagnostic_dropped"] for r in trace.regions)+transport["diagnostic_dropped"]
+        if capacity == 2:
+            assert len(records) == 2 and transport["diagnostic_dropped"] > 0
+        else:
+            assert transport["diagnostic_dropped"] == 0
+            for origin in (1, 2):
+                incoming = [r for r in records if r["direction"] == lib.TEMPO_PROCESS_RECEIVE and r["origin"] == origin]
+                assert [r["sequence"] for r in incoming] == list(range(1, len(incoming)+1))
+                assert all(r["covered_sequence"] == r["sequence"]-1 for r in incoming)
+                assert all(r["source"] == origin and r["destination"] == 0 for r in incoming)
+            grants = [r for r in records if r["type"] == lib.TEMPO_WIRE_TIME_GRANT]
+            assert grants
+            for grant in grants:
+                assert grant["direction"] == lib.TEMPO_PROCESS_SEND
+                assert any(o["kind"] == lib.TEMPO_OBS_GRANT and o["participant"] == grant["participant"]
+                           and o["instance"] == grant["runtime_request_id"] for o in trace.records)
+                reached = [r for r in records if r["type"] == lib.TEMPO_WIRE_REACHED
+                           and r["origin"] == grant["destination"] and r["request_id"] == grant["request_id"]]
+                assert len(reached) == 1
+                assert reached[0]["runtime_request_id"] == grant["runtime_request_id"]
+        trace.save(tmp_path/"process.json")
+        assert json.loads((tmp_path/"process.json").read_text())["transport"] == transport

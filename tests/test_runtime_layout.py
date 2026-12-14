@@ -13,7 +13,7 @@ STRUCTS = [
     "tempo_model_result_t",
     "tempo_timewarp_config_t", "tempo_timewarp_delay_t", "tempo_timewarp_stats_t",
     "tempo_speculation_config_t",
-    "tempo_process_config_t",
+    "tempo_process_config_t", "tempo_process_observation_t",
     "tempo_worker_session_config_t",
     "tempo_worker_config_t", "tempo_worker_effect_t",
     "tempo_request_ledger_config_t",
@@ -143,3 +143,9 @@ def test_model_result_enums():
     assert ModelResultKind.FINISHED == lib.TEMPO_MODEL_FINISHED
     for kind in ObservationKind:
         assert kind == getattr(lib, "TEMPO_OBS_" + kind.name)
+
+
+def test_process_trace_direction_enums():
+    from tempo.types import ProcessTraceDirection
+    for value in ProcessTraceDirection:
+        assert value == getattr(lib, "TEMPO_PROCESS_"+value.name)

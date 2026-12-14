@@ -32,9 +32,28 @@ struct tempo_process {
     uint32_t count;
     uint64_t sequence;
     bool binding,closed;
+    tempo_process_observation_t *observations;
+    uint32_t observation_capacity,n_observations;
+    uint64_t observations_dropped;
     int failure;
     char error[768];
 };
+static void observe(tempo_process_t *c,const remote *w,const tempo_wire_message_t *m,
+                    tempo_process_trace_direction_t direction)
+{
+    if(!c->observation_capacity) return;
+    if(c->n_observations==c->observation_capacity) {
+        if(c->observations_dropped!=UINT64_MAX) c->observations_dropped++;
+        return;
+    }
+    tempo_process_observation_t *o=&c->observations[c->n_observations++];
+    *o=(tempo_process_observation_t){TEMPO_V2_INIT(tempo_process_observation_t),
+        .direction=direction,.type=m->type,.source=m->source,.destination=m->destination,
+        .origin=m->origin,.participant=w?w->participant:TEMPO_ID_ANY,.payload_size=m->payload_size,
+        .epoch=m->epoch,.sequence=m->sequence,.covered_sequence=m->covered_sequence,.request_id=m->request_id,
+        .runtime_request_id=w && w->operation==OP_ADVANCE && m->type!=TEMPO_WIRE_TIME_REQUEST &&
+            m->request_id==w->operation_id?w->local_request:0};
+}
 static uint64_t millis(void)
 { struct timespec t; clock_gettime(CLOCK_MONOTONIC,&t); return (uint64_t)t.tv_sec*1000+(uint64_t)t.tv_nsec/1000000; }
 static int fail(tempo_process_t *c,remote *w,int code,const char *message)
@@ -104,8 +123,9 @@ static int publish(tempo_process_t *c,remote *w,const tempo_wire_frame_t *f)
 static int received(tempo_process_t *c,tempo_wire_frame_t *frame)
 {
     const tempo_wire_message_t *m=tempo_wire_message(frame);
-    if (m->epoch<c->cfg.epoch) return TEMPO_OK;
     remote *w=find(c,m->origin);
+    observe(c,w,m,TEMPO_PROCESS_RECEIVE);
+    if (m->epoch<c->cfg.epoch) return TEMPO_OK;
     if(!w) return fail(c,NULL,TEMPO_ERR_STATE,"frame has an unmapped worker origin");
     int rc=tempo_request_ledger_probe(w->ledger,frame);
     if(rc==TEMPO_COORD_DUPLICATE || rc==TEMPO_COORD_STALE) return TEMPO_OK;
@@ -228,8 +248,11 @@ static tempo_wire_message_t envelope(tempo_process_t *c,uint32_t endpoint,tempo_
 }
 static int send(tempo_process_t *c,remote *w,tempo_wire_frame_t *frame)
 {
+    tempo_wire_message_t message={0};
+    if(c->observation_capacity) message=*tempo_wire_message(frame);
     int rc=tempo_wire_send(c->peer,frame);
     if(rc<0) { tempo_wire_frame_free(frame); return fail(c,w,rc,"authority command exceeds stream queue or transport failed"); }
+    observe(c,w,&message,TEMPO_PROCESS_SEND);
     c->sequence++; return TEMPO_OK;
 }
 static int raw(tempo_process_t *c,remote *w,uint32_t endpoint,tempo_wire_type_t type,uint64_t id,const uint8_t *bytes,uint32_t size)
@@ -293,14 +316,18 @@ tempo_process_t *tempo_process_new(tempo_runtime_t *runtime,tempo_wire_peer_t *p
         !cfg->max_effects || cfg->max_effects>1048576 || !cfg->receive_window || cfg->receive_window>1048576 || !cfg->max_receipts || cfg->max_receipts>1048576 || !cfg->io_budget || !cfg->timeout_ms || cfg->max_receipt_bytes<64) return NULL;
     tempo_process_t *c=calloc(1,sizeof(*c)); if(!c) return NULL;
     c->workers=calloc(cfg->max_workers,sizeof(*c->workers)); if(!c->workers) { free(c); return NULL; }
-    if(tempo_runtime_set_epoch(runtime,cfg->epoch)<0) { free(c->workers); free(c); return NULL; }
+    c->observation_capacity=tempo_runtime_configuration(runtime).diagnostic_capacity;
+    if(c->observation_capacity) c->observations=calloc(c->observation_capacity,sizeof(*c->observations));
+    if((c->observation_capacity && !c->observations) || tempo_runtime_set_epoch(runtime,cfg->epoch)<0) {
+        free(c->observations); free(c->workers); free(c); return NULL;
+    }
     c->runtime=runtime; c->peer=peer; c->cfg=*cfg; return c;
 }
 void tempo_process_free(tempo_process_t *c)
 {
     if(!c) return;
     for(uint32_t i=0;i<c->count;i++) { tempo_request_ledger_free(c->workers[i].ledger); free(c->workers[i].values_seen); }
-    tempo_wire_peer_free(c->peer); free(c->workers); free(c);
+    tempo_wire_peer_free(c->peer); free(c->observations); free(c->workers); free(c);
 }
 int tempo_process_add_worker(tempo_process_t *c,uint32_t participant,uint32_t endpoint)
 {
@@ -371,3 +398,9 @@ int tempo_process_close(tempo_process_t *c,const uint32_t *brokers,uint32_t coun
     c->closed=true; return TEMPO_OK;
 }
 const char *tempo_process_error(const tempo_process_t *c) { return c?c->error:"invalid process coordinator"; }
+const tempo_process_observation_t *tempo_process_observations(const tempo_process_t *c,size_t *count,uint64_t *dropped)
+{
+    if(count) *count=c?c->n_observations:0;
+    if(dropped) *dropped=c?c->observations_dropped:0;
+    return c?c->observations:NULL;
+}

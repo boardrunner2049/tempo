@@ -708,6 +708,17 @@ typedef struct tempo_process_config {
     uint64_t epoch,max_receipt_bytes;
 } tempo_process_config_t;
 typedef struct tempo_process tempo_process_t;
+typedef enum tempo_process_trace_direction {
+    TEMPO_PROCESS_RECEIVE=1, TEMPO_PROCESS_SEND=2
+} tempo_process_trace_direction_t;
+
+typedef struct tempo_process_observation {
+    uint32_t abi_version,struct_size;
+    tempo_process_trace_direction_t direction;
+    tempo_wire_type_t type;
+    uint32_t source,destination,origin,participant,payload_size,_reserved;
+    uint64_t epoch,sequence,covered_sequence,request_id,runtime_request_id;
+} tempo_process_observation_t;
 tempo_process_t *tempo_process_new(tempo_runtime_t *,tempo_wire_peer_t *,const tempo_process_config_t *);
 void tempo_process_free(tempo_process_t *);
 int tempo_process_add_worker(tempo_process_t *,uint32_t participant,uint32_t endpoint);
@@ -716,6 +727,9 @@ int tempo_process_bind(tempo_process_t *);
 
 int tempo_process_close(tempo_process_t *,const uint32_t *brokers,uint32_t count);
 const char *tempo_process_error(const tempo_process_t *);
+
+const tempo_process_observation_t *tempo_process_observations(
+    const tempo_process_t *,size_t *count,uint64_t *dropped);
 
 typedef struct tempo_fmi tempo_fmi_t;
 typedef struct tempo_fmi_config {

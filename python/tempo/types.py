@@ -269,3 +269,8 @@ class ObservationKind(IntEnum):
     GRANT_ACTIVITY = 25
     GRANT_LIMIT = 26
     STOP = 27
+
+
+class ProcessTraceDirection(IntEnum):
+    RECEIVE = 1
+    SEND = 2

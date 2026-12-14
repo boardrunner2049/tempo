@@ -53,6 +53,28 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _write_trace(sim, args):
+    trace = sim.trace
+    if trace is not None:
+        if trace.dropped:
+            print(
+                f"\nwarning: the trace dropped {trace.dropped} record(s); "
+                "raise [trace].capacity",
+                file=sys.stderr,
+            )
+        if args.dump_trace:
+            print(f"\ntrace ({len(trace)} records):")
+            print(trace.dump(limit=args.dump_trace))
+        if args.trace:
+            trace.save(args.trace)
+            print(f"\nwrote {len(trace)} records to {args.trace}")
+    elif args.trace or args.dump_trace:
+        print(
+            "tempo-run: no trace was recorded; enable [trace] in the config",
+            file=sys.stderr,
+        )
+
+
 def main(argv: "list[str] | None" = None) -> int:
     args = _build_parser().parse_args(argv)
 
@@ -85,6 +107,11 @@ def main(argv: "list[str] | None" = None) -> int:
             sim.run(args.until)
         except TempoError as exc:
             print(f"tempo-run: {exc}", file=sys.stderr)
+            if args.trace or args.dump_trace:
+                try:
+                    _write_trace(sim, args)
+                except (OSError, TempoError) as trace_error:
+                    print(f"tempo-run: could not write failure diagnostics: {trace_error}", file=sys.stderr)
             return 1
 
         print(
@@ -97,25 +124,7 @@ def main(argv: "list[str] | None" = None) -> int:
             for key, value in sim.stats.items():
                 print(f"  {key:<18} {value}")
 
-        trace = sim.trace
-        if trace is not None:
-            if trace.dropped:
-                print(
-                    f"\nwarning: the trace dropped {trace.dropped} record(s); "
-                    "raise [trace].capacity",
-                    file=sys.stderr,
-                )
-            if args.dump_trace:
-                print(f"\ntrace ({len(trace)} records):")
-                print(trace.dump(limit=args.dump_trace))
-            if args.trace:
-                trace.save(args.trace)
-                print(f"\nwrote {len(trace)} records to {args.trace}")
-        elif args.trace or args.dump_trace:
-            print(
-                "tempo-run: no trace was recorded; enable [trace] in the config",
-                file=sys.stderr,
-            )
+        _write_trace(sim, args)
     return 0
 
 

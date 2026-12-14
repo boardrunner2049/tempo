@@ -335,3 +335,20 @@ def test_nested_trace_preserves_director_context(child_capacity):
                    for r in trace.records if r["scope"] == ["group"])
         sim.reset().run()
         assert sim.output("group", "B") == 2.625
+
+
+def test_cli_preserves_failed_trial_diagnostics(tmp_path):
+    import json
+    root = Path(__file__).resolve().parents[1]
+    config, trace = tmp_path/"nonconvergent.toml", tmp_path/"failed.json"
+    config.write_text((root/"examples/runtime/numerical.toml").read_text().replace("max_iterations = 100", "max_iterations = 1"))
+    result = subprocess.run([sys.executable, "-m", "tempo.cli", str(config), "--trace", str(trace)],
+                            capture_output=True, text=True)
+    assert result.returncode == 1
+    assert "nonconvergence" in result.stderr
+    assert "finished at" not in result.stdout
+    data = json.loads(trace.read_text())
+    assert "nonconvergence" in data["failure"]
+    assert data["committed_events"] == []
+    assert any(r["kind_name"] == "reject" for r in data["diagnostics"])
+    assert any(r["kind_name"] == "failure" for r in data["diagnostics"])
