@@ -76,7 +76,6 @@ TEMPO_API int tempo_runtime_bind_sample(tempo_runtime_t *,uint32_t participant,
  * space; key collisions are errors, not network-arrival tie breaks. */
 TEMPO_API int tempo_runtime_receive(tempo_runtime_t *,uint64_t receiver_epoch,
                                    uint32_t participant,uint32_t input,const tempo_message_t *);
-TEMPO_API uint64_t tempo_runtime_epoch(const tempo_runtime_t *);
 TEMPO_API bool tempo_runtime_pending_ingress(const tempo_runtime_t *);
 #ifdef __cplusplus
 }

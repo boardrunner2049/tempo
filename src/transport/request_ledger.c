@@ -84,6 +84,21 @@ static int registered(tempo_request_ledger_t *l,receipt *r)
     if (rc!=TEMPO_OK) return fail(l,rc<0?rc:TEMPO_ERR_STATE,"receipt registration sequence mismatch");
     r->registered=true; return TEMPO_OK;
 }
+int tempo_request_ledger_probe(tempo_request_ledger_t *l,const tempo_wire_frame_t *frame)
+{
+    const tempo_wire_message_t *m=tempo_wire_message(frame); if (!m) return TEMPO_ERR_INVALID_ARG;
+    receipt *r; return inspect(l,frame,m->type,&r);
+}
+int tempo_request_ledger_account(tempo_request_ledger_t *l,const tempo_wire_frame_t *frame)
+{
+    const tempo_wire_message_t *m=tempo_wire_message(frame); if (!m) return TEMPO_ERR_INVALID_ARG;
+    receipt *r; int rc=inspect(l,frame,m->type,&r); if (rc!=TEMPO_OK) return rc;
+    if (m->type==TEMPO_WIRE_TIME_REQUEST || m->type==TEMPO_WIRE_REACHED ||
+        ((m->type==TEMPO_WIRE_EVENT || m->type==TEMPO_WIRE_OUTPUT_BATCH) && l->authorized && !l->accepted))
+        return fail(l,TEMPO_ERR_STATE,"advance traffic requires dedicated ledger validation");
+    if (!r && (rc=retain(l,frame,&r))<0) return rc;
+    return registered(l,r);
+}
 int tempo_request_ledger_request(tempo_request_ledger_t *l,const tempo_wire_frame_t *frame)
 {
     receipt *r; int rc=inspect(l,frame,TEMPO_WIRE_TIME_REQUEST,&r); if (rc!=TEMPO_OK) return rc;

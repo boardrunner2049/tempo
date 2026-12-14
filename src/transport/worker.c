@@ -265,3 +265,14 @@ const char *tempo_worker_error(const tempo_worker_t *w) { return w?w->error:"inv
 const tempo_plan_t *tempo_worker_plan(const tempo_worker_t *w) { return w?w->plan:NULL; }
 tempo_worker_config_t tempo_worker_configuration(const tempo_worker_t *w)
 { return w?w->cfg:(tempo_worker_config_t){0}; }
+
+int tempo_worker_value(const tempo_worker_t *w,uint32_t output,tempo_payload_t *out)
+{
+    if (!w || !out || output>=w->ctx.n_outputs) return TEMPO_ERR_INVALID_ARG;
+    memset(out,0,sizeof(*out)); if (w->failure) return w->failure;
+    if (!w->started || w->active) return TEMPO_ERR_STATE;
+    const tempo_slot_t *s=&w->outputs[output]; out->type=w->out_desc[output].type;
+    memcpy(&out->scalar,&s->scalar,sizeof(out->scalar));
+    if (out->type==TEMPO_TYPE_BYTES) { out->size=s->len; out->bytes=s->len?s->bytes:NULL; }
+    return TEMPO_OK;
+}

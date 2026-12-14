@@ -389,3 +389,13 @@ bool tempo_runtime_at_limit(const tempo_runtime_t *r)
     }
     return true;
 }
+
+int tempo_runtime_set_epoch(tempo_runtime_t *r,uint64_t epoch)
+{
+    if (!r || !epoch) return TEMPO_ERR_INVALID_ARG;
+    if (r->failure) return r->failure;
+    if (epoch==r->epoch) return TEMPO_OK;
+    if (r->started || r->initializing || r->in_callback || r->coordinated || r->queue.n || r->n_seeds || r->n_effects)
+        return TEMPO_ERR_STATE;
+    r->epoch=epoch; return TEMPO_OK;
+}

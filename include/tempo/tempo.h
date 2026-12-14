@@ -13,6 +13,7 @@
 #include "tempo/worker.h"
 #include "tempo/worker_wire.h"
 #include "tempo/worker_session.h"
+#include "tempo/process.h"
 #include "tempo/wire_records.h"
 #include "tempo/broker.h"
 #include "tempo/request_ledger.h"

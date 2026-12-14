@@ -887,3 +887,61 @@ output codec, request ledger and broker suites pass in the ASan/UBSan build.
 After making diagnostic truncation explicit, the session test passes again in
 both builds (0.23/0.25 s). Generated CFFI and whitespace checks pass; a post-run
 process inventory finds no remaining worker-session or broker test processes.
+
+### M5 increment: authoritative native process coordination
+
+Inspected clean `6758ac31f1b0f506431f4747bf93f25e37cf4dda` before this increment.
+The existing worker/session tests passed before adding the public process bridge.
+`tempo/process.h` and `src/transport/process.c` now bind remote leaves through
+public runtime adapter/grant/routing operations. The coordinator owns the shared
+plan, clock acceptance and pending effects; forwarding brokers choose no grants.
+Native waits pump all workers with finite wall-clock failure deadlines. Wire and
+runtime request IDs are correlated separately. Effect registration precedes
+bound/completion visibility, and the ledger accepts an advance only after the
+outer runtime accepts its actual result. Failed initialization/binding remains
+terminal and cleanup releases each successful binding once.
+
+Worker session profile 2 adds explicit VALUE records to OUTPUT_BATCH, one per
+candidate output slot at the actual reached boundary. These records do not emit
+modeled events. EMIT/TIMER preserve occurrence semantics. Old profile 1 is
+rejected during admission. Headers, installed lists, CFFI declarations, Python
+effect enum and layout checks changed together. The existing epoch getter moves
+to runtime.h; a new setter permits selecting an epoch only before work exists.
+No existing runtime field is silently reinterpreted. Ownership and limits are
+specified in the public headers and transport documentation.
+
+`tests/test_process.c` uses real native adapter callbacks in two forked workers,
+with either one root broker or a root plus two child brokers. It shares the
+source/integrator fixture with the local worker test. All three modeled delays
+and both participant registration orders give the required delivery times and
+integrals, and normalized committed events match the in-process reference.
+A separate registered-event adapter runs unchanged under event and conservative
+policies through both broker topologies: identical events react separately and
+candidate snapshots create no extra events. Fresh epochs recreate model state
+and reject old-epoch traffic. A worker exiting during advance produces a named
+failure; all processes are reaped. IO budgets of 3–11 bytes and deterministic
+broker pauses exercise fragmentation/delay. Deployment tested: loopback TCP on
+one Linux host, not two hosts.
+
+Development failures were retained as diagnostics while correcting their causes:
+initially a duplicate epoch getter conflicted with the already implemented
+composition getter (the existing implementation is now reused); the new event
+fixture initially compiled a conservative plan (corrected explicit selection);
+and event shutdown exposed the conservative-only runtime completion query.
+The query now recognizes policy-reported completion, while unfinished
+nonconservative policies return WAITING. Existing event/conservative work is not
+changed to hide the shutdown failure.
+
+In-place remote reset, remote composites/numerical trials and distributed
+optimism remain rejected. Plan provisioning and process ownership are explicit
+application responsibilities; deployment TOML/CLI and multi-host measurements
+remain delivery work. M6 Time Warp, M7 real FMI/FastDyn evidence, and M8 complete
+configuration/extensibility/measurement delivery remain required and unfinished.
+
+Validation for this increment: `.venv/bin/meson test -C build --print-errorlogs`
+passed 43/43 registered tests (Python 41.68 s, process integration 12.60 s).
+`.venv/bin/meson test -C /tmp/tempo-v2-asan process worker_session worker_wire
+worker request_ledger runtime coordination --print-errorlogs` passed 7/7 with
+address/undefined sanitizers (process integration 12.71 s). Generated CFFI
+`--check` and `git diff --check` passed. No test worker/broker processes remained.
+These timings describe test execution, not the final performance benchmark.

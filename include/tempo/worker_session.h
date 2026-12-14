@@ -4,12 +4,12 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* Preconfigured native leaf session, reliable ordered stream profile 1.
+/* Preconfigured native leaf session, reliable ordered stream profile 2.
  * The caller provisions a matching compiled plan and unstarted worker before connecting;
  * no remote code loading or Python execution. Successful new owns both worker
  * and peer; failure leaves both with caller. Neither may be used independently.
  * All incoming commands must be from the configured authoritative endpoint.
- * New emits REGISTER(participant ID, profile=1) then offered CAPABILITIES.
+ * New emits REGISTER(participant ID, profile=2) then offered CAPABILITIES.
  * INITIALIZE carries configured start/end ns (two big-endian u64 values).
  * EVENT carries an identified safe event. TIME_GRANT answers the worker's
  * outstanding TIME_REQUEST. SHUTDOWN is an empty orderly-close command.

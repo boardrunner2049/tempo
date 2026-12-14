@@ -41,6 +41,12 @@ typedef struct tempo_runtime_stats {
  * Call bind for every participant, then start. Error state is terminal until
  * a successful reset; free always works, including partial setup. */
 TEMPO_API tempo_runtime_t *tempo_runtime_new(const tempo_plan_t *, const tempo_runtime_config_t *);
+/* Select the run identity before initialization or any injected work. An
+ * unchanged epoch is harmless. Changing it after queued work is rejected;
+ * configure each separately constructed child runtime before starting it too.
+ * Remote session resets require a fresh runtime/session with a fresh epoch. */
+TEMPO_API int tempo_runtime_set_epoch(tempo_runtime_t *,uint64_t epoch);
+TEMPO_API uint64_t tempo_runtime_epoch(const tempo_runtime_t *);
 TEMPO_API void tempo_runtime_free(tempo_runtime_t *);
 TEMPO_API int tempo_runtime_bind(tempo_runtime_t *, uint32_t, const tempo_adapter_t *, void *self);
 TEMPO_API int tempo_runtime_start(tempo_runtime_t *, const tempo_policy_t *, const void *configuration);
@@ -99,7 +105,8 @@ TEMPO_API int tempo_runtime_request(tempo_runtime_t *, uint32_t, const tempo_tim
 TEMPO_API int tempo_runtime_grant(tempo_runtime_t *, uint32_t, tempo_time_grant_t *);
 TEMPO_API int tempo_runtime_advance(tempo_runtime_t *, uint32_t,
                                    const tempo_time_grant_t *, tempo_step_result_t *);
-/* Complete means every advancing participant reached end/finished and no
+/* COMPLETE recognizes a policy-reported completed run. During conservative
+ * execution it also establishes that every advancing participant reached end/finished and no
  * relevant event remains; WAITING means unfinished work, never success. */
 TEMPO_API int tempo_runtime_completion(tempo_runtime_t *);
 

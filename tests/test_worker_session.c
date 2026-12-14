@@ -35,7 +35,7 @@ static int initialize(void *self,const tempo_adapter_context_t *ctx,tempo_capabi
 }
 static int event(void *self,const tempo_message_t *e)
 {
-    model *m=self; m->events++; m->state+=e->value.scalar.i64;
+    model *m=self; m->events++; m->state+=e->value.scalar.i64; m->ctx->outputs[0].scalar.i64=m->state;
     tempo_payload_t v={.type=TEMPO_TYPE_INT64,.scalar.i64=m->state}; return tempo_emit(m->ctx,0,e->receive,&v);
 }
 static int advance(void *self,const tempo_time_grant_t *g,tempo_step_result_t *r)
@@ -43,7 +43,7 @@ static int advance(void *self,const tempo_time_grant_t *g,tempo_step_result_t *r
     model *m=self; if (m->die) _exit(7); m->advances++;
     *r=(tempo_step_result_t){.request_id=g->request_id,.reached=g->allowed,.phase=g->phase,.reason=TEMPO_FINISHED};
     if (!m->fired && g->allowed.time>=7300000) {
-        m->fired=true; m->state++; r->reached=tempo_tag(7300000,0); r->phase=TEMPO_CLOSED_BOUNDARY; r->reason=TEMPO_EVENT;
+        m->fired=true; m->state++; m->ctx->outputs[0].scalar.i64=m->state; r->reached=tempo_tag(7300000,0); r->phase=TEMPO_CLOSED_BOUNDARY; r->reason=TEMPO_EVENT;
         tempo_payload_t v={.type=TEMPO_TYPE_INT64,.scalar.i64=m->state}; return tempo_emit(m->ctx,0,r->reached,&v);
     }
     return TEMPO_OK;
@@ -103,11 +103,14 @@ static bool expect(tempo_wire_peer_t *p,uint64_t *sequence,tempo_wire_type_t typ
     tempo_wire_frame_t *f=read_frame(p,sequence,false); if(!f) return false;
     const tempo_wire_message_t *m=tempo_wire_message(f); CHECK_I(m->type,type); CHECK_U64(m->request_id,id);
     CHECK_U64(m->covered_sequence,m->sequence-1);
-    if (type==TEMPO_WIRE_REGISTER) { CHECK_U64(m->payload_size,8); if(m->payload_size==8) { CHECK_U64(get32(m->payload),0); CHECK_U64(get32(m->payload+4),1); } }
+    if (type==TEMPO_WIRE_REGISTER) { CHECK_U64(m->payload_size,8); if(m->payload_size==8) { CHECK_U64(get32(m->payload),0); CHECK_U64(get32(m->payload+4),2); } }
     if (type==TEMPO_WIRE_CAPABILITIES) { tempo_capabilities_v2_t c; OK(tempo_wire_unpack_capabilities(f,&c)); CHECK(c.features&TEMPO_FEATURE_EVENT); }
     if (type==TEMPO_WIRE_OUTPUT_BATCH) {
-        tempo_wire_effects_t *b=NULL; OK(tempo_wire_unpack_effects(f,16,&b)); CHECK_U64(tempo_wire_effects_count(b),value<0?0:1);
+        tempo_wire_effects_t *b=NULL; OK(tempo_wire_unpack_effects(f,16,&b)); CHECK_U64(tempo_wire_effects_count(b),value<0?1:2);
         if (value>=0) { tempo_worker_effect_t e; OK(tempo_wire_effect_at(b,0,&e)); CHECK_I(e.value.scalar.i64,value); if(value==11) CHECK_U64(e.production.time,7300000); }
+        tempo_worker_effect_t snapshot; OK(tempo_wire_effect_at(b,value<0?0:1,&snapshot));
+        CHECK_I(snapshot.kind,TEMPO_WORKER_VALUE); CHECK_I(snapshot.value.scalar.i64,id==91?0:(value<0?11:value));
+        CHECK_U64(snapshot.production.time,id==91||value==10?0:(value<0?10000000:7300000));
         tempo_wire_effects_free(b);
     }
     if (type==TEMPO_WIRE_BOUND_UPDATE) { tempo_bound_t b; OK(tempo_wire_unpack_bound(f,&b)); CHECK_U64(b.tag.time,(uint64_t)value); }

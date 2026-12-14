@@ -2,8 +2,8 @@
 #include "bytes.h"
 #include "payload.h"
 #include <stdlib.h>
-#define BATCH_HEADER 8u
-#define EFFECT_HEADER 56u
+#define BATCH_HEADER TEMPO_WIRE_EFFECT_BATCH_HEADER_SIZE
+#define EFFECT_HEADER TEMPO_WIRE_EFFECT_HEADER_SIZE
 struct tempo_wire_effects {
     const tempo_wire_frame_t *frame;
     uint32_t count;
@@ -11,10 +11,10 @@ struct tempo_wire_effects {
 };
 static bool valid(const tempo_worker_effect_t *e)
 {
-    return e && (e->kind==TEMPO_WORKER_EMIT || e->kind==TEMPO_WORKER_TIMER) &&
+    return e && (e->kind==TEMPO_WORKER_EMIT || e->kind==TEMPO_WORKER_TIMER || e->kind==TEMPO_WORKER_VALUE) &&
         e->port!=TEMPO_ID_ANY && e->production.time!=TEMPO_TIME_NEVER && e->receive.time!=TEMPO_TIME_NEVER &&
         !e->production._pad && !e->receive._pad && tempo_tag_cmp(e->receive,e->production)>=0 &&
-        (e->kind!=TEMPO_WORKER_EMIT || !tempo_tag_cmp(e->receive,e->production)) && payload_valid(&e->value);
+        (e->kind==TEMPO_WORKER_TIMER || !tempo_tag_cmp(e->receive,e->production)) && payload_valid(&e->value);
 }
 int tempo_wire_pack_effects(const tempo_wire_message_t *m,const tempo_worker_effect_t *const *effects,
                             uint32_t count,uint32_t limit,tempo_wire_frame_t **out)

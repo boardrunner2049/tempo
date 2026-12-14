@@ -10,8 +10,9 @@ extern "C" {
  * a bound. The coordinator must use runtime coordination for those operations.
  * One request may execute at a time. All frames use the configured origin,
  * source, destination and epoch. This operation-stream profile starts at 1
- * and accepts TIME_REQUEST/EVENT/OUTPUT_BATCH/REACHED; admission/control integration is
- * separate. Sequence includes data AND control frames. */
+ * and has dedicated TIME_REQUEST/EVENT/OUTPUT_BATCH/REACHED operations.
+ * The session validates admission/control frames before account(). Sequence
+ * includes data AND control frames. */
 typedef struct tempo_request_ledger_config {
     uint32_t abi_version, struct_size;
     uint32_t worker, authority, receive_window, max_records;
@@ -20,6 +21,14 @@ typedef struct tempo_request_ledger_config {
 typedef struct tempo_request_ledger tempo_request_ledger_t;
 TEMPO_API tempo_request_ledger_t *tempo_request_ledger_new(const tempo_request_ledger_config_t *);
 TEMPO_API void tempo_request_ledger_free(tempo_request_ledger_t *);
+/* Session admission/control integration: probe checks origin/epoch and exact
+ * duplicate identity without acknowledging a new frame. Account retains and
+ * acknowledges a frame AFTER caller validates its session state/payload and
+ * registers any non-advance effects. TIME_REQUEST and REACHED must use their
+ * dedicated operations. Advance outputs must use prepare+registered instead.
+ * The caller must not use account as a grant or bound validation substitute. */
+TEMPO_API int tempo_request_ledger_probe(tempo_request_ledger_t *,const tempo_wire_frame_t *);
+TEMPO_API int tempo_request_ledger_account(tempo_request_ledger_t *,const tempo_wire_frame_t *);
 /* Frames are borrowed for the call and copied for exact duplicate/conflict
  * checking. Return OK, COORD_DUPLICATE, COORD_STALE, or a negative sticky
  * failure. Old epochs/requests never complete newer work; future epochs fail.

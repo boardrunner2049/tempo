@@ -226,3 +226,4 @@ class BrokerPeerRole(IntEnum):
 class WorkerEffectKind(IntEnum):
     EMIT = 1
     TIMER = 2
+    VALUE = 3

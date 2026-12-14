@@ -18,12 +18,16 @@ typedef struct tempo_worker_config {
 } tempo_worker_config_t;
 typedef struct tempo_worker tempo_worker_t;
 typedef enum tempo_worker_effect_kind {
-    TEMPO_WORKER_EMIT=1, TEMPO_WORKER_TIMER=2
+    TEMPO_WORKER_EMIT=1, TEMPO_WORKER_TIMER=2, TEMPO_WORKER_VALUE=3
 } tempo_worker_effect_kind_t;
 /* A captured adapter operation, NOT a routed model event. The authority invokes
  * emit/schedule_at in the corresponding proxy callback, assigning identities,
  * causes, stable emission order, modeled delay and destinations exactly once.
  * EMIT.receive equals production (no connection has been applied yet).
+ * Session profile 2 appends VALUE snapshots for candidate output slots; these
+ * are not exact events and must never be passed to emit/schedule. VALUE tags
+ * equal the completed callback boundary. Executor effect lists contain only
+ * the explicit EMIT/TIMER operations; snapshots use worker_value below.
  * Returned records and payload bytes are borrowed until acknowledge/free. */
 typedef struct tempo_worker_effect {
     tempo_worker_effect_kind_t kind;
@@ -51,6 +55,8 @@ TEMPO_API int tempo_worker_advance(tempo_worker_t *,const tempo_time_grant_t *,t
 TEMPO_API int tempo_worker_event(tempo_worker_t *,const tempo_message_t *);
 TEMPO_API int tempo_worker_output_bound(tempo_worker_t *,tempo_bound_t *);
 TEMPO_API int tempo_worker_next_activity(tempo_worker_t *,tempo_tag_t *);
+/* Borrow current candidate output bytes until the next callback/free. */
+TEMPO_API int tempo_worker_value(const tempo_worker_t *,uint32_t output,tempo_payload_t *);
 TEMPO_API tempo_tag_t tempo_worker_reached(const tempo_worker_t *);
 TEMPO_API size_t tempo_worker_effect_count(const tempo_worker_t *);
 TEMPO_API const tempo_worker_effect_t *tempo_worker_effect(const tempo_worker_t *,size_t);

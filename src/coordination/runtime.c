@@ -347,9 +347,11 @@ int tempo__runtime_event_ready(tempo_runtime_t *r, const tempo_message_t *m)
 }
 int tempo_runtime_completion(tempo_runtime_t *r)
 {
-    if (!r || !r->started || !r->coordinated) return TEMPO_ERR_STATE;
+    if (!r || !r->started) return TEMPO_ERR_STATE;
     if (r->failure) return r->failure;
     if (r->trial) return TEMPO_ERR_STATE;
+    if (r->finished) return TEMPO_COMPLETE;
+    if (!r->coordinated) return TEMPO_WAITING;
     const tempo_message_t *m = tempo_runtime_peek(r);
     if (m && m->receive.time < r->cfg.end) return TEMPO_WAITING;
     for (uint32_t i = 0; i < r->plan->n_parts; i++) {

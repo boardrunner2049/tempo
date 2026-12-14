@@ -6,9 +6,9 @@ in C. Linux sockets are the first supported IO profile. Python/CFFI can construc
 configuration or inspect a frame; no Python callback participates in IO.
 
 Native broker routing, participant execution and preconfigured worker stream
-sessions are implemented as described below. The reusable authoritative
-coordinator and multi-worker simulator equivalence remain M5 integration work.
-The transport/session layers alone do not constitute a distributed scheduler. Distributed Time Warp remains unsupported.
+sessions and the authoritative runtime bridge are implemented as described below.
+The `process` test executes native participants through one root broker or a
+root with two children. Distributed Time Warp remains unsupported.
 
 ## Version 1 envelope
 
@@ -245,8 +245,8 @@ worker-to-worker bypass, an impossible destination queue limit, and a spoofed
 origin. They require a sticky named failure rather than a stall or fabricated
 grant. These tests prove the routing/transport layer, not yet a distributed
 Tempo participant run. The worker and authority bodies are native protocol
-fixtures. The native executor/session is tested separately below; connecting it
-to the authoritative coordinator through this topology remains M5 work. Multi-host deployment is still untested.
+fixtures. The separate `process` test below runs native participants through the
+same topology. Multi-host deployment is still untested.
 
 ### Request completion ledger
 
@@ -287,8 +287,7 @@ an effect that the runtime did not accept.
 `meson test -C build request_ledger --print-errorlogs` checks delayed covered
 data, duplicate registration, overshoot, conflicting completion, effects outside
 completion coverage, stale requests/epochs, explicit retirement and resource
-failure. This is additional M5 protocol evidence, not yet a distributed simulator
-run or a finished authoritative worker coordinator.
+failure. This is isolated protocol evidence; the integrated `process` test is described below.
 
 ### Native participant executor
 
@@ -334,8 +333,8 @@ cases run in both registration orders. Byte/timer tests check copied payload
 ownership, two equal occurrences, ordered reactions, initialization failure and
 exactly-once destruction. Invalid grant/overshoot/ignored emission cases fail.
 This bridge is local test code. The separate native socket-session test below
-executes a real adapter in a worker process; the reusable authoritative
-coordinator and multi-worker simulator equivalence remain M5 integration work.
+executes a real adapter in a worker process. The integrated `process` test
+adds the reusable authority and multi-worker equivalence.
 The existing broker process test remains a protocol fixture.
 
 
@@ -349,8 +348,8 @@ are transmitted.
 
 | Offset | Width | Field |
 | --- | --- | --- |
-| 0 | 4 | Kind: EMIT=1 or TIMER=2 |
-| 4 | 4 | Local output/input port respectively |
+| 0 | 4 | Kind: EMIT=1, TIMER=2, or VALUE=3 |
+| 4 | 4 | Local output port (EMIT/VALUE) or input port (TIMER) |
 | 8 | 8+4 | Production nanoseconds and microstep |
 | 20 | 8+4 | Receive nanoseconds and microstep |
 | 32 | 4 | Payload type |
@@ -359,8 +358,10 @@ are transmitted.
 | 48 | 8 | Reserved zero |
 | 56 | length | Owned byte payload on encode; borrowed on decode |
 
-EMIT's receive tag must equal production: no modeled connection has yet been
-applied. TIMER preserves its explicit receive tag, which cannot precede
+EMIT and VALUE receive tags must equal production: no modeled connection has
+yet been applied. VALUE snapshots a candidate output slot without emitting an
+event; profile 2 requires exactly one snapshot for every output after each
+operation, at its actual reached tag. TIMER preserves its explicit receive tag, which cannot precede
 production. An initialization timer may use equal tags; the execution/session
 context enforces the stronger subsequent-callback rule. Each envelope has a
 nonzero operation request ID. Zero-count batches explicitly represent an
@@ -381,8 +382,8 @@ in order, then acknowledges the frame sequence only after all succeed. A partial
 publication failure must abort or retain an explicit continuation; replaying an
 already published prefix would duplicate events. REACHED stays pending until
 this registration completes. These APIs cover advancement output; initialization
-and event-session correlation remain separate from this advance ledger;
-authoritative coordinator integration is pending.
+and event-session correlation is handled by the process bridge. The ledger
+accounts those validated frames without treating them as advance completions.
 
 `worker_wire` tests golden bytes, single-byte fragmentation, all payload types,
 equal occurrences, empty batches, malformed final records, length/count limits,
@@ -391,7 +392,7 @@ test now encodes/decodes its captured effects before authority registration and
 still checks all three delays in both registration orders. This is wire-format
 and local-authority evidence; a full distributed simulator run is not yet claimed.
 
-### Native worker session (preconfigured profile 1)
+### Native worker session (preconfigured profile 2)
 
 `tempo/worker_session.h` connects the native executor to the existing bounded,
 nonblocking stream peer. Provision the matching compiled plan and an unstarted
@@ -402,7 +403,7 @@ Remote plugin loading, remote plan construction and automatic reconnect are not
 part of this profile. The authority must validate the provisioned participant
 mapping and capabilities before issuing work.
 
-The worker sends REGISTER (8 bytes: model participant ID and profile number 1,
+The worker sends REGISTER (8 bytes: model participant ID and profile number 2,
 both big-endian u32) and offered CAPABILITIES. The authoritative endpoint sends
 INITIALIZE (16 bytes: configured start and end nanoseconds, big-endian u64).
 Both must match the provisioned executor. Initialization returns actual
@@ -460,7 +461,67 @@ checks initialization timers, ordered reactions, duplicate initialization/event/
 grant commands, requested 10 ms / granted 8 ms / reached 7.3 ms, repeated advance,
 finished/shutdown, stale epochs, conflicting duplicates, stale grants, receipt
 exhaustion and a worker exiting inside an advance. Every child is reaped.
-The test authority issues known-safe grants to an isolated fixture. A reusable
-coordinator applying compiled dependency bounds across multiple real workers,
-and its flat/hierarchical simulator-equivalence test, remain M5 integration work;
-the earlier broker hierarchy test still uses protocol fixtures.
+The test authority issues known-safe grants to an isolated fixture. The process
+bridge below applies compiled dependency bounds across multiple native workers;
+the earlier broker hierarchy test remains an isolated protocol fixture.
+
+
+### Authoritative runtime bridge
+
+`tempo/process.h` binds preconfigured remote leaves to the ordinary runtime
+through public adapter operations. The existing event or conservative policy
+owns scheduling, pending events, channel promises and safe grants. The bridge
+never grants from a worker clock or an empty broker queue. Every effect returns
+to this authority and goes through normal routing before dependent progress.
+
+Create a runtime and ordered peer, create the bridge, add stable participant to
+endpoint mappings, call `tempo_process_bind`, then start/run the selected policy.
+The bridge borrows the runtime and owns the peer on successful creation. Free
+the runtime first (releasing proxy bindings), then the bridge. The application
+owns process launch and reaping and provisions matching plans on workers.
+`tests/test_process.c` is a complete runnable native example of that lifecycle.
+
+Initialization validates profile 2 and offered/actual capabilities. Profile 1
+is rejected because it cannot communicate mandatory candidate snapshots.
+VALUE records update public candidate output slots, preserving their separation
+from exact EMIT occurrences. Input and aggregate snapshot sizes are checked
+against negotiated frame limits. Remote numerical, periodic, composite,
+restoration and optimistic capabilities remain unavailable in this profile.
+
+Callbacks wait natively with a finite wall-clock timeout while pumping traffic
+from all workers. A callback is one atomic runtime operation. Wire request IDs
+are correlated separately with runtime request IDs, so an ungranted local
+request does not consume a remote request. Effects and candidate values are
+registered before bounds/completion. Advance acceptance is deferred until the
+outer runtime validates and publishes the callback result and updates its clock.
+Only then may a subsequent worker request become usable.
+
+This initial reliable-stream profile requires contiguous producer sequences and
+coverage of every preceding frame, including control traffic. Brokers preserve
+the origin metadata end to end. Exact duplicate receipts are idempotent; old
+epochs are ignored and future/conflicting frames fail. Independent control/data
+paths are not enabled by this bridge. Receipt budgets fail explicitly rather
+than evicting needed duplicate knowledge. The lower-level ledger tests separately
+exercise completion held for delayed covered data.
+
+Select a nonzero runtime epoch before injecting work; the bridge sets it during
+creation. Reset/repeat uses fresh runtime, adapter and session instances with a
+new epoch. In-place remote reset is rejected. A completed policy permits orderly
+worker shutdown, followed by broker shutdown in child-before-parent order.
+The owner must reap children; broker queue emptiness is not completion evidence.
+An unexpected worker/broker exit aborts the run with endpoint/operation context.
+
+Run `meson test -C build process --print-errorlogs`. It compares native source
+and integrator callbacks locally and in two worker processes, with a root alone
+and a root plus two child brokers. All three original delays and both participant
+registration orders produce the required integral and normalized event record.
+The registered-event adapter also runs unchanged under both event and
+conservative policies: two equal emissions react twice at microstep 1, with no
+extra reaction for the VALUE snapshot. Fresh epochs reproduce the results while
+old-epoch frames are discarded. The transport uses 3–11-byte IO budgets and
+deterministic broker delays. A worker exiting in an advance fails the authority;
+every child is reaped. Only loopback TCP on one Linux host has been tested.
+
+Deployment TOML/CLI integration, automatic remote provisioning and multi-host
+measurements remain delivery work. This evidence does not enable distributed
+numerical iteration or distributed Time Warp.

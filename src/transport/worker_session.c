@@ -65,11 +65,25 @@ static int capabilities(tempo_worker_session_t *s,uint64_t request)
 static int outputs(tempo_worker_session_t *s,uint64_t request)
 {
     size_t count=tempo_worker_effect_count(s->worker);
-    const tempo_worker_effect_t **effects=count?malloc(count*sizeof(*effects)):NULL;
-    if (count && !effects) return TEMPO_ERR_NO_MEMORY;
+    tempo_worker_config_t cfg=tempo_worker_configuration(s->worker);
+    uint32_t n_values=tempo_plan_n_outputs(tempo_worker_plan(s->worker),cfg.participant);
+    if (count>UINT32_MAX-n_values) return TEMPO_ERR_OVERFLOW;
+    size_t total=count+n_values;
+    if (total>(s->cfg.max_payload-TEMPO_WIRE_EFFECT_BATCH_HEADER_SIZE)/TEMPO_WIRE_EFFECT_HEADER_SIZE) return TEMPO_ERR_OVERFLOW;
+    const tempo_worker_effect_t **effects=total?malloc(total*sizeof(*effects)):NULL;
+    tempo_worker_effect_t *values=n_values?calloc(n_values,sizeof(*values)):NULL;
+    if ((total && !effects) || (n_values && !values)) { free(effects); free(values); return TEMPO_ERR_NO_MEMORY; }
     for (size_t i=0;i<count;i++) effects[i]=tempo_worker_effect(s->worker,i);
+    int rc=TEMPO_OK;
+    for (uint32_t i=0;i<n_values;i++) {
+        values[i]=(tempo_worker_effect_t){.kind=TEMPO_WORKER_VALUE,.port=i,
+            .production=tempo_worker_reached(s->worker),.receive=tempo_worker_reached(s->worker)};
+        rc=tempo_worker_value(s->worker,i,&values[i].value); if (rc<0) break;
+        effects[count+i]=&values[i];
+    }
     tempo_wire_message_t m=envelope(s,TEMPO_WIRE_OUTPUT_BATCH,request); tempo_wire_frame_t *f=NULL;
-    int rc=tempo_wire_pack_effects(&m,effects,(uint32_t)count,s->cfg.max_payload,&f); free(effects);
+    if (rc==TEMPO_OK) rc=tempo_wire_pack_effects(&m,effects,(uint32_t)total,s->cfg.max_payload,&f);
+    free(effects); free(values);
     if (rc<0) return rc;
     if ((rc=append(s,f))<0) return rc;
     /* The owned immutable frame is now part of the ordered response queue. */
@@ -174,7 +188,7 @@ tempo_worker_session_t *tempo_worker_session_new(tempo_worker_t *worker,tempo_wi
     tempo_worker_session_t *s=calloc(1,sizeof(*s)); if (!s) return NULL;
     s->receipts=calloc(cfg->max_receipts,sizeof(*s->receipts)); if (!s->receipts) { free(s); return NULL; }
     s->worker=worker; s->peer=peer; s->cfg=*cfg; s->end=tempo_plan_end_time(tempo_worker_plan(worker));
-    tempo_worker_config_t c=tempo_worker_configuration(worker); uint8_t registration[8]; put32(registration,c.participant); put32(registration+4,1);
+    tempo_worker_config_t c=tempo_worker_configuration(worker); uint8_t registration[8]; put32(registration,c.participant); put32(registration+4,2);
     if (raw(s,TEMPO_WIRE_REGISTER,0,registration,sizeof(registration))<0 || capabilities(s,0)<0) {
         clear_responses(s); free(s->receipts); free(s); return NULL;
     }

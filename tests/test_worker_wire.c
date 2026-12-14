@@ -33,7 +33,7 @@ static void round_trip(void)
     e[0].value.type=TEMPO_TYPE_BOOL; e[0].value.scalar.b=true;
     e[1].value.type=TEMPO_TYPE_INT64; e[1].value.scalar.i64=INT64_MIN;
     e[2].value.type=TEMPO_TYPE_FLOAT32; e[2].value.scalar.f32=-0.0f;
-    e[3].value.type=TEMPO_TYPE_FLOAT64; e[3].value.scalar.f64=1.25;
+    e[3].kind=TEMPO_WORKER_VALUE; e[3].value.type=TEMPO_TYPE_FLOAT64; e[3].value.scalar.f64=1.25;
     e[4].value=(tempo_payload_t){.type=TEMPO_TYPE_BYTES,.bytes=bytes,.size=3};
     e[5]=e[4]; e[5].kind=TEMPO_WORKER_TIMER; e[5].receive.microstep++;
     tempo_wire_message_t m=envelope(); tempo_wire_frame_t *f=NULL;

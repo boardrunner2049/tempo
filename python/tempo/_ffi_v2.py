@@ -234,6 +234,9 @@ typedef struct tempo_runtime_stats {
 } tempo_runtime_stats_t;
 
 tempo_runtime_t *tempo_runtime_new(const tempo_plan_t *, const tempo_runtime_config_t *);
+
+int tempo_runtime_set_epoch(tempo_runtime_t *,uint64_t epoch);
+uint64_t tempo_runtime_epoch(const tempo_runtime_t *);
 void tempo_runtime_free(tempo_runtime_t *);
 int tempo_runtime_bind(tempo_runtime_t *, uint32_t, const tempo_adapter_t *, void *self);
 int tempo_runtime_start(tempo_runtime_t *, const tempo_policy_t *, const void *configuration);
@@ -418,7 +421,6 @@ int tempo_runtime_bind_sample(tempo_runtime_t *,uint32_t participant,
 
 int tempo_runtime_receive(tempo_runtime_t *,uint64_t receiver_epoch,
                                    uint32_t participant,uint32_t input,const tempo_message_t *);
-uint64_t tempo_runtime_epoch(const tempo_runtime_t *);
 bool tempo_runtime_pending_ingress(const tempo_runtime_t *);
 
 typedef enum tempo_wire_type {
@@ -521,7 +523,7 @@ typedef struct tempo_worker_config {
 } tempo_worker_config_t;
 typedef struct tempo_worker tempo_worker_t;
 typedef enum tempo_worker_effect_kind {
-    TEMPO_WORKER_EMIT=1, TEMPO_WORKER_TIMER=2
+    TEMPO_WORKER_EMIT=1, TEMPO_WORKER_TIMER=2, TEMPO_WORKER_VALUE=3
 } tempo_worker_effect_kind_t;
 
 typedef struct tempo_worker_effect {
@@ -543,6 +545,8 @@ int tempo_worker_advance(tempo_worker_t *,const tempo_time_grant_t *,tempo_step_
 int tempo_worker_event(tempo_worker_t *,const tempo_message_t *);
 int tempo_worker_output_bound(tempo_worker_t *,tempo_bound_t *);
 int tempo_worker_next_activity(tempo_worker_t *,tempo_tag_t *);
+
+int tempo_worker_value(const tempo_worker_t *,uint32_t output,tempo_payload_t *);
 tempo_tag_t tempo_worker_reached(const tempo_worker_t *);
 size_t tempo_worker_effect_count(const tempo_worker_t *);
 const tempo_worker_effect_t *tempo_worker_effect(const tempo_worker_t *,size_t);
@@ -582,6 +586,9 @@ typedef struct tempo_request_ledger tempo_request_ledger_t;
 tempo_request_ledger_t *tempo_request_ledger_new(const tempo_request_ledger_config_t *);
 void tempo_request_ledger_free(tempo_request_ledger_t *);
 
+int tempo_request_ledger_probe(tempo_request_ledger_t *,const tempo_wire_frame_t *);
+int tempo_request_ledger_account(tempo_request_ledger_t *,const tempo_wire_frame_t *);
+
 int tempo_request_ledger_request(tempo_request_ledger_t *,const tempo_wire_frame_t *);
 
 int tempo_request_ledger_pending(const tempo_request_ledger_t *,tempo_time_request_t *);
@@ -603,6 +610,22 @@ int tempo_request_ledger_retire(tempo_request_ledger_t *,uint64_t prefix);
 
 int tempo_request_ledger_reset(tempo_request_ledger_t *,uint64_t epoch);
 const char *tempo_request_ledger_error(const tempo_request_ledger_t *);
+
+typedef struct tempo_process_config {
+    uint32_t abi_version,struct_size;
+    uint32_t authority,max_workers,max_payload,max_effects;
+    uint32_t receive_window,max_receipts,io_budget,timeout_ms;
+    uint64_t epoch,max_receipt_bytes;
+} tempo_process_config_t;
+typedef struct tempo_process tempo_process_t;
+tempo_process_t *tempo_process_new(tempo_runtime_t *,tempo_wire_peer_t *,const tempo_process_config_t *);
+void tempo_process_free(tempo_process_t *);
+int tempo_process_add_worker(tempo_process_t *,uint32_t participant,uint32_t endpoint);
+
+int tempo_process_bind(tempo_process_t *);
+
+int tempo_process_close(tempo_process_t *,const uint32_t *brokers,uint32_t count);
+const char *tempo_process_error(const tempo_process_t *);
 
 
 int tempo_spec_connect(tempo_federation_spec_t *, const char *, const char *,

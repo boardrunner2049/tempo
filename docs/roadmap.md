@@ -4,7 +4,9 @@ The runtime implementation assignment supersedes the original phase ordering.
 The native V2 event, conservative, numerical, adaptive, periodic and hybrid
 mechanisms and local composite profiles are exercised by the current suite;
 [the implementation inventory](runtime_inventory.md) records their evidence and
-remaining combinations. M5 process coordination is in progress. Time Warp,
+remaining combinations. M5 native conservative process coordination now has
+loopback multi-worker and broker-hierarchy evidence; deployment configuration
+and multi-host measurements remain pending. Time Warp,
 real native adapter evidence, complete configuration parity and final delivery
 measurements remain required; they are not excluded from scope.
 
@@ -73,8 +75,9 @@ Still missing:
 The [native stream layer](../transport/README.md) now implements a versioned,
 bounded, explicit-endian envelope and nonblocking partial IO. Native process
 and loopback tests exercise it. Root/child forwarding brokers now preserve
-producer metadata with bounded queues and diagnosed failures. Next are reusable
-worker execution and the authoritative conservative coordinator state machine.
+producer metadata with bounded queues and diagnosed failures. Native worker
+sessions and the public authority bridge now execute event/conservative leaves
+through the existing runtime grant and routing mechanisms.
 The codec alone does not enable process execution in runtime configuration.
 Shared-memory optimization follows correctness and measured need.
 
