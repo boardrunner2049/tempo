@@ -406,6 +406,8 @@ int tempo_composite_bind(tempo_runtime_t *parent,uint32_t participant,
 
 int tempo_event_composite_bind(tempo_runtime_t *,uint32_t,tempo_runtime_t *,const tempo_composite_config_t *);
 
+int tempo_hybrid_composite_bind(tempo_runtime_t *,uint32_t,tempo_runtime_t *,const tempo_composite_config_t *);
+
 int tempo_runtime_bind_sample(tempo_runtime_t *,uint32_t participant,
                                        uint32_t input,const tempo_payload_t *,
                                        const tempo_sample_provenance_t *);

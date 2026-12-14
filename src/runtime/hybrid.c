@@ -4,7 +4,6 @@ int tempo_runtime_enable_hybrid(tempo_runtime_t *r)
 {
     if (!r) return TEMPO_ERR_INVALID_ARG;
     if (r->failure) return r->failure;
-    if (r->n_event_directors) return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"event composite requires a registered-event parent director");
     if (r->started || r->initializing || r->in_callback || r->trial || r->periodic || r->coordinated || r->hybrid) return TEMPO_ERR_STATE;
     for (uint32_t i=0;i<r->plan->n_parts;i++) {
         tempo_runtime_part_t *p=&r->parts[i];
@@ -28,7 +27,9 @@ int tempo_runtime_enable_hybrid(tempo_runtime_t *r)
         const tempo_message_t *m=r->queue.items[i].record;
         if (m->receive.time>=r->cfg.end) continue;
         tempo_runtime_part_t *p=&r->parts[m->destination];
-        uint32_t writer=r->plan->input_writer[r->plan->parts[m->destination].input_base+m->destination_port];
+        uint32_t director; tempo__select_event(r,&director);
+    if (director!=TEMPO_ID_ANY) return TEMPO_OK;
+    uint32_t writer=r->plan->input_writer[r->plan->parts[m->destination].input_base+m->destination_port];
         if (!(p->caps.features&TEMPO_FEATURE_EVENT) ||
             (writer!=TEMPO_ID_ANY && r->plan->exchange[writer].kind==TEMPO_COMM_SAMPLED))
             return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"hybrid participant '%s': exact ingress requires EVENT and an explicit event port, not an implicit sample conversion",p->ctx.name);

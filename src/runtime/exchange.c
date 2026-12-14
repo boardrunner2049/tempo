@@ -89,6 +89,11 @@ int tempo__runtime_enqueue(tempo_runtime_t *r, tempo_message_t *m)
 static int stage_to(tempo_runtime_t *r, const tempo_message_t *message, tempo_runtime_t *target)
 {
     tempo_message_t *m;
+    if (target!=r) for (tempo_runtime_t *owner=r;owner;owner=owner->composition_parent) if (owner->trial) {
+        return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,
+            "interval event export from '%s' to '%s' requires transactional cross-director queues",
+            r->parts[message->source].ctx.name,target->parts[message->destination].ctx.name);
+    }
     if (r->event_route_offsets && !!r->scope!=!!target->scope)
         return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"event route from '%s' to '%s' crosses an unsupported provisional boundary",
             r->parts[message->source].ctx.name,target->parts[message->destination].ctx.name);
@@ -310,7 +315,7 @@ const tempo_message_t *tempo_runtime_peek(const tempo_runtime_t *r)
 static int dispatch_director(tempo_runtime_t *r,uint32_t id)
 {
     tempo_runtime_part_t *p=&r->parts[id];
-    if (r->coordinated || r->hybrid || r->periodic)
+    if (r->coordinated || r->periodic)
         return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"event director dispatch requires the local registered-event profile");
     if (p->event_child && !!r->scope!=!!p->event_child->scope)
         return tempo__runtime_fail(r,TEMPO_ERR_STATE,"event director '%s': event tree requires a common enclosing scope",p->ctx.name);
@@ -330,6 +335,12 @@ static int dispatch_director(tempo_runtime_t *r,uint32_t id)
         tempo_semantic_key_compare(&completed->order,&copy->order) || !tempo__payload_equal(&completed->value,&copy->value)) {
         free(copy); return tempo__runtime_fail(r,TEMPO_ERR_STATE,"event director '%s' failed to complete its selected leaf reaction",p->ctx.name);
     }
+    if ((rc=tempo__runtime_validate_outputs(r,id))<0) { free(copy); return rc; }
+    for (uint32_t i=0;i<p->ctx.n_outputs;i++) {
+        if (p->outputs[i].generation==UINT64_MAX) { free(copy); return TEMPO_ERR_OVERFLOW; }
+        p->outputs[i].generation++;
+    }
+    if (r->hybrid) for (uint32_t i=0;i<r->plan->n_parts;i++) r->parts[i].boundary_ready=TEMPO_TIME_NEVER;
     copy->flags|=TEMPO_MESSAGE_ROUTED;
     if (r->scope) { copy->flags|=TEMPO_MESSAGE_PROVISIONAL; copy->trial=tempo__scope_id(r->scope); }
     r->committed[r->n_committed++]=copy;
@@ -365,6 +376,7 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
         (peek->receive.time == r->execution_limit && !r->dispatching_boundary))
         return r->execution_limit < r->cfg.end ? TEMPO_WAITING : TEMPO_COMPLETE;
     if (director!=TEMPO_ID_ANY) {
+        if (r->hybrid && (rc=tempo__hybrid_event_ready(r,peek))!=TEMPO_OK) return rc;
         if (peek->receive.microstep>r->cfg.max_microsteps)
             return tempo__runtime_fail(r,TEMPO_ERR_NON_CONVERGENT,"event director '%s' cycle at %llu:%u exceeds parent microstep limit %u",
                 r->parts[director].ctx.name,(unsigned long long)peek->receive.time,peek->receive.microstep,r->cfg.max_microsteps);

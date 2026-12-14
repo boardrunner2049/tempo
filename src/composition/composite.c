@@ -8,6 +8,7 @@ typedef struct {
     const tempo_adapter_context_t *context;
     tempo_boundary_map_t *inputs,*outputs;
     uint32_t n_inputs,n_outputs,budget;
+    bool hybrid;
     tempo_time_t time;
 } composite;
 typedef struct { tempo_scope_t *scope; tempo_time_t time; } composite_state;
@@ -37,7 +38,7 @@ static int child_error(composite *c,int status)
 static int advance(void *self,const tempo_time_grant_t *g,tempo_step_result_t *out)
 {
     composite *c=self; int rc=tempo_runtime_set_limit(c->child,g->allowed.time); if (rc<0) return child_error(c,rc);
-    for (uint32_t i=0;i<c->n_inputs;i++) {
+    for (uint32_t i=0;!c->hybrid && i<c->n_inputs;i++) {
         const tempo_boundary_map_t *map=&c->inputs[i]; const tempo_slot_t *slot=&c->context->inputs[map->parent_port];
         tempo_payload_t value={.type=c->context->input_desc[map->parent_port].type,
             .size=slot->len,.bytes=slot->len?slot->bytes:NULL};
@@ -51,10 +52,22 @@ static int advance(void *self,const tempo_time_grant_t *g,tempo_step_result_t *o
     for (uint32_t calls=0;calls<c->budget;calls++) {
         rc=tempo_runtime_progress(c->child);
         if (rc<0) return child_error(c,rc);
-        if (tempo_runtime_at_limit(c->child)) {
+        bool reached=tempo_runtime_at_limit(c->child) && !tempo_runtime_trial(c->child);
+        if (reached && c->hybrid) for (uint32_t i=0;i<tempo_plan_n_participants(tempo_runtime_plan(c->child));i++) {
+            tempo_progress_state_t clocks; int status=tempo_runtime_clocks(c->child,i,&clocks); if (status<0) return status;
+            if (clocks.reached.reached.time!=g->allowed.time) reached=false;
+        }
+        if (reached) {
             c->time=g->allowed.time; rc=copy_outputs(c); if (rc<0) return rc;
             *out=(tempo_step_result_t){.request_id=g->request_id,.reached=g->allowed,
                 .phase=TEMPO_PRE_EVENT,.reason=TEMPO_TARGET_REACHED}; return TEMPO_OK;
+        }
+        if (c->hybrid && rc==TEMPO_WAITING) {
+            const tempo_message_t *pending=tempo_runtime_peek(c->child);
+            if (!pending || pending->receive.time>g->allowed.time) return TEMPO_ERR_STATE;
+            c->time=pending->receive.time; rc=copy_outputs(c); if (rc<0) return rc;
+            *out=(tempo_step_result_t){.request_id=g->request_id,.reached=tempo_tag(c->time,0),
+                .phase=TEMPO_PRE_EVENT,.reason=TEMPO_EVENT}; return TEMPO_OK;
         }
         if (rc!=TEMPO_PROGRESSED) return tempo_runtime_fail(c->parent,TEMPO_ERR_STATE,"composite child director stopped before the authorized boundary");
     }
@@ -117,6 +130,16 @@ static int mapping(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *child,
     }
     return TEMPO_OK;
 }
+static int boundary(void *self,tempo_tag_t tag)
+{
+    composite *c=self;
+    for (uint32_t i=0;i<tempo_plan_n_participants(tempo_runtime_plan(c->child));i++) {
+        tempo_progress_state_t clocks; int rc=tempo_runtime_clocks(c->child,i,&clocks);
+        if (rc<0 || clocks.reached.reached.time!=tag.time) return TEMPO_ERR_STATE;
+        rc=tempo_runtime_probe_boundary(c->child,i); if (rc<0) return child_error(c,rc);
+    }
+    return TEMPO_OK;
+}
 static const tempo_message_t *peek_event(void *self) { return tempo_runtime_peek(((composite *)self)->child); }
 static int progress_event(void *self,const tempo_message_t **completed)
 {
@@ -124,13 +147,14 @@ static int progress_event(void *self,const tempo_message_t **completed)
     const tempo_message_t *next=tempo_runtime_peek(c->child); if (!next) return TEMPO_COMPLETE;
     uint64_t expected=next->instance;
     int rc=tempo_runtime_set_limit(c->child,tempo_runtime_limit(c->parent)); if (rc<0) return child_error(c,rc);
-    rc=tempo_runtime_progress_budget(c->child,1); if (rc<0) return child_error(c,rc);
+    rc=c->hybrid ? tempo_runtime_dispatch_boundary(c->child,next->receive) : tempo_runtime_progress_budget(c->child,1);
+    if (rc<0) return child_error(c,rc);
     if (rc!=TEMPO_PROGRESSED) return TEMPO_ERR_STATE;
     *completed=tempo_runtime_last_execution_event(c->child);
     if (!*completed || (*completed)->instance!=expected) return TEMPO_ERR_STATE;
-    return TEMPO_PROGRESSED;
+    rc=copy_outputs(c); return rc<0?rc:TEMPO_PROGRESSED;
 }
-static int bind_profile(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *child,const tempo_composite_config_t *cfg,bool events)
+static int bind_profile(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *child,const tempo_composite_config_t *cfg,bool events,bool hybrid)
 {
     if (!parent || !child || !cfg || id>=parent->plan->n_parts || cfg->abi_version!=TEMPO_ABI_V2 ||
         cfg->struct_size!=sizeof(*cfg) || !cfg->max_progress_calls || (cfg->n_inputs && !cfg->inputs) ||
@@ -141,12 +165,15 @@ static int bind_profile(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *chi
     uint32_t depth=1;
     for (tempo_runtime_t *p=parent;p;p=p->composition_parent) { if (p==child) return TEMPO_ERR_CONFIG; if (p!=parent) depth++; }
     if (depth+child->composition_height>64) return TEMPO_ERR_OVERFLOW;
-    if (child->coordinated || child->periodic || child->hybrid || (!events && tempo_runtime_peek(child)) || (events && child->initial_output_emitted))
-        return tempo__runtime_fail(parent,TEMPO_ERR_UNSUPPORTED,events?"event composite '%s': requires a registered local director without initialize-time output emissions":"composite '%s': sampled profile requires a local numerical child without pending exact work",parent->parts[id].ctx.name);
+    if (child->coordinated || child->periodic || (child->hybrid!=hybrid) || (!events && tempo_runtime_peek(child)) || (events && child->initial_output_emitted))
+        return tempo__runtime_fail(parent,TEMPO_ERR_UNSUPPORTED,hybrid?"hybrid composite '%s': requires a local hybrid director without initialize-time output emissions":events?"event composite '%s': requires a registered local director without initialize-time output emissions":"composite '%s': sampled profile requires a local numerical child without pending exact work",parent->parts[id].ctx.name);
     if (events && cfg->n_inputs!=tempo_plan_n_inputs(parent->plan,id))
         return tempo__runtime_fail(parent,TEMPO_ERR_UNSUPPORTED,"event composite requires one map per input");
     uint64_t features=TEMPO_FEATURE_VARIABLE_STEP|TEMPO_FEATURE_PRE_EVENT|TEMPO_FEATURE_CONSTANT_INPUT|TEMPO_FEATURE_STAGED_EFFECTS|TEMPO_FEATURE_RESET|TEMPO_FEATURE_RESTORE_COMPLETE;
     if (events) features=TEMPO_FEATURE_EVENT|TEMPO_FEATURE_REGISTERED_WORK|TEMPO_FEATURE_EVENT_DIRECTOR|TEMPO_FEATURE_RESET|TEMPO_FEATURE_RESTORE_COMPLETE|TEMPO_FEATURE_STAGED_EFFECTS;
+    if (hybrid) features=TEMPO_FEATURE_EVENT|TEMPO_FEATURE_EVENT_DIRECTOR|TEMPO_FEATURE_VARIABLE_STEP|
+        TEMPO_FEATURE_PRE_EVENT|TEMPO_FEATURE_EARLY_RETURN|TEMPO_FEATURE_BOUNDARY_EVENTS|
+        TEMPO_FEATURE_RESET|TEMPO_FEATURE_RESTORE_COMPLETE|TEMPO_FEATURE_STAGED_EFFECTS;
     if (!child->policy.save_state) features&=~TEMPO_FEATURE_RESTORE_COMPLETE;
     tempo_time_t resolution=1;
     for (uint32_t i=0;i<child->plan->n_parts;i++) {
@@ -154,7 +181,9 @@ static int bind_profile(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *chi
         tempo_runtime_capabilities(child,i,&caps); tempo_runtime_clocks(child,i,&clocks);
         uint64_t need=TEMPO_FEATURE_VARIABLE_STEP|TEMPO_FEATURE_PRE_EVENT|TEMPO_FEATURE_CONSTANT_INPUT|TEMPO_FEATURE_STAGED_EFFECTS;
         if (events) need=TEMPO_FEATURE_EVENT|TEMPO_FEATURE_REGISTERED_WORK;
-        if ((events && child->parts[i].adapter.advance) || (caps.features&need)!=need || caps.period || caps.fixed_step || child->parts[i].commit_serial ||
+        if (hybrid) need=TEMPO_FEATURE_RESTORE_COMPLETE|TEMPO_FEATURE_STAGED_EFFECTS|
+            (child->parts[i].adapter.advance ? TEMPO_FEATURE_VARIABLE_STEP|TEMPO_FEATURE_PRE_EVENT|TEMPO_FEATURE_BOUNDARY_EVENTS : TEMPO_FEATURE_EVENT|TEMPO_FEATURE_REGISTERED_WORK);
+        if ((events && !hybrid && child->parts[i].adapter.advance) || (caps.features&need)!=need || caps.period || caps.fixed_step || child->parts[i].commit_serial ||
             clocks.reached.reached.time!=child->cfg.start || clocks.reached.reached.microstep)
             return tempo__runtime_fail(parent,TEMPO_ERR_UNSUPPORTED,"composite '%s': child '%s' requires initial variable pre-event constant-input staged execution",parent->parts[id].ctx.name,tempo_plan_participant_name(child->plan,i));
         features&=caps.features | ~(TEMPO_FEATURE_RESET|TEMPO_FEATURE_RESTORE_COMPLETE|TEMPO_FEATURE_STAGED_EFFECTS);
@@ -175,13 +204,30 @@ static int bind_profile(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *chi
     if (!c->inputs || !c->outputs) { free(c->inputs); free(c->outputs); free(c); return TEMPO_ERR_NO_MEMORY; }
     if (cfg->n_inputs) memcpy(c->inputs,cfg->inputs,cfg->n_inputs*sizeof(*c->inputs));
     if (cfg->n_outputs) memcpy(c->outputs,cfg->outputs,cfg->n_outputs*sizeof(*c->outputs));
-    c->child=child; c->parent=parent; c->n_inputs=cfg->n_inputs; c->n_outputs=cfg->n_outputs; c->budget=cfg->max_progress_calls;
+    c->hybrid=hybrid; c->child=child; c->parent=parent; c->n_inputs=cfg->n_inputs; c->n_outputs=cfg->n_outputs; c->budget=cfg->max_progress_calls;
     tempo_adapter_t adapter={TEMPO_V2_INIT(tempo_adapter_t),.name="composite",
         .capabilities={TEMPO_V2_INIT(tempo_capabilities_v2_t),.features=features,.resolution=resolution},
         .initialize=initialize,.advance=advance,.save_state=save,.restore_state=restore,.release_state=release,.reset=reset,.destroy=destroy};
     if (events) {
-        adapter.advance=NULL;
+        if (!hybrid) adapter.advance=NULL;
+        else adapter.boundary=boundary;
         adapter.peek_event=peek_event; adapter.progress_event=progress_event;
+    }
+    if (hybrid) {
+        for (uint32_t i=0;i<cfg->n_inputs;i++) {
+            if (!(child->parts[cfg->inputs[i].child_participant].caps.features&TEMPO_FEATURE_EVENT)) {
+                free(c->inputs); free(c->outputs); free(c);
+                return tempo__runtime_fail(parent,TEMPO_ERR_UNSUPPORTED,"hybrid composite '%s': mapped child input lacks exact EVENT capability",parent->parts[id].ctx.name);
+            }
+            tempo_port_desc_t port; tempo_plan_local_port(parent->plan,id,TEMPO_PORT_INPUT,cfg->inputs[i].parent_port,&port);
+            uint32_t writer=parent->plan->input_writer[port.global_index];
+            if (writer!=TEMPO_ID_ANY && parent->plan->exchange[writer].kind!=TEMPO_COMM_EVENT) {
+                free(c->inputs); free(c->outputs); free(c);
+                return tempo__runtime_fail(parent,TEMPO_ERR_UNSUPPORTED,"hybrid composite '%s': boundary inputs must be exact events",parent->parts[id].ctx.name);
+            }
+        }
+        rc=tempo_runtime_delegate_events(child);
+        if (rc<0) { free(c->inputs); free(c->outputs); free(c); return rc; }
     }
     rc=tempo_runtime_bind(parent,id,&adapter,c);
     if (rc<0) { free(c->inputs); free(c->outputs); free(c); return rc; }
@@ -197,9 +243,12 @@ static int bind_profile(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *chi
 }
 
 int tempo_composite_bind(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *child,const tempo_composite_config_t *cfg)
-{ return bind_profile(parent,id,child,cfg,false); }
+{ return bind_profile(parent,id,child,cfg,false,false); }
 int tempo_event_composite_bind(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *child,const tempo_composite_config_t *cfg)
-{ return bind_profile(parent,id,child,cfg,true); }
+{ return bind_profile(parent,id,child,cfg,true,false); }
+
+int tempo_hybrid_composite_bind(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *child,const tempo_composite_config_t *cfg)
+{ return bind_profile(parent,id,child,cfg,true,true); }
 
 typedef struct { tempo_runtime_t *runtime; uint32_t id; const char *name; } event_leaf;
 static int collect_leaves(tempo_runtime_t *r,event_leaf **leaves,uint32_t *count,uint32_t *capacity)
@@ -263,7 +312,7 @@ static int collect_routes(tempo_runtime_t *owner,tempo_runtime_t *at,uint32_t id
     if (tempo_plan_local_port(at->plan,id,TEMPO_PORT_OUTPUT,output,&port)<0) return TEMPO_ERR_CONFIG;
     for (uint32_t k=at->plan->out_route_off[port.global_index];k<at->plan->out_route_off[port.global_index+1];k++) {
         uint32_t index=at->plan->out_route_idx[k]; const tempo_route_t *route=&at->plan->routes[index];
-        if (at->plan->exchange[index].kind!=TEMPO_COMM_EVENT) return TEMPO_ERR_UNSUPPORTED;
+        if (at->plan->exchange[index].kind!=TEMPO_COMM_EVENT) continue;
         tempo_runtime_t *target=at; uint32_t destination=route->dst_participant;
         uint32_t input=at->plan->inputs[route->dst_global].local_index;
         while (target->parts[destination].event_child) {
@@ -315,10 +364,11 @@ int tempo__event_tree_compile(tempo_runtime_t *r)
     int rc=collect_leaves(r,&leaves,&count,&capacity); if (rc<0) { free(leaves); return rc; }
     qsort(leaves,count,sizeof(*leaves),leaf_order);
     for (uint32_t i=0;i<count;i++) {
-        uint64_t need=TEMPO_FEATURE_EVENT|TEMPO_FEATURE_REGISTERED_WORK;
-        if ((leaves[i].runtime->parts[leaves[i].id].caps.features&need)!=need ||
-            leaves[i].runtime->parts[leaves[i].id].adapter.advance) {
-            free(leaves); return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"event hierarchy requires registered event-only leaves");
+        tempo_runtime_part_t *part=&leaves[i].runtime->parts[leaves[i].id];
+        uint64_t need=part->adapter.advance ? TEMPO_FEATURE_VARIABLE_STEP|TEMPO_FEATURE_PRE_EVENT|
+            TEMPO_FEATURE_BOUNDARY_EVENTS|TEMPO_FEATURE_RESTORE_COMPLETE|TEMPO_FEATURE_STAGED_EFFECTS : TEMPO_FEATURE_EVENT|TEMPO_FEATURE_REGISTERED_WORK;
+        if ((part->caps.features&need)!=need) {
+            free(leaves); return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"event hierarchy requires registered event leaves or complete restorable hybrid boundaries");
         }
         if (i && !strcmp(leaves[i-1].name,leaves[i].name)) {
             free(leaves); return tempo__runtime_fail(r,TEMPO_ERR_CONFIG,"event hierarchy requires globally unique configured leaf names");

@@ -9,7 +9,7 @@ typedef struct {
     double initial;
     tempo_time_t trigger,max_reached;
     bool source,registered,echo,ignore_boundary,mutate_boundary,coupled,history_variant;
-    bool unresolved,overshoot,no_boundary_cap;
+    bool unresolved,overshoot,no_boundary_cap,interval_export;
     unsigned advances,probes,saves,releases;
 } model;
 static void output(model *m) { m->ctx->outputs[0].scalar.f64=m->source ? m->s.u : m->s.x; }
@@ -54,6 +54,10 @@ static int advance(void *self,const tempo_time_grant_t *grant,tempo_step_result_
     *result=(tempo_step_result_t){.request_id=grant->request_id,.reached=tempo_tag(target,0),
         .phase=TEMPO_PRE_EVENT,.reason=found||m->unresolved?TEMPO_EVENT:TEMPO_TARGET_REACHED};
     if (m->unresolved) return TEMPO_OK;
+    if (found && m->interval_export) {
+        tempo_payload_t value={.type=TEMPO_TYPE_FLOAT64,.scalar.f64=1};
+        return tempo_emit(m->ctx,0,tempo_tag(target,0),&value);
+    }
     if (found) return announce(m,tempo_tag(target,0));
     if (m->history_variant) {
         tempo_payload_t v={.type=TEMPO_TYPE_FLOAT64,.scalar.f64=m->s.x};
@@ -91,6 +95,46 @@ static const tempo_adapter_t adapter={TEMPO_V2_INIT(tempo_adapter_t),.name="hybr
     .initialize=initialize,.advance=advance,.boundary=boundary,.event=event,.save_state=save,
     .restore_state=restore,.release_state=release,.reset=reset};
 typedef struct { tempo_plan_t *plan; tempo_runtime_t *runtime; uint32_t source,sink; } fixture;
+static unsigned composite_depth;
+static tempo_plan_t *child_plans[128]; static unsigned n_child_plans;
+static tempo_runtime_t *child_runtime(const char *name,tempo_time_t end)
+{
+    tempo_federation_spec_t *spec=tempo_spec_new(); uint32_t id;
+    CHECK_I(tempo_spec_set_policy(spec,"hybrid"),TEMPO_OK); CHECK_I(tempo_spec_set_end_time(spec,end),TEMPO_OK);
+    CHECK_I(tempo_spec_add_participant(spec,name,"fixture",&id),TEMPO_OK);
+    CHECK_I(tempo_spec_add_port(spec,id,"timer",TEMPO_PORT_INPUT,TEMPO_TYPE_INT64,0,NULL),TEMPO_OK);
+    CHECK_I(tempo_spec_add_port(spec,id,"command",TEMPO_PORT_INPUT,TEMPO_TYPE_FLOAT64,0,NULL),TEMPO_OK);
+    CHECK_I(tempo_spec_add_port(spec,id,"sample",TEMPO_PORT_INPUT,TEMPO_TYPE_FLOAT64,0,NULL),TEMPO_OK);
+    CHECK_I(tempo_spec_add_port(spec,id,"out",TEMPO_PORT_OUTPUT,TEMPO_TYPE_FLOAT64,0,NULL),TEMPO_OK);
+    tempo_diagnostics_t diagnostic; tempo_plan_t *plan=tempo_compile(spec,&diagnostic); CHECK(plan); tempo_spec_free(spec);
+    child_plans[n_child_plans++]=plan;
+    tempo_runtime_config_t cfg={TEMPO_V2_INIT(tempo_runtime_config_t),.end=end,.work_budget=1,.max_microsteps=32,.max_pending=128,.max_payload=1024};
+    tempo_runtime_t *r=tempo_runtime_new(plan,&cfg); CHECK(r); return r;
+}
+static void bind_hybrid_child(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *child)
+{
+    tempo_boundary_map_t inputs[]={{0,0,0},{1,0,1},{2,0,2}},output={0,0,0};
+    tempo_composite_config_t cfg={TEMPO_V2_INIT(tempo_composite_config_t),.inputs=inputs,.n_inputs=3,
+        .outputs=&output,.n_outputs=1,.max_progress_calls=10000};
+    CHECK_I(tempo_hybrid_composite_bind(parent,id,child,&cfg),TEMPO_OK);
+    tempo_capabilities_v2_t caps; CHECK_I(tempo_runtime_capabilities(parent,id,&caps),TEMPO_OK);
+    CHECK(!(caps.features&TEMPO_FEATURE_CONSTANT_INPUT));
+}
+static void bind_model(tempo_runtime_t *root,uint32_t id,const tempo_adapter_t *leaf_adapter,model *m,tempo_time_t end)
+{
+    if (!composite_depth) { CHECK_I(tempo_runtime_bind(root,id,leaf_adapter,m),TEMPO_OK); return; }
+    tempo_runtime_t *child=child_runtime(tempo_plan_participant_name(tempo_runtime_plan(root),id),end);
+    CHECK_I(tempo_runtime_bind(child,0,leaf_adapter,m),TEMPO_OK);
+    uint32_t child_order=0;
+    tempo_hybrid_config_t cfg={TEMPO_V2_INIT(tempo_hybrid_config_t),.max_boundary_retries=16,
+        .numerical={TEMPO_V2_INIT(tempo_numerical_config_t),.step=end/2,.coupling=TEMPO_GAUSS_SEIDEL,.order=&child_order,.order_count=1}};
+    CHECK_I(tempo_runtime_start(child,tempo_hybrid_policy(),&cfg),TEMPO_OK);
+    for (unsigned i=1;i<composite_depth;i++) {
+        tempo_runtime_t *parent=child_runtime("wrapper",end); bind_hybrid_child(parent,0,child);
+        CHECK_I(tempo_runtime_start(parent,tempo_hybrid_policy(),&cfg),TEMPO_OK); child=parent;
+    }
+    bind_hybrid_child(root,id,child);
+}
 static fixture setup(model *a,model *b,bool reverse,tempo_time_t delay,tempo_time_t end,bool sampled)
 {
     fixture f={0}; tempo_federation_spec_t *s=tempo_spec_new();
@@ -122,8 +166,8 @@ static fixture setup(model *a,model *b,bool reverse,tempo_time_t delay,tempo_tim
         source_adapter.capabilities.features &= ~(TEMPO_FEATURE_VARIABLE_STEP|TEMPO_FEATURE_PRE_EVENT|TEMPO_FEATURE_EARLY_RETURN|TEMPO_FEATURE_BOUNDARY_EVENTS|TEMPO_FEATURE_CONSTANT_INPUT);
         source_adapter.capabilities.features |= TEMPO_FEATURE_REGISTERED_WORK;
     }
-    CHECK_I(tempo_runtime_bind(f.runtime,f.source,&source_adapter,a),TEMPO_OK);
-    CHECK_I(tempo_runtime_bind(f.runtime,f.sink,&adapter,b),TEMPO_OK);
+    bind_model(f.runtime,f.source,&source_adapter,a,end);
+    bind_model(f.runtime,f.sink,&adapter,b,end);
     return f;
 }
 static tempo_hybrid_config_t configuration(tempo_time_t step,uint32_t order[2],bool adaptive,bool iterative)
@@ -145,6 +189,8 @@ static void cleanup(fixture *f,model *a,model *b)
 {
     tempo_runtime_free(f->runtime); tempo_plan_free(f->plan);
     CHECK_U64(a->saves,a->releases); CHECK_U64(b->saves,b->releases);
+    for (unsigned i=0;i<n_child_plans;i++) tempo_plan_free(child_plans[i]);
+    n_child_plans=0;
 }
 static void exact_input_and_same_time_mode(void)
 {
@@ -320,9 +366,53 @@ static void delegated_scope_replay(void)
     CHECK_I(run(&f),TEMPO_COMPLETE); CHECK_F(b.s.x,.7,1e-12); CHECK_U64(b.s.received,1);
     cleanup(&f,&a,&b);
 }
+static void nested_hybrid_directors(void)
+{
+    tempo_semantic_key_t keys[3]; tempo_tag_t productions[3]; uint32_t causes[3];
+    const unsigned depths[]={0,1,3};
+    for (unsigned delayed=0;delayed<2;delayed++)
+    for (unsigned level=0;level<3;level++) for (unsigned reverse=0;reverse<2;reverse++)
+    for (unsigned method=0;method<4;method++) {
+        composite_depth=depths[level]; tempo_time_t delay=delayed?200000000:0;
+        model a={.source=true,.trigger=300000000},b={.trigger=TEMPO_TIME_NEVER,.echo=true};
+        fixture f=setup(&a,&b,reverse,delay,1000000000,false); uint32_t order[]={0,1};
+        tempo_hybrid_config_t c=configuration(1000000000,order,method&1,method&2);
+        CHECK_I(tempo_runtime_start(f.runtime,tempo_hybrid_policy(),&c),TEMPO_OK);
+        for (unsigned repeat=0;repeat<2;repeat++) {
+            CHECK_I(run(&f),TEMPO_COMPLETE); CHECK_F(b.s.x,delayed?.5:.7,1e-12);
+            CHECK_U64(a.s.fires,1); CHECK_U64(b.s.received,1); CHECK_U64(b.s.last.time,300000000+delay);
+            CHECK_U64(b.s.last.microstep,delayed?0:2); CHECK_U64(a.s.last.microstep,delayed?1:3);
+            CHECK_U64(tempo_runtime_committed_count(f.runtime),3);
+            for (unsigned i=0;i<3;i++) {
+                const tempo_message_t *m=tempo_runtime_committed_event(f.runtime,i); if (!m) continue;
+                uint32_t cause=0;
+                for (unsigned j=0;j<i;j++) if (tempo_runtime_committed_event(f.runtime,j)->instance==m->cause) cause=j+1;
+                if (!level && !reverse && !method && !repeat) { keys[i]=m->order; productions[i]=m->production; causes[i]=cause; }
+                else { CHECK_I(tempo_semantic_key_compare(&keys[i],&m->order),0); CHECK_I(tempo_tag_cmp(productions[i],m->production),0); CHECK_U64(causes[i],cause); }
+            }
+            if (!repeat) CHECK_I(tempo_runtime_reset(f.runtime),TEMPO_OK);
+        }
+        cleanup(&f,&a,&b); composite_depth=0;
+    }
+}
+static void unsupported_interval_export(void)
+{
+    composite_depth=3;
+    model a={.source=true,.trigger=300000000,.interval_export=true},b={.trigger=TEMPO_TIME_NEVER};
+    fixture f=setup(&a,&b,true,0,1000000000,false); uint32_t order[]={0,1};
+    tempo_hybrid_config_t c=configuration(1000000000,order,false,false);
+    CHECK_I(tempo_runtime_start(f.runtime,tempo_hybrid_policy(),&c),TEMPO_OK);
+    CHECK_I(tempo_runtime_run(f.runtime),TEMPO_ERR_UNSUPPORTED);
+    CHECK(strstr(tempo_runtime_error(f.runtime),"interval event export"));
+    CHECK_U64(b.s.received,0); CHECK_U64(b.s.time,0); CHECK_U64(a.s.time,0);
+    CHECK_U64(tempo_runtime_committed_count(f.runtime),0);
+    cleanup(&f,&a,&b); composite_depth=0;
+}
 int main(void)
 {
-    RUN(delegated_scope_replay); RUN(delegated_boundaries); RUN(exact_input_and_same_time_mode); RUN(hidden_early_boundary);
+    composite_depth=3; RUN(exact_input_and_same_time_mode); composite_depth=0;
+    composite_depth=2; RUN(registered_source_and_zero_boundary); composite_depth=0;
+    RUN(unsupported_interval_export); RUN(nested_hybrid_directors); RUN(delegated_scope_replay); RUN(delegated_boundaries); RUN(exact_input_and_same_time_mode); RUN(hidden_early_boundary);
     RUN(registered_source_and_zero_boundary); RUN(history_and_contract_failures); RUN(progress_and_capability_errors);
     return TEST_RESULT();
 }

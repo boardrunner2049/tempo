@@ -22,6 +22,8 @@ native_hybrid = executable('native_hybrid', 'native_hybrid.c',
   include_directories: include_directories('../include'), link_with: libtempo)
 test('native_hybrid_example', native_hybrid)
 test('native_adaptive_hybrid_example', native_hybrid, args: ['--adaptive'])
+test('native_nested_hybrid_example', native_hybrid, args: ['--nested'])
+test('native_nested_adaptive_hybrid_example', native_hybrid, args: ['--nested', '--adaptive'])
 
 native_composition = executable('native_composition', 'native_composition.c',
   include_directories: include_directories('../include'), link_with: libtempo)

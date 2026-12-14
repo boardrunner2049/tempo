@@ -508,3 +508,39 @@ Verification: all 30 normal Meson suites passed, including Python. Five focused
 sanitizer suites passed; the added delegated-scope replay case then passed in
 both normal and sanitizer builds. Generated declarations and whitespace checks
 passed.
+
+## M4 hybrid composite binding and native example
+
+Following `c48dd53`, `tempo_hybrid_composite_bind` now connects real child hybrid
+directors to parent numerical advancement, discovery and exact reaction
+selection. The first mapping profile has exact inputs and mapped output
+candidates/event aliases. Child policies retain their numerical method and
+step. Parent early-boundary recovery restores complete child scopes. A reached
+grant checks every child clock, fixing a test-discovered premature completion
+for registered-event-only children. Event dispatch refreshes composite output
+candidates without adding wrapper semantic records.
+
+The hybrid suite compares flat/nested committed keys, production tags and causal
+references at depths one and three, both registration orders, zero/positive
+delays, fixed/iterative/adaptive parent methods, reset, registered and discovered
+boundaries, zero-time events and exact input at 0.3 s. The unchanged native
+integrator example now runs through three directors with `--nested`, optionally
+`--adaptive`; both variants are normal Meson tests. Public API/CFFI changes are
+additive; descriptor layouts remain unchanged.
+
+Initial expanded tests failed because queue emptiness allowed a composite to
+report a grant before a registered child clock reached it. Requiring actual
+child reached times corrected that behavior; all focused checks then passed.
+Trial boundary inspection and effect-history views now include descendant
+queues. Cross-director continuous-trial exports remain explicitly rejected and
+have a no-accepted-effect/restore regression until transactional destination
+queues are implemented. Boundary-reaction exports are exercised successfully.
+M4 still needs that service, broader sampled boundaries and conservative bounds;
+M5–M8 and the full original deliverable remain active.
+
+Verification: the full 32-suite run passed after the registered-clock repair.
+Seven focused sanitizer suites passed; final hybrid capability and interval-
+export rejection checks also passed in normal and sanitizer builds. The new
+composite does not advertise constant sampled-input support. Both nested
+example commands printed the expected 0.7 endpoint and 300000000 ns input time.
+Generated CFFI declarations and whitespace checks passed.

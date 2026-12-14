@@ -44,8 +44,12 @@ static const tempo_adapter_t adapter={TEMPO_V2_INIT(tempo_adapter_t),.name="even
     .save_state=save,.restore_state=restore,.release_state=release};
 int main(int argc,char **argv)
 {
-    bool adaptive=argc==2 && !strcmp(argv[1],"--adaptive");
-    if (argc>1 && !adaptive) { fprintf(stderr,"usage: native_hybrid [--adaptive]\n"); return 2; }
+    bool adaptive=false,nested=false;
+    for (int i=1;i<argc;i++) {
+        if (!strcmp(argv[i],"--adaptive")) adaptive=true;
+        else if (!strcmp(argv[i],"--nested")) nested=true;
+        else { fprintf(stderr,"usage: native_hybrid [--adaptive] [--nested]\n"); return 2; }
+    }
     tempo_federation_spec_t *spec=tempo_spec_new(); tempo_plan_t *plan=NULL; tempo_runtime_t *runtime=NULL;
     integrator model={0}; int result=1; uint32_t id;
     if (!spec) return 1;
@@ -60,12 +64,30 @@ int main(int argc,char **argv)
         .work_budget=8,.max_microsteps=100,.max_pending=128,.max_payload=1024};
     runtime=tempo_runtime_new(plan,&configuration); if (!runtime) goto cleanup;
     REQUIRE(tempo_runtime_bind(runtime,id,&adapter,&model));
-    tempo_payload_t value={.type=TEMPO_TYPE_FLOAT64,.scalar.f64=1};
-    REQUIRE(tempo_runtime_inject(runtime,id,0,tempo_tag(300000000,0),&value));
     tempo_hybrid_config_t hybrid={TEMPO_V2_INIT(tempo_hybrid_config_t),.max_boundary_retries=16,
         .numerical={TEMPO_V2_INIT(tempo_numerical_config_t),.step=1000000000,
             .step_control=adaptive?TEMPO_STEP_DOUBLING:TEMPO_STEP_FIXED,.min_step=2,.max_step=1000000000,
             .max_retries=16,.error_absolute_tolerance=1e-8}};
+    if (nested) {
+        uint32_t order=0;
+        tempo_hybrid_config_t local=hybrid;
+        local.numerical.step=100000000; local.numerical.step_control=TEMPO_STEP_FIXED;
+        local.numerical.coupling=TEMPO_GAUSS_SEIDEL; local.numerical.order=&order; local.numerical.order_count=1;
+        REQUIRE(tempo_runtime_start(runtime,tempo_hybrid_policy(),&local));
+        for (unsigned level=0;level<2;level++) {
+            tempo_runtime_t *parent=tempo_runtime_new(plan,&configuration); if (!parent) goto cleanup;
+            tempo_boundary_map_t map={0,0,0};
+            tempo_composite_config_t composition={TEMPO_V2_INIT(tempo_composite_config_t),
+                .inputs=&map,.outputs=&map,.n_inputs=1,.n_outputs=1,.max_progress_calls=10000};
+            if (tempo_hybrid_composite_bind(parent,0,runtime,&composition)<0) {
+                fprintf(stderr,"%s\n",tempo_runtime_error(parent)); tempo_runtime_free(parent); goto cleanup;
+            }
+            runtime=parent;
+            if (!level) REQUIRE(tempo_runtime_start(runtime,tempo_hybrid_policy(),&local));
+        }
+    }
+    tempo_payload_t value={.type=TEMPO_TYPE_FLOAT64,.scalar.f64=1};
+    REQUIRE(tempo_runtime_inject(runtime,id,0,tempo_tag(300000000,0),&value));
     REQUIRE(tempo_runtime_start(runtime,tempo_hybrid_policy(),&hybrid));
     if (tempo_runtime_run(runtime)!=TEMPO_COMPLETE) goto cleanup;
     printf("x=%.9f reached=%llu ns input=%llu ns events=%u\n",model.state.x,

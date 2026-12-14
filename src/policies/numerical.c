@@ -85,6 +85,10 @@ static int validate_profile(tempo_runtime_t *r, const tempo_numerical_config_t *
     for (uint32_t i = 0; i < n; i++) {
         tempo_capabilities_v2_t caps;
         tempo_runtime_capabilities(r, i, &caps);
+        if (!hybrid && (caps.features&TEMPO_FEATURE_EVENT_DIRECTOR)) {
+            char message[256]; snprintf(message,sizeof(message),"numerical policy participant '%s': event-director boundaries require a hybrid parent",tempo_plan_participant_name(plan,i));
+            return tempo_runtime_fail(r,TEMPO_ERR_UNSUPPORTED,message);
+        }
         if (!c->algebraic && (!hybrid || (caps.features & TEMPO_FEATURE_VARIABLE_STEP)) && (c->step % caps.resolution ||
             (runtime_cfg.end - runtime_cfg.start) % caps.resolution)) {
             char message[256];

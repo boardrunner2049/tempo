@@ -36,6 +36,13 @@ TEMPO_API int tempo_composite_bind(tempo_runtime_t *parent,uint32_t participant,
  * checkpoints. A parent scope then covers the whole event tree.
  * Ownership and depth rules match tempo_composite_bind. */
 TEMPO_API int tempo_event_composite_bind(tempo_runtime_t *,uint32_t,tempo_runtime_t *,const tempo_composite_config_t *);
+/* Hybrid child director with transparent exact input maps and candidate
+ * output maps. All boundary inputs in this profile are exact; sampled input
+ * boundaries require a separate compatible numerical composition. The child
+ * must implement complete staged restoration and delegated hybrid reactions.
+ * Continuous progress stops before the earliest child event; the enclosing
+ * hybrid director coordinates its reaction. Ownership/depth rules above apply. */
+TEMPO_API int tempo_hybrid_composite_bind(tempo_runtime_t *,uint32_t,tempo_runtime_t *,const tempo_composite_config_t *);
 /* Bind an unconnected sampled input at an idle boundary. Payload is copied.
  * Explicit provenance describes the constant estimate's source and interval;
  * its sample tag may be an endpoint estimate. Never use for exact events.

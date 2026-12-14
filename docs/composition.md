@@ -54,8 +54,9 @@ work; it advertises no exact-event reaction or boundary-discovery capability.
 It supplies no event conversion, composite output-bound derivation or broker
 placement. The separate registered-event profile below supplies registered event
 selection, incoming/outgoing boundary routing, and retained parent ingress across
-whole-tree restoration. Mixed event-parent/hybrid-child examples and composite
-output bounds remain required M4 work. They are not implied by sampled hierarchy.
+whole-tree restoration. The hybrid profile below adds delegated continuous advancement and exact
+boundary reactions. General interval-effect exports and composite output bounds
+remain required M4 work. They are not implied by sampled hierarchy.
 
 ## Runnable evidence
 
@@ -119,8 +120,9 @@ limits are 64 director levels and 65,536 leaves. Initialization registers timers
 or injects events; initialize-time output emission is rejected in this profile
 so assembling/resetting wrappers cannot lose an early output.
 
-This profile currently rejects numerical/hybrid or conservative parent
-coordination. Complete restoration requires each leaf to support complete
+This registered-event profile rejects conservative parent coordination. A
+hybrid parent may coordinate its registered work alongside advancing regions;
+the hybrid composite profile below supplies advancing child directors. Complete restoration requires each leaf to support complete
 checkpointing and staged effects, and every local director to save its state. Local leaf-to-leaf connections inside a child
 remain normal event connections; enclosing input and output connections are supported.
 These limitations remain implementation work, not completed M4 combinations.
@@ -171,3 +173,56 @@ checks nested acceptance, duplicate receipt, epoch/reset behavior, absent child
 restoration, callback failure during partial checkpointing, and destruction with
 pending provisional work and dirty ingress. All checkpoint resources are
 released on these paths.
+
+## Hybrid child directors
+
+`tempo_hybrid_composite_bind` binds a started local hybrid runtime through the
+same ownership, time-base, depth and copied-map rules. In this initial profile,
+all mapped input ports are exact event boundaries. Sampled input connections
+are rejected; numerical coupling within the child remains available. Output
+candidates copy from mapped child outputs, while exact emissions made during
+boundary reactions route through ordinary compiled output aliases. Mapped
+children must support exact reactions, complete staged restoration, and either
+variable pre-event advancement with complete boundary discovery or registered
+event work. The child's own numerical method and communication step remain
+independent of its parent's.
+
+Continuous advancement delegates to the child director within the parent's
+ceiling. It returns an early event boundary without consuming that occurrence.
+The parent restores/retries its enclosing interval when needed. A reached
+ceiling requires every child clock, including registered-event participants, to
+report that time; an empty pre-boundary queue is insufficient. Once all parent
+participants reach the boundary, recursive discovery and explicit delegated
+reaction dispatch process the leaf occurrence. Wrapper hops add no time,
+microstep or committed reaction. Candidate outputs refresh after reactions,
+and normal sampled-view rules control their later numerical use.
+
+Root trial boundary inspection includes pending descendant work. Numerical
+history comparisons include descendant queues as well as locally staged
+outputs, with a bounded copied view. Scope checkpointing covers child models,
+local directors, pending events and logical counters. A numerical-only parent
+rejects an event director instead of ignoring its boundaries.
+
+Run the three-director example with unchanged integrator adapter code:
+
+```sh
+build/examples/native_hybrid --nested
+build/examples/native_hybrid --nested --adaptive
+```
+
+Both report `x=0.700000000 reached=1000000000 ns input=300000000 ns events=1`.
+The inner directors use explicit Gauss–Seidel ordering and 100 ms steps; the
+outer director uses Jacobi with a 1 s maximum interval and optional step doubling.
+The tests additionally compare flat/nested normalized keys, production tags and
+causes under reversed registration, depths one and three, zero/positive delays,
+iteration, adaptive stepping, zero-time boundaries, registered timers and reset.
+
+M4 remains incomplete. Cross-director effects emitted *during a continuous
+trial* require transactional queues covering every affected destination. Until
+that service is implemented, such an export returns an explicit unsupported
+error naming its source and destination; the failed parent trial restores its
+state and publishes no accepted effect. Boundary-reaction exports work because
+all affected continuous work has already reached that boundary. General
+sampled input boundary mappings for this hybrid profile and derived conservative
+composite bounds also remain required work. None of this enables process
+transport or optimistic commitment.
