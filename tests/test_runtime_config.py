@@ -264,3 +264,74 @@ def test_config_rejects_incompatible_composite():
     raw = wrap(child, "time_stepped", step="0.5s", inputs={"bad": {"child": "A.in", "kind": "event"}})
     with pytest.raises(ConfigError, match="boundary kind"):
         from_dict(raw)
+
+
+def test_conservative_trace_explains_delivery_grant(tmp_path):
+    import json
+    from tempo.types import ObservationKind
+    raw = {"runtime": {"end_time": "1s"}, "regions": [{"name": "federation", "execution": "event"}],
+           "coordination": {"mode": "conservative", "window": "1s"},
+           "participants": [{"name": "source", "type": "counter", "emit_events": True},
+                            {"name": "plant", "type": "integrator"}],
+           "connections": [{"from": "source.out", "to": "plant.command", "kind": "event", "delay": "0.2s"}],
+           "events": [{"to": "source.command", "time": "0.3s", "value": 1}]}
+    with from_dict(raw) as plain:
+        plain.run()
+        expected = plain.committed_events
+        expected_output = plain.output("plant")
+    raw["trace"] = {"enabled": True, "capacity": 512}
+    with from_dict(raw) as sim:
+        sim.run()
+        assert sim.output("plant") == expected_output == .5
+        assert sim.committed_events == expected
+        trace = sim.trace
+        inputs = [r for r in trace.records if r["kind"] == ObservationKind.GRANT_INPUT]
+        assert inputs and all(r["participant_name"] == "plant" for r in inputs)
+        assert any(r["tag"] == [500000000, 0] for r in inputs)
+        grants = [r for r in trace.records if r["kind"] == ObservationKind.GRANT and r["tag"] == [500000000, 0]]
+        assert grants
+        assert any(r["instance"] == grants[0]["instance"] for r in inputs)
+        bounds = [r for r in trace.records if r["kind"] == ObservationKind.CHANNEL_BOUND]
+        assert any(r["instance"] == 1 and r["trial"] == 0 for r in bounds)
+        assert all(r["policy"] == "conservative" and r["region"] == "federation" for r in trace.records)
+        region, = trace.regions
+        assert region["participants"] == ["source", "plant"]
+        assert region["semantic_ids"] == [1, 0]
+        assert region["routes"][0]["source"] == "source.out"
+        assert region["routes"][0]["destination"] == "plant.command"
+        assert region["routes"][0]["delay_ns"] == 200000000
+        trace.save(tmp_path / "explained.json")
+        assert json.loads((tmp_path / "explained.json").read_text())["regions"] == trace.regions
+        sim.reset().run()
+        assert sim.trace.regions[0]["epoch"] == 2
+        assert sim.committed_events == expected
+
+
+@pytest.mark.parametrize("child_capacity", [None, 2])
+def test_nested_trace_preserves_director_context(child_capacity):
+    child = numerical()
+    child["regions"][0].update(name="plant", step="0.25s")
+    if child_capacity is not None:
+        child["trace"] = {"enabled": True, "capacity": child_capacity}
+    raw = wrap(child, "time_stepped", step="0.5s", outputs={"A": "A.out", "B": "B.out"})
+    raw["regions"][0]["coupling"] = "gauss_seidel"
+    raw["trace"] = {"enabled": True, "capacity": 256}
+    with from_dict(raw) as sim:
+        sim.run()
+        assert (sim.output("group", "A"), sim.output("group", "B")) == (2.0625, 2.625)
+        trace = sim.trace
+        scopes = {tuple(r["scope"]) for r in trace.records}
+        assert scopes == {(), ("group",)}
+        outer, inner = trace.regions
+        assert outer["name"] == "outer" and inner["name"] == "plant"
+        assert inner["participants"] == ["A", "B"]
+        assert outer["settings"]["coupling"] == "gauss_seidel"
+        assert inner["settings"].get("coupling", "jacobi") == "jacobi"
+        assert inner["diagnostic_capacity"] == (256 if child_capacity is None else child_capacity)
+        assert trace.dropped == sum(r["diagnostic_dropped"] for r in trace.regions)
+        if child_capacity is not None:
+            assert inner["diagnostic_dropped"] > 0
+        assert all(r["participant_name"] in {"A", "B", None}
+                   for r in trace.records if r["scope"] == ["group"])
+        sim.reset().run()
+        assert sim.output("group", "B") == 2.625

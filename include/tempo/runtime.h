@@ -18,8 +18,23 @@ typedef enum tempo_observation_kind {
     TEMPO_OBS_TRIAL, TEMPO_OBS_ACCEPT, TEMPO_OBS_REJECT, TEMPO_OBS_COMMIT,
     TEMPO_OBS_ROLLBACK, TEMPO_OBS_CANCEL, TEMPO_OBS_GVT, TEMPO_OBS_FAILURE,
     TEMPO_OBS_ERROR_ESTIMATE, TEMPO_OBS_PROVISIONAL_ACCEPT, TEMPO_OBS_ACTIVATION, TEMPO_OBS_BOUNDARY,
-    TEMPO_OBS_MODEL_ASSERTION, TEMPO_OBS_MODEL_FINISHED
+    TEMPO_OBS_MODEL_ASSERTION, TEMPO_OBS_MODEL_FINISHED,
+    TEMPO_OBS_CHANNEL_BOUND, TEMPO_OBS_GRANT_CHANNEL, TEMPO_OBS_GRANT_INPUT,
+    TEMPO_OBS_GRANT_ACTIVITY, TEMPO_OBS_GRANT_LIMIT, TEMPO_OBS_STOP
 } tempo_observation_kind_t;
+/* Diagnostic field meanings (all IDs refer to this runtime's compiled plan):
+ * CHANNEL_BOUND: participant=destination, trial=connection, instance=covered
+ *   producer sequence, tag=effective receive bound, value=phase (-1 if unknown).
+ * GRANT_CHANNEL: participant=requester, instance=request ID, trial=connection,
+ *   tag/value=the effective bound/phase considered for this request.
+ * GRANT_INPUT: instance=request ID, trial=pending message instance, tag=receive.
+ * GRANT_ACTIVITY/LIMIT: instance=request ID, tag=local activity/execution ceiling.
+ * GRANT and REACHED: instance=request ID, value=authorized/reported phase.
+ * STOP: instance=request ID, tag=reached, value=reported stop reason.
+ * New kinds are additive; the record layout and existing kind numbers are
+ * unchanged. Epoch is tempo_runtime_epoch(); reset clears diagnostic history.
+ * Dependencies can be recorded for a request returning WAITING without a grant.
+ * Records never authorize progress and may be dropped by the diagnostic budget. */
 typedef struct tempo_observation {
     tempo_observation_kind_t kind;
     uint32_t participant;
@@ -76,6 +91,10 @@ TEMPO_API int tempo_runtime_fail(tempo_runtime_t *, int status, const char *mess
 TEMPO_API const tempo_plan_t *tempo_runtime_plan(const tempo_runtime_t *);
 TEMPO_API tempo_runtime_config_t tempo_runtime_configuration(const tempo_runtime_t *);
 TEMPO_API int tempo_runtime_capabilities(const tempo_runtime_t *, uint32_t, tempo_capabilities_v2_t *);
+/* Read the semantic ordering identity assigned to a local participant. Inspect
+ * after the enclosing root is started: hierarchy assembly can reassign IDs.
+ * IDs of routing/director wrappers do not represent leaf reactions. */
+TEMPO_API int tempo_runtime_semantic_id(const tempo_runtime_t *, uint32_t, uint32_t *);
 TEMPO_API int tempo_runtime_clocks(const tempo_runtime_t *, uint32_t, tempo_progress_state_t *);
 TEMPO_API int tempo_runtime_value(const tempo_runtime_t *, uint32_t, tempo_port_dir_t, uint32_t, tempo_payload_t *);
 

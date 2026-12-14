@@ -325,8 +325,9 @@ int tempo_trial_advance(tempo_trial_t *t, uint32_t id, tempo_step_result_t *out)
         p->outputs[i].generation++;
     }
     tempo_observation_t o = { .kind = TEMPO_OBS_REACHED, .participant = id,
-        .tag = out->reached, .trial = t->id };
+        .tag = out->reached, .trial = t->id, .instance=out->request_id, .value=out->phase };
     tempo_runtime_observe(r, &o);
+    o.kind=TEMPO_OBS_STOP; o.value=out->reason; tempo_runtime_observe(r, &o);
     return TEMPO_OK;
 }
 int tempo_trial_idle(tempo_trial_t *t, uint32_t id)

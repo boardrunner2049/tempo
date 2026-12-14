@@ -181,8 +181,20 @@ int tempo_runtime_refresh_bounds(tempo_runtime_t *r)
         const tempo_route_t *route = &r->plan->routes[i];
         tempo_bound_t b = delayed(r, r->production_bounds[route->src_participant], route->delay);
         b.epoch = r->epoch; b.covered_sequence = r->parts[route->src_participant].origin_sequence;
+        tempo_bound_t previous = {0};
+        if (r->cfg.diagnostic_capacity) tempo_channel_effective(r->channels[i], &previous);
         int rc = tempo_channel_offer(r->channels[i], &b);
         if (rc < 0) return tempo__runtime_fail(r, rc, "provider '%s': %s", r->provider.name, tempo_channel_error(r->channels[i]));
+        if (r->cfg.diagnostic_capacity) {
+            tempo_bound_t effective;
+            tempo_channel_effective(r->channels[i], &effective);
+            if (compare_bound(&previous, &effective) || previous.covered_sequence != effective.covered_sequence) {
+                tempo_observation_t o = {.kind=TEMPO_OBS_CHANNEL_BOUND, .participant=route->dst_participant,
+                    .tag=effective.tag, .instance=effective.covered_sequence, .trial=i,
+                    .value=effective.known ? (double)effective.phase : -1};
+                tempo_runtime_observe(r, &o);
+            }
+        }
     }
     return TEMPO_OK;
 }
@@ -223,20 +235,35 @@ int tempo_runtime_grant(tempo_runtime_t *r, uint32_t id, tempo_time_grant_t *out
     if (rc < 0) return rc;
     tempo_tag_t boundary = p->clocks.requested.desired;
     if (boundary.time >= r->execution_limit) boundary=tempo_tag(r->execution_limit,0);
+    tempo_observation_t dependency = {.kind=TEMPO_OBS_GRANT_LIMIT, .participant=id,
+        .tag=tempo_tag(r->execution_limit,0), .instance=p->clocks.requested.request_id};
+    tempo_runtime_observe(r, &dependency);
     for (uint32_t i = 0; i < r->plan->n_routes; i++) {
         if (r->plan->routes[i].dst_participant != id) continue;
         tempo_bound_t b;
         tempo_channel_effective(r->channels[i], &b);
+        dependency.kind=TEMPO_OBS_GRANT_CHANNEL; dependency.tag=b.tag; dependency.trial=i;
+        dependency.value=b.known ? (double)b.phase : -1;
+        tempo_runtime_observe(r, &dependency);
         if (!b.known) return TEMPO_WAITING;
         if (tempo_tag_cmp(b.tag, boundary) < 0) boundary = b.tag;
     }
     for (uint32_t i = 0; i < r->queue.n; i++) {
         const tempo_message_t *m = r->queue.items[i].record;
-        if (m->destination == id && tempo_tag_cmp(m->receive, boundary) < 0) boundary = m->receive;
+        if (m->destination == id) {
+            dependency.kind=TEMPO_OBS_GRANT_INPUT; dependency.tag=m->receive;
+            dependency.trial=m->instance; dependency.value=0;
+            tempo_runtime_observe(r, &dependency);
+            if (tempo_tag_cmp(m->receive, boundary) < 0) boundary = m->receive;
+        }
     }
     tempo_tag_t activity;
     if ((rc = tempo_runtime_next_activity(r, id, &activity)) < 0) return rc;
-    if (activity.time > p->clocks.reached.reached.time && tempo_tag_cmp(activity, boundary) < 0) boundary = activity;
+    if (activity.time > p->clocks.reached.reached.time && activity.time != TEMPO_TIME_NEVER) {
+        dependency.kind=TEMPO_OBS_GRANT_ACTIVITY; dependency.tag=activity;
+        dependency.trial=0; dependency.value=0; tempo_runtime_observe(r, &dependency);
+        if (tempo_tag_cmp(activity, boundary) < 0) boundary = activity;
+    }
     /* Advance evolves physical state; reactions at a later microstep are a
      * separate event operation. Do not invoke arbitrary zero-size steps. */
     boundary.microstep = 0;
@@ -258,7 +285,7 @@ int tempo_runtime_grant(tempo_runtime_t *r, uint32_t id, tempo_time_grant_t *out
         return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s': required event/grant boundary violates resolution or fixed step", p->ctx.name);
     *out = (tempo_time_grant_t){.request_id = p->clocks.requested.request_id, .allowed = boundary, .phase = phase};
     p->clocks.granted = *out; p->grant_pending = true; r->stats.grants++;
-    tempo_observation_t o = {.kind = TEMPO_OBS_GRANT, .participant = id, .tag = boundary, .instance = out->request_id};
+    tempo_observation_t o = {.kind = TEMPO_OBS_GRANT, .participant = id, .tag = boundary, .instance = out->request_id, .value=phase};
     tempo_runtime_observe(r, &o);
     return TEMPO_OK;
 }
@@ -321,8 +348,10 @@ int tempo_runtime_advance(tempo_runtime_t *r, uint32_t id, const tempo_time_gran
     p->request_pending = p->grant_pending = false;
     if (p->commit_serial == UINT64_MAX) return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "commit counter exhausted");
     p->commit_serial++;
-    tempo_observation_t o = {.kind = TEMPO_OBS_REACHED, .participant = id, .tag = out->reached, .instance = out->request_id};
-    tempo_runtime_observe(r, &o); r->active = TEMPO_ID_ANY;
+    tempo_observation_t o = {.kind = TEMPO_OBS_REACHED, .participant = id, .tag = out->reached, .instance = out->request_id, .value=out->phase};
+    tempo_runtime_observe(r, &o);
+    o.kind=TEMPO_OBS_STOP; o.value=out->reason; tempo_runtime_observe(r, &o);
+    r->active = TEMPO_ID_ANY;
     return work ? TEMPO_PROGRESSED : TEMPO_WAITING;
 }
 int tempo__runtime_event_ready(tempo_runtime_t *r, const tempo_message_t *m)

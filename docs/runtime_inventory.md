@@ -1398,3 +1398,18 @@ The new five-repetition firmware data in `fastdyn-coordination` retains all
 required counters, and supersedes (without deleting) the earlier timing run.
 The same audit found that conservative diagnostic records omitted bound/grant
 dependencies; this remains open until executable trace evidence is added.
+
+The grant-diagnostic gap is now covered by additive public observation kinds for
+channel updates and grant channel/input/activity/limit dependencies. Existing
+record layout and kind numbers are retained; headers, generated CFFI, Python
+enums and field semantics were updated together. Native tests reconstruct the
+10/8/7.3 ms case and correlate the original pending delivery with sequence
+coverage. The read-only semantic-ID accessor and scope-qualified JSON metadata
+make participant, region, policy and route identities explicit. Child diagnostic
+buffers inherit parent settings unless overridden; exported drops include every
+retained director. Numerical reached/stop records now retain request IDs too.
+Full Meson acceptance: 54/54. Focused sanitizer checks: 5 native suites and 48
+Python configuration/process/FMI/factory cases, all passing. Semantic trace and
+numerical results remain unchanged with tracing, reset and child buffer overflow.
+The continuation audit is still checking remaining explicit trace requirements;
+this evidence is not a renewed assignment-wide completion claim.

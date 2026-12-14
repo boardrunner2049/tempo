@@ -1,0 +1,12 @@
+ninja: Entering directory `/tmp/tempo-v2-asan'
+ninja: no work to do.
+1/5 tempo:runtime           OK              0.02s
+2/5 tempo:coordination      OK              0.02s
+3/5 tempo:numerical         OK              0.03s
+4/5 tempo:event_composition OK              0.04s
+5/5 tempo:hybrid            OK              0.39s
+
+Ok:                5   
+Fail:              0   
+
+Full log written to /tmp/tempo-v2-asan/meson-logs/testlog.txt

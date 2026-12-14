@@ -218,3 +218,43 @@ That output comes from `examples/motor_and_sensor.py`, built from
 `port_write` and `route_deliver` records alone. A richer cross-participant
 analysis — following one value through the federation and reporting where it
 surfaced — is phase 8; the information it needs is already in the records.
+
+
+## Grant justification and director identity
+
+Conservative execution emits additive `CHANNEL_BOUND`, `GRANT_CHANNEL`,
+`GRANT_INPUT`, `GRANT_ACTIVITY` and `GRANT_LIMIT` diagnostic kinds. A changed
+channel record captures its effective receive bound, endpoint phase and covered
+producer sequence. The request-specific records identify every considered
+incoming channel, pending message, known local activity and execution ceiling.
+They may precede a WAITING result; a record is never permission to execute.
+`GRANT` and `REACHED` carry their boundary phase, and `STOP` carries the actual
+adapter stop reason. Numerical reached/stop records retain the trial and request
+IDs so rejected trials remain identifiable.
+
+The existing record layout and kind numbers remain unchanged. The new kind
+field interpretations are documented beside `tempo_observation_t`; previously
+unused GRANT/REACHED `value` now reports phase. `trial` is a route index for channel
+records, and a pending transmission identity for `GRANT_INPUT`, rather than a
+numerical trial ID. Consumers must interpret fields according to kind. Covered
+sequences and identities remain integer fields; no 64-bit counter is converted
+to a floating-point payload. Epoch comes from the owning runtime and reset clears
+the diagnostic history. `tempo_runtime_semantic_id` exposes actual native
+ordering identities after root assembly rather than asking consumers to guess
+from registration order.
+
+V2 JSON exports a `regions` table containing scope path, configured region name,
+policy/settings, epoch, local participant names/semantic IDs, compiled route
+indices and endpoints, and capacity/drop counts. Every diagnostic record carries
+its scope/policy/name context. Child traces inherit their parent's capacity unless
+the child explicitly configures tracing; explicit overrides are respected.
+Export includes retained child records and sums drops across the director tree.
+Records are concatenated by region, preserving each region's execution order;
+this is not a fabricated global diagnostic chronology. Committed event order
+continues to come from the native semantic key and is unaffected by this export.
+
+`test_coordination.c` reconstructs the 10/8/7.3 ms request/grant/reached case and
+checks that the original delayed input's message ID and producer coverage appear
+in grant justification. Python tests compare traced/untraced committed results,
+check route and semantic identity maps, verify reset epochs, and inspect nested
+local directors with inherited and exhausted child diagnostic buffers.

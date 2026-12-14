@@ -9,7 +9,7 @@ from pathlib import Path
 from ._ffi import ffi, lib, parse_duration
 from .config import ConfigError, _reject_unknown
 from .errors import CompileError, TempoError, check
-from .types import Feature, PortType
+from .types import Feature, PortType, ObservationKind
 
 
 def _v2(typename, **fields):
@@ -242,6 +242,8 @@ class RuntimeSimulation:
 
     def _bind_composite(self, name, pid):
         child = self._children[name]
+        if "trace" not in child.configuration:
+            child._trace_request = self._trace_request
         child.compile()
         entry = self.configuration["participants"][pid]
         maps = []
@@ -528,14 +530,50 @@ class RuntimeSimulation:
 
     @property
     def trace(self):
-        if not self._runtime or not self._trace_request: return None
-        count = ffi.new("size_t *")
-        records = lib.tempo_runtime_observations(self._runtime, count)
-        diagnostics = [dict(kind=int(r.kind), participant=int(r.participant),
-                            tag=[int(r.tag.time), int(r.tag.microstep)],
-                            instance=int(r.instance), trial=int(r.trial), value=float(r.value))
-                       for r in records[0:count[0]]]
-        return RuntimeTrace(diagnostics, self.committed_events, self.stats["diagnostic_dropped"])
+        if not self._runtime: return None
+        diagnostics, regions = [], []
+        dropped = 0
+        enabled = False
+        def collect(sim, scope):
+            nonlocal dropped, enabled
+            enabled |= bool(sim._trace_request)
+            names = list(sim.ids)
+            semantic_ids = []
+            for pid in range(len(names)):
+                identity = ffi.new("uint32_t *")
+                check(lib.tempo_runtime_semantic_id(sim._runtime, pid, identity), "trace semantic identity")
+                semantic_ids.append(int(identity[0]))
+            routes = []
+            for index in range(lib.tempo_plan_n_routes(sim._plan)):
+                route = ffi.new("tempo_route_t *")
+                check(lib.tempo_plan_route(sim._plan, index, route), "trace route")
+                source = lib.tempo_plan_port(sim._plan, 1, route.src_global)
+                destination = lib.tempo_plan_port(sim._plan, 0, route.dst_global)
+                routes.append(dict(index=index, connection=int(route.connection_id),
+                    source=names[route.src_participant]+"."+ffi.string(source.name).decode(),
+                    destination=names[route.dst_participant]+"."+ffi.string(destination.name).decode(),
+                    delay_ns=int(route.delay)))
+            lost = int(lib.tempo_runtime_statistics(sim._runtime).diagnostic_dropped)
+            dropped += lost
+            regions.append(dict(scope=scope, name=sim.region.get("name", "root"), policy=sim.policy, settings=copy.deepcopy(sim.region),
+                epoch=int(lib.tempo_runtime_epoch(sim._runtime)), participants=names, semantic_ids=semantic_ids,
+                director_participants=list(sim._children), routes=routes,
+                diagnostic_capacity=sim._trace_request, diagnostic_dropped=lost))
+            count = ffi.new("size_t *")
+            records = lib.tempo_runtime_observations(sim._runtime, count)
+            for record in records[0:count[0]]:
+                pid = int(record.participant)
+                try: kind_name = ObservationKind(record.kind).name.lower()
+                except ValueError: kind_name = "extension"
+                diagnostics.append(dict(kind=int(record.kind), kind_name=kind_name, scope=scope,
+                    region=sim.region.get("name", "root"), policy=sim.policy,
+                    participant=pid, participant_name=names[pid] if pid < len(names) else None,
+                    tag=[int(record.tag.time), int(record.tag.microstep)], instance=int(record.instance),
+                    trial=int(record.trial), value=float(record.value)))
+            for name, child in sim._children.items():
+                collect(child, scope+[name])
+        collect(self, [])
+        return RuntimeTrace(diagnostics, self.committed_events, dropped, regions) if enabled else None
 
     @property
     def committed_events(self):
@@ -587,13 +625,14 @@ class RuntimeSimulation:
 
 class RuntimeTrace:
     """Copied V2 diagnostics plus committed semantic records, exported as JSON."""
-    def __init__(self, diagnostics, committed, dropped):
+    def __init__(self, diagnostics, committed, dropped, regions=None):
         self.records, self.committed, self.dropped = diagnostics, committed, dropped
+        self.regions = regions or []
     def __len__(self): return len(self.records)
     def dump(self, limit=50): return json.dumps(self.records[:limit], indent=2)
     def save(self, path):
         Path(path).write_text(json.dumps(dict(schema="tempo-runtime-v2", interval="half_open",
-            diagnostic_dropped=self.dropped, diagnostics=self.records,
+            diagnostic_dropped=self.dropped, diagnostics=self.records, regions=self.regions,
             committed_events=self.committed), indent=2)+"\n")
 
 

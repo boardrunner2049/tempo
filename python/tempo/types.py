@@ -263,3 +263,9 @@ class ObservationKind(IntEnum):
     BOUNDARY = 19
     MODEL_ASSERTION = 20
     MODEL_FINISHED = 21
+    CHANNEL_BOUND = 22
+    GRANT_CHANNEL = 23
+    GRANT_INPUT = 24
+    GRANT_ACTIVITY = 25
+    GRANT_LIMIT = 26
+    STOP = 27

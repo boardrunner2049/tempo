@@ -139,6 +139,19 @@ static void timing(tempo_time_t delay, bool reverse, bool known, bool cycle, uns
                 CHECK_U64(m->receive.microstep, delay ? 0 : 1);
                 CHECK(m->origin_sequence != 0); CHECK(m->epoch != 0);
             }
+            if (!cycle && delay == 200000) {
+                size_t count=0; bool queued=false, covered=false;
+                const tempo_observation_t *observations=tempo_runtime_observations(r,&count);
+                for (size_t i=0;i<count;i++) {
+                    const tempo_observation_t *o=&observations[i];
+                    if (o->kind==TEMPO_OBS_GRANT_INPUT && o->participant==dst && o->trial==m->instance) {
+                        CHECK_U64(o->tag.time,500000); queued=true;
+                    }
+                    if (o->kind==TEMPO_OBS_CHANNEL_BOUND && o->participant==dst && o->instance==m->origin_sequence)
+                        covered=true;
+                }
+                CHECK(queued); CHECK(covered);
+            }
             if (!repeat) CHECK_I(tempo_runtime_reset(r), TEMPO_OK);
         }
     }
@@ -263,6 +276,25 @@ static void separate_time_fields_and_failures(void)
             CHECK_U64(clock.granted.allowed.time, 8000000);
             CHECK_U64(clock.reached.reached.time, 7300000);
             CHECK_U64(clock.reached.request_id, 42);
+            size_t count=0; unsigned proof=0;
+            const tempo_observation_t *observations=tempo_runtime_observations(r,&count);
+            for (size_t i=0;i<count;i++) {
+                const tempo_observation_t *o=&observations[i];
+                if (o->participant!=worker || o->instance!=42) continue;
+                if (o->kind==TEMPO_OBS_GRANT_CHANNEL) {
+                    CHECK_U64(o->trial,0); CHECK_U64(o->tag.time,8000000);
+                    CHECK_U64(o->tag.microstep,1); CHECK_F(o->value,TEMPO_PRE_EVENT,0); proof|=1;
+                } else if (o->kind==TEMPO_OBS_GRANT) {
+                    CHECK_U64(o->tag.time,8000000); CHECK_F(o->value,grant.phase,0); proof|=2;
+                } else if (o->kind==TEMPO_OBS_REACHED) {
+                    CHECK_U64(o->tag.time,7300000); CHECK_F(o->value,result.phase,0); proof|=4;
+                } else if (o->kind==TEMPO_OBS_STOP) {
+                    CHECK_F(o->value,TEMPO_EVENT,0); proof|=8;
+                } else if (o->kind==TEMPO_OBS_GRANT_LIMIT) {
+                    CHECK_U64(o->tag.time,10000000); proof|=16;
+                }
+            }
+            CHECK_U64(proof,31);
             request.request_id = 41;
             CHECK_I(tempo_runtime_request(r, worker, &request), TEMPO_COORD_STALE);
             CHECK_I(tempo_runtime_clocks(r, worker, &clock), TEMPO_OK);

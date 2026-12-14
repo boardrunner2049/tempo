@@ -262,3 +262,11 @@ hexadecimal text. Runtime payload/capacity limits remain authoritative. Typed
 committed records contain semantic participant ranks, source/destination ports,
 production/receive tags, ordering key, payload type/value and nullable causal
 parent record index. Transport instance IDs are excluded from this semantic view.
+
+
+V2 trace JSON includes per-director `regions` metadata and scope-qualified child
+diagnostics. An omitted child `[trace]` inherits the parent capacity; an explicit
+child table overrides it. `diagnostic_dropped` is the sum over exported regions,
+with per-region counters retained. Exact committed records are unchanged.
+See [the diagnostic field contract](observability.md#grant-justification-and-director-identity)
+for bound coverage, grant dependencies, phases, stop reasons and semantic IDs.

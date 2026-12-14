@@ -2,10 +2,11 @@
 
 Select `tempo_hybrid_policy()` with `tempo_hybrid_config_t`. Its nested
 numerical configuration selects Jacobi or Gauss–Seidel, optional fixed-point
-iteration, and fixed or step-doubling control. The initial profile covers one
-local runtime. All external exact ingress must be registered before execution;
-live external ingress, distributed execution and nested directors need their
-own closure contracts and are not enabled by this policy.
+iteration, and fixed or step-doubling control. The local profile includes retained numerical/hybrid child directors through
+the [composite boundary contracts](composition.md). Initial external exact ingress
+is registered before execution; routed parent ingress is retained by the child
+ledger. Uncontrolled live ingress and distributed numerical coupling remain
+unsupported without their own closure contracts.
 
 ## Participant contract
 

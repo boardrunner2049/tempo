@@ -346,6 +346,12 @@ void tempo_runtime_observe(tempo_runtime_t *r, const tempo_observation_t *o)
     if (r->n_observations == r->cfg.diagnostic_capacity) { r->stats.diagnostic_dropped++; return; }
     r->observations[r->n_observations++] = *o;
 }
+int tempo_runtime_semantic_id(const tempo_runtime_t *r, uint32_t id, uint32_t *out)
+{
+    if (!r || !out || id>=r->plan->n_parts) return TEMPO_ERR_INVALID_ARG;
+    *out=r->parts[id].stable_id;
+    return TEMPO_OK;
+}
 const tempo_observation_t *tempo_runtime_observations(const tempo_runtime_t *r, size_t *count)
 {
     if (count) *count = r ? r->n_observations : 0;

@@ -1,0 +1,61 @@
+ninja: Entering directory `/data/tempo/build'
+ninja: no work to do.
+ 1/54 tempo:time                                     OK               0.08s
+ 2/54 tempo:trace                                    OK               0.08s
+ 3/54 tempo:compile                                  OK               0.07s
+ 4/54 tempo:graph                                    OK               0.07s
+ 5/54 tempo:scheduler                                OK               0.07s
+ 6/54 tempo:causality                                OK               0.07s
+ 7/54 tempo:runtime                                  OK               0.06s
+ 8/54 tempo:coordination                             OK               0.06s
+ 9/54 tempo:numerical                                OK               0.06s
+10/54 tempo:periodic                                 OK               0.05s
+11/54 tempo:hybrid                                   OK               0.05s
+12/54 tempo:limits                                   OK               0.05s
+13/54 tempo:scopes                                   OK               0.05s
+14/54 tempo:composition                              OK               0.05s
+15/54 tempo:ingress                                  OK               0.04s
+16/54 tempo:event_composition                        OK               0.04s
+17/54 tempo:wire                                     OK               0.04s
+18/54 tempo:wire_records                             OK               0.04s
+19/54 tempo:request_ledger                           OK               0.03s
+20/54 tempo:worker                                   OK               0.03s
+21/54 tempo:worker_wire                              OK               0.03s
+22/54 tempo:speculation                              OK               0.02s
+23/54 tempo:timewarp                                 OK               0.02s
+24/54 tempo:results                                  OK               0.01s
+25/54 tempo:fmi                                      OK               0.01s
+26/54 tempo:worker_session                           OK               0.24s
+27/54 tempo:broker                                   OK               0.75s
+28/54 tempo:process                                  OK              12.67s
+29/54 tempo:python                                   OK              42.92s
+30/54 tempo:external_policy_installed                OK               0.34s
+31/54 tempo:native_events_example                    OK               0.06s
+32/54 tempo:native_conservative_example              OK               0.06s
+33/54 tempo:native_jacobi_example                    OK               0.06s
+34/54 tempo:native_gauss_seidel_example              OK               0.05s
+35/54 tempo:native_iterative_jacobi_example          OK               0.05s
+36/54 tempo:native_iterative_gauss_seidel_example    OK               0.05s
+37/54 tempo:native_adaptive_example                  OK               0.05s
+38/54 tempo:native_adaptive_iterative_example        OK               0.05s
+39/54 tempo:native_periodic_example                  OK               0.04s
+40/54 tempo:native_hybrid_example                    OK               0.04s
+41/54 tempo:native_adaptive_hybrid_example           OK               0.04s
+42/54 tempo:native_nested_hybrid_example             OK               0.04s
+43/54 tempo:native_nested_adaptive_hybrid_example    OK               0.04s
+44/54 tempo:native_composition_jacobi_example        OK               0.03s
+45/54 tempo:native_composition_gauss_seidel_example  OK               0.03s
+46/54 tempo:native_mixed_hybrid_example              OK               0.03s
+47/54 tempo:native_mixed_adaptive_hybrid_example     OK               0.03s
+48/54 tempo:native_nested_conservative_example       OK               0.02s
+49/54 tempo:native_timewarp_example                  OK               0.02s
+50/54 tempo:native_timewarp_anti_first_example       OK               0.02s
+51/54 tempo:native_timewarp_event_reference          OK               0.02s
+52/54 integration - tempo:fmi_reference              OK               0.02s
+53/54 integration - tempo:fmi_reference_replay       OK               0.01s
+54/54 integration - tempo:fmi_reference_conservative OK               0.01s
+
+Ok:                54  
+Fail:              0   
+
+Full log written to /data/tempo/build/meson-logs/testlog.txt

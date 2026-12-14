@@ -223,8 +223,11 @@ typedef enum tempo_observation_kind {
     TEMPO_OBS_TRIAL, TEMPO_OBS_ACCEPT, TEMPO_OBS_REJECT, TEMPO_OBS_COMMIT,
     TEMPO_OBS_ROLLBACK, TEMPO_OBS_CANCEL, TEMPO_OBS_GVT, TEMPO_OBS_FAILURE,
     TEMPO_OBS_ERROR_ESTIMATE, TEMPO_OBS_PROVISIONAL_ACCEPT, TEMPO_OBS_ACTIVATION, TEMPO_OBS_BOUNDARY,
-    TEMPO_OBS_MODEL_ASSERTION, TEMPO_OBS_MODEL_FINISHED
+    TEMPO_OBS_MODEL_ASSERTION, TEMPO_OBS_MODEL_FINISHED,
+    TEMPO_OBS_CHANNEL_BOUND, TEMPO_OBS_GRANT_CHANNEL, TEMPO_OBS_GRANT_INPUT,
+    TEMPO_OBS_GRANT_ACTIVITY, TEMPO_OBS_GRANT_LIMIT, TEMPO_OBS_STOP
 } tempo_observation_kind_t;
+
 typedef struct tempo_observation {
     tempo_observation_kind_t kind;
     uint32_t participant;
@@ -263,6 +266,8 @@ int tempo_runtime_fail(tempo_runtime_t *, int status, const char *message);
 const tempo_plan_t *tempo_runtime_plan(const tempo_runtime_t *);
 tempo_runtime_config_t tempo_runtime_configuration(const tempo_runtime_t *);
 int tempo_runtime_capabilities(const tempo_runtime_t *, uint32_t, tempo_capabilities_v2_t *);
+
+int tempo_runtime_semantic_id(const tempo_runtime_t *, uint32_t, uint32_t *);
 int tempo_runtime_clocks(const tempo_runtime_t *, uint32_t, tempo_progress_state_t *);
 int tempo_runtime_value(const tempo_runtime_t *, uint32_t, tempo_port_dir_t, uint32_t, tempo_payload_t *);
 
