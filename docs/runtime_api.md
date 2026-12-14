@@ -310,3 +310,14 @@ duplicate handling before and after acceptance, epoch reset, resource limits,
 semantic-key collisions and malformed/provisional-message rejection. The
 sampled composite adapter does not yet expose event boundary maps; wiring this
 ingress service into full event/hybrid hierarchy remains M4 work.
+
+## Event director adapters
+
+The `EVENT_DIRECTOR` capability adds borrowed pending-event inspection and one
+bounded local progress operation to the adapter descriptor. Parent runtime
+selection compares child semantic keys with its own queue; the completed record
+must match the selected occurrence. `tempo_runtime_progress_budget` supplies an
+explicit work budget without changing the child configuration. Descriptor sizes,
+CFFI and Python capability flags change together. See [event composites](composition.md#registered-event-hierarchy)
+for the implemented incoming-boundary profile and remaining outgoing/mixed-mode
+work.

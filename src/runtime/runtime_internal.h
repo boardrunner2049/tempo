@@ -6,6 +6,7 @@
 #include "tempo/numerical.h"
 #include "tempo/periodic.h"
 #include "tempo/hybrid.h"
+#include "tempo/composition.h"
 typedef struct tempo_periodic_state tempo_periodic_state_t;
 
 typedef struct tempo_runtime_part {
@@ -13,6 +14,9 @@ typedef struct tempo_runtime_part {
     tempo_capabilities_v2_t caps;
     tempo_adapter_context_t ctx;
     void *self;
+    tempo_runtime_t *event_child;
+    const tempo_boundary_map_t *event_inputs;
+    uint32_t n_event_inputs;
     bool bound, initialized, permanent_finished, request_pending, grant_pending;
     uint32_t stable_id;
     uint64_t emission, commit_serial, origin_sequence;
@@ -27,7 +31,7 @@ typedef struct tempo_runtime_part {
 struct tempo_runtime {
     const tempo_plan_t *plan;
     tempo_runtime_t *composition_parent;
-    uint32_t composition_height;
+    uint32_t composition_height, n_event_directors;
     tempo_runtime_config_t cfg;
     tempo_time_t execution_limit, latest_reaction;
     tempo_semantic_key_t latest_semantic_key;
@@ -58,7 +62,7 @@ struct tempo_runtime {
     bool scope_restoring;
     tempo_trial_t *trial;
     tempo_periodic_state_t *periodic;
-    bool evaluating, hybrid;
+    bool evaluating, hybrid, initial_output_emitted;
     uint64_t next_trial;
 };
 
@@ -83,6 +87,8 @@ int tempo__runtime_enqueue(tempo_runtime_t *, tempo_message_t *);
 int tempo__runtime_event_ready(tempo_runtime_t *, const tempo_message_t *);
 void tempo__runtime_coordination_free(tempo_runtime_t *);
 int tempo__runtime_coordination_reset(tempo_runtime_t *);
+int tempo__event_tree_compile(tempo_runtime_t *);
+const tempo_message_t *tempo__select_event(const tempo_runtime_t *,uint32_t *);
 int tempo__next_instance(tempo_runtime_t *,uint64_t *);
 bool tempo__scope_accepts(const tempo_scope_t *,uint32_t,const tempo_message_t *);
 void tempo__ingress_clear(tempo_runtime_t *);

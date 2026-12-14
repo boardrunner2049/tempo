@@ -63,6 +63,7 @@ int tempo_runtime_enable_periodic(tempo_runtime_t *r, const tempo_periodic_confi
     if (!r || !c || c->abi_version != TEMPO_ABI_V2 || c->struct_size != sizeof(*c) ||
         !c->activations || !c->count || c->sample_phase != TEMPO_SAMPLE_BEFORE_INSTANT) return TEMPO_ERR_CONFIG;
     if (r->failure) return r->failure;
+    if (r->n_event_directors) return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"event composite requires a registered-event parent director");
     if (r->started || r->initializing || r->in_callback || r->trial || r->coordinated || r->periodic || r->hybrid) return TEMPO_ERR_STATE;
     uint32_t n = r->plan->n_parts;
     if (c->count > n) return tempo__runtime_fail(r, TEMPO_ERR_CONFIG, "periodic policy: duplicate/extra activations");

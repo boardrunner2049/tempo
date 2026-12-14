@@ -71,3 +71,6 @@ test('composition', composition_test, timeout: 60)
 ingress_test = executable('test_ingress', 'test_ingress.c',
   include_directories: include_directories('../include'), link_with: libtempo)
 test('ingress', ingress_test, timeout: 60)
+event_composition_test = executable('test_event_composition', 'test_event_composition.c',
+  include_directories: include_directories('../include'), link_with: libtempo)
+test('event_composition', event_composition_test, timeout: 60)

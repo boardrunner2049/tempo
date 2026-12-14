@@ -153,6 +153,9 @@ typedef struct tempo_adapter {
     void (*release_state)(void *, void *token);
     int (*reset)(void *);
     void (*destroy)(void *);
+
+    const tempo_message_t *(*peek_event)(void *);
+    int (*progress_event)(void *, const tempo_message_t **completed);
 } tempo_adapter_t;
 
 int tempo_emit(const tempo_adapter_context_t *, uint32_t output,
@@ -235,6 +238,8 @@ void tempo_runtime_free(tempo_runtime_t *);
 int tempo_runtime_bind(tempo_runtime_t *, uint32_t, const tempo_adapter_t *, void *self);
 int tempo_runtime_start(tempo_runtime_t *, const tempo_policy_t *, const void *configuration);
 int tempo_runtime_progress(tempo_runtime_t *);
+
+int tempo_runtime_progress_budget(tempo_runtime_t *,uint32_t budget);
 int tempo_runtime_run(tempo_runtime_t *);
 int tempo_runtime_reset(tempo_runtime_t *);
 
@@ -391,6 +396,8 @@ typedef struct tempo_composite_config {
 
 int tempo_composite_bind(tempo_runtime_t *parent,uint32_t participant,
                                   tempo_runtime_t *child,const tempo_composite_config_t *);
+
+int tempo_event_composite_bind(tempo_runtime_t *,uint32_t,tempo_runtime_t *,const tempo_composite_config_t *);
 
 int tempo_runtime_bind_sample(tempo_runtime_t *,uint32_t participant,
                                        uint32_t input,const tempo_payload_t *,

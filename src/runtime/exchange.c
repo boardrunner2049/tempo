@@ -63,6 +63,20 @@ static int identity(tempo_runtime_t *r, tempo_message_t *m, uint32_t source)
 int tempo__runtime_enqueue(tempo_runtime_t *r, tempo_message_t *m)
 {
     tempo_delivery_t d = {0};
+    if (m->destination>=r->plan->n_parts) return TEMPO_ERR_INVALID_ARG;
+    tempo_runtime_part_t *destination=&r->parts[m->destination];
+    if (destination->event_child) {
+        for (uint32_t i=0;i<destination->n_event_inputs;i++) {
+            const tempo_boundary_map_t *map=&destination->event_inputs[i];
+            if (map->parent_port!=m->destination_port) continue;
+            tempo_runtime_t *child=destination->event_child;
+            m->destination=map->child_participant; m->destination_port=map->child_port;
+            m->order.destination=child->parts[m->destination].stable_id; m->order.port=m->destination_port;
+            m->flags|=TEMPO_MESSAGE_ROUTED;
+            return tempo__runtime_enqueue(child,m);
+        }
+        return tempo__runtime_fail(r,TEMPO_ERR_CONFIG,"event composite input has no boundary mapping");
+    }
     if (r->queue.n >= r->cfg.max_pending)
         return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "pending event limit %u exceeded at %llu:%u", r->cfg.max_pending, (unsigned long long)m->receive.time, m->receive.microstep);
     d.time = m->receive.time; d._pad = m->receive.microstep;
@@ -134,6 +148,11 @@ int tempo_emit(const tempo_adapter_context_t *ctx, uint32_t output,
     tempo_port_desc_t port;
     if (!r) return TEMPO_ERR_STATE;
     if (r->failure) return r->failure;
+    if (r->initializing) {
+        r->initial_output_emitted=true;
+        if (r->n_event_directors) return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,
+            "event hierarchy initialization must register autonomous events instead of emitting outputs");
+    }
     if (r->evaluating) return tempo__runtime_fail(r, TEMPO_ERR_PARTICIPANT, "algebraic evaluation cannot emit events or timers");
     if (tempo_plan_local_port(r->plan, r->active, TEMPO_PORT_OUTPUT, output, &port) < 0)
         return tempo__runtime_fail(r, TEMPO_ERR_INVALID_ARG, "participant '%s': invalid emission output %u", ctx->name, output);
@@ -244,10 +263,57 @@ int tempo__runtime_enqueue_activation(tempo_runtime_t *r, uint32_t id, tempo_tim
     if (rc < 0) free(copy);
     return rc;
 }
+const tempo_message_t *tempo__select_event(const tempo_runtime_t *r,uint32_t *director)
+{
+    *director=TEMPO_ID_ANY;
+    if (!r) return NULL;
+    const tempo_delivery_t *d=tempo__dq_peek(&r->queue);
+    const tempo_message_t *least=d?d->record:NULL;
+    if (r->n_event_directors) for (uint32_t i=0;i<r->plan->n_parts;i++) {
+        const tempo_runtime_part_t *p=&r->parts[i];
+        if (!(p->caps.features&TEMPO_FEATURE_EVENT_DIRECTOR)) continue;
+        const tempo_message_t *candidate=p->adapter.peek_event(p->self);
+        if (candidate && (!least || tempo_semantic_key_compare(&candidate->order,&least->order)<0)) {
+            least=candidate; *director=i;
+        }
+    }
+    return least;
+}
 const tempo_message_t *tempo_runtime_peek(const tempo_runtime_t *r)
 {
-    const tempo_delivery_t *d = r ? tempo__dq_peek(&r->queue) : NULL;
-    return d ? d->record : NULL;
+    uint32_t director; return tempo__select_event(r,&director);
+}
+static int dispatch_director(tempo_runtime_t *r,uint32_t id)
+{
+    tempo_runtime_part_t *p=&r->parts[id];
+    if (r->scope || r->coordinated || r->hybrid || r->periodic)
+        return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"event director dispatch requires the local registered-event profile");
+    if (r->n_committed==UINT32_MAX || p->commit_serial==UINT64_MAX) return TEMPO_ERR_OVERFLOW;
+    int rc=TEMPO_RESERVE(&r->committed,&r->cap_committed,r->n_committed+1,tempo_message_t *);
+    if (rc<0) return rc;
+    const tempo_message_t *selected=p->adapter.peek_event(p->self);
+    if (!selected) return TEMPO_ERR_STATE;
+    tempo_message_t *copy=tempo__message_copy(selected); if (!copy) return TEMPO_ERR_NO_MEMORY;
+    const tempo_message_t *completed=NULL;
+    r->in_callback=true;
+    rc=p->adapter.progress_event(p->self,&completed);
+    r->in_callback=false;
+    if (rc<0) { free(copy); return tempo__runtime_fail(r,rc,"event director '%s' failed",p->ctx.name); }
+    if (rc!=TEMPO_PROGRESSED || !completed || completed->instance!=copy->instance || completed->cause!=copy->cause ||
+        tempo_tag_cmp(completed->production,copy->production) || tempo_tag_cmp(completed->receive,copy->receive) ||
+        tempo_semantic_key_compare(&completed->order,&copy->order) || !tempo__payload_equal(&completed->value,&copy->value)) {
+        free(copy); return tempo__runtime_fail(r,TEMPO_ERR_STATE,"event director '%s' failed to complete its selected leaf reaction",p->ctx.name);
+    }
+    copy->flags|=TEMPO_MESSAGE_ROUTED;
+    r->committed[r->n_committed++]=copy;
+    if (!r->has_semantic_key || tempo_semantic_key_compare(&copy->order,&r->latest_semantic_key)>0) r->latest_semantic_key=copy->order;
+    r->has_semantic_key=true;
+    if (r->latest_reaction==TEMPO_TIME_NEVER || copy->receive.time>r->latest_reaction) r->latest_reaction=copy->receive.time;
+    p->clocks.reached.reached=p->clocks.speculative=p->clocks.committed=copy->receive;
+    p->clocks.reached.reason=TEMPO_EVENT; p->clocks.reached.phase=TEMPO_CLOSED_BOUNDARY;
+    p->commit_serial++; r->stats.events++; r->stats.committed++;
+    tempo_observation_t observation={.kind=TEMPO_OBS_EVENT,.participant=id,.tag=copy->receive,.instance=copy->instance};
+    tempo_runtime_observe(r,&observation); return TEMPO_PROGRESSED;
 }
 
 int tempo_runtime_dispatch(tempo_runtime_t *r)
@@ -265,9 +331,16 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
                 return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED,
                     "uncoordinated dispatch requires REGISTERED_WORK for participant '%s'", r->parts[i].ctx.name);
     }
-    peek = tempo_runtime_peek(r);
+    uint32_t director;
+    peek = tempo__select_event(r,&director);
     if (!peek || peek->receive.time >= r->execution_limit)
         return r->execution_limit < r->cfg.end ? TEMPO_WAITING : TEMPO_COMPLETE;
+    if (director!=TEMPO_ID_ANY) {
+        if (peek->receive.microstep>r->cfg.max_microsteps)
+            return tempo__runtime_fail(r,TEMPO_ERR_NON_CONVERGENT,"event director '%s' cycle at %llu:%u exceeds parent microstep limit %u",
+                r->parts[director].ctx.name,(unsigned long long)peek->receive.time,peek->receive.microstep,r->cfg.max_microsteps);
+        return dispatch_director(r,director);
+    }
     if (peek->receive.microstep > r->cfg.max_microsteps)
         return tempo__runtime_fail(r, TEMPO_ERR_NON_CONVERGENT, "event cycle at %llu:%u exceeds microstep limit %u; '%s' -> '%s' connection %u", (unsigned long long)peek->receive.time, peek->receive.microstep, r->cfg.max_microsteps, (peek->source == TEMPO_ID_ANY || (peek->flags&TEMPO_MESSAGE_ROUTED)) ? "external/routed" : r->parts[peek->source].ctx.name, r->parts[peek->destination].ctx.name, peek->connection);
     if (r->coordinated) {

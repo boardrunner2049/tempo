@@ -45,6 +45,8 @@ TEMPO_API void tempo_runtime_free(tempo_runtime_t *);
 TEMPO_API int tempo_runtime_bind(tempo_runtime_t *, uint32_t, const tempo_adapter_t *, void *self);
 TEMPO_API int tempo_runtime_start(tempo_runtime_t *, const tempo_policy_t *, const void *configuration);
 TEMPO_API int tempo_runtime_progress(tempo_runtime_t *);
+/* Explicit bounded work for a containing director; same lifecycle/result rules. */
+TEMPO_API int tempo_runtime_progress_budget(tempo_runtime_t *,uint32_t budget);
 TEMPO_API int tempo_runtime_run(tempo_runtime_t *); /* Returns WAITING unchanged. */
 TEMPO_API int tempo_runtime_reset(tempo_runtime_t *);
 /* Enclosing-director ceiling, independent of configured end. Initially end.

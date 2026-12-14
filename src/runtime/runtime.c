@@ -69,7 +69,8 @@ static int check_caps(tempo_runtime_t *r, uint32_t id, const tempo_capabilities_
         return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s': capability ABI mismatch", r->plan->parts[id].name);
     if ((f & TEMPO_FEATURE_BOUNDARY_EVENTS) && !a->boundary) missing = "boundary";
     if ((f & TEMPO_FEATURE_PERIODIC) && !a->activate) missing = "activate";
-    if ((f & TEMPO_FEATURE_EVENT) && !a->event) missing = "event";
+    if ((f & TEMPO_FEATURE_EVENT_DIRECTOR) && (!a->peek_event || !a->progress_event)) missing = "peek/progress event director";
+    if ((f & TEMPO_FEATURE_EVENT) && !a->event && !(f & TEMPO_FEATURE_EVENT_DIRECTOR)) missing = "event";
     if ((f & TEMPO_FEATURE_VARIABLE_STEP) && !a->advance) missing = "advance";
     if ((f & TEMPO_FEATURE_EVALUATE) && !a->evaluate) missing = "evaluate";
     if ((f & TEMPO_FEATURE_KNOWN_ACTIVITY) && !a->next_activity) missing = "next_activity";
@@ -79,7 +80,7 @@ static int check_caps(tempo_runtime_t *r, uint32_t id, const tempo_capabilities_
         (!a->save_state || !a->restore_state || !a->release_state)) missing = "save/restore/release_state";
     if (missing)
         return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s': claimed capability requires %s callback", r->plan->parts[id].name, missing);
-    if ((f & ~((UINT64_C(1) << 16) - 1)) || (f & TEMPO_FEATURE_SERIALIZE_STATE))
+    if ((f & ~((UINT64_C(1) << 17) - 1)) || (f & TEMPO_FEATURE_SERIALIZE_STATE))
         return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s': unknown capability or unavailable state serialization profile", r->plan->parts[id].name);
     if (a->advance && !(f & TEMPO_FEATURE_VARIABLE_STEP) && !caps->fixed_step)
         return tempo__runtime_fail(r, TEMPO_ERR_CONFIG, "participant '%s': advance callback needs a declared step contract", r->plan->parts[id].name);
@@ -183,6 +184,7 @@ int tempo_runtime_bind(tempo_runtime_t *r, uint32_t id, const tempo_adapter_t *a
     r->parts[id].caps = a->capabilities;
     r->parts[id].self = self;
     r->parts[id].bound = true;
+    if (a->capabilities.features&TEMPO_FEATURE_EVENT_DIRECTOR) r->n_event_directors++;
     return TEMPO_OK;
 }
 
@@ -218,12 +220,12 @@ static int requirements(tempo_runtime_t *r, const void *configuration)
             static const char *const names[] = { "EVENT", "REGISTERED_WORK", "PRE_EVENT",
                 "VARIABLE_STEP", "CONSTANT_INPUT", "EARLY_RETURN", "EVALUATE",
                 "RESTORE_COMPLETE", "SERIALIZE_STATE", "REPLAYABLE", "STAGED_EFFECTS",
-                "RESET", "OUTPUT_BOUND", "KNOWN_ACTIVITY", "PERIODIC", "BOUNDARY_EVENTS" };
+                "RESET", "OUTPUT_BOUND", "KNOWN_ACTIVITY", "PERIODIC", "BOUNDARY_EVENTS", "EVENT_DIRECTOR" };
             uint32_t first = 0;
-            while (first < 16 && !(missing & (UINT64_C(1) << first))) first++;
+            while (first < 17 && !(missing & (UINT64_C(1) << first))) first++;
             return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED,
                 "policy '%s': participant '%s' lacks required %s capability (missing mask 0x%llx)",
-                r->policy.name, r->plan->parts[i].name, first < 16 ? names[first] : "unknown",
+                r->policy.name, r->plan->parts[i].name, first < 17 ? names[first] : "unknown",
                 (unsigned long long)missing);
         }
     }
@@ -253,6 +255,7 @@ int tempo_runtime_start(tempo_runtime_t *r, const tempo_policy_t *policy, const 
     r->policy = *policy;
     rc = requirements(r, configuration);
     if (rc < 0) return rc;
+    if ((rc=tempo__event_tree_compile(r))<0) return rc;
     r->initializing = true;
     for (uint32_t i = 0; i < r->plan->n_parts; i++) {
         tempo_runtime_part_t *p = &r->parts[i];
@@ -280,21 +283,23 @@ int tempo_runtime_start(tempo_runtime_t *r, const tempo_policy_t *policy, const 
     return TEMPO_OK;
 }
 
-int tempo_runtime_progress(tempo_runtime_t *r)
+int tempo_runtime_progress_budget(tempo_runtime_t *r,uint32_t budget)
 {
     int rc;
-    if (!r) return TEMPO_ERR_INVALID_ARG;
+    if (!r || !budget) return TEMPO_ERR_INVALID_ARG;
     if (r->failure) return r->failure;
-    if (!r->started) return TEMPO_ERR_STATE;
+    if (!r->started || r->in_callback) return TEMPO_ERR_STATE;
     if (r->ingress_dirty) return TEMPO_WAITING;
     if (r->finished) return TEMPO_COMPLETE;
-    rc = r->policy.progress(r->policy_state, r->cfg.work_budget);
+    rc = r->policy.progress(r->policy_state, budget);
     if (r->failure) return r->failure;
     if (rc < 0) return tempo__runtime_fail(r, rc, "policy '%s' failed", r->policy.name);
     if (rc > TEMPO_COMPLETE) return tempo__runtime_fail(r, TEMPO_ERR_STATE, "policy '%s' returned invalid progress code", r->policy.name);
     if (rc == TEMPO_COMPLETE) r->finished = true;
     return rc;
 }
+int tempo_runtime_progress(tempo_runtime_t *r)
+{ return r?tempo_runtime_progress_budget(r,r->cfg.work_budget):TEMPO_ERR_INVALID_ARG; }
 int tempo_runtime_run(tempo_runtime_t *r)
 {
     int rc;

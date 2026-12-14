@@ -114,26 +114,44 @@ static int mapping(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *child,
     }
     return TEMPO_OK;
 }
-int tempo_composite_bind(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *child,const tempo_composite_config_t *cfg)
+static const tempo_message_t *peek_event(void *self) { return tempo_runtime_peek(((composite *)self)->child); }
+static int progress_event(void *self,const tempo_message_t **completed)
+{
+    composite *c=self; *completed=NULL;
+    const tempo_message_t *next=tempo_runtime_peek(c->child); if (!next) return TEMPO_COMPLETE;
+    uint64_t expected=next->instance; size_t before=tempo_runtime_committed_count(c->child);
+    int rc=tempo_runtime_set_limit(c->child,tempo_runtime_limit(c->parent)); if (rc<0) return child_error(c,rc);
+    rc=tempo_runtime_progress_budget(c->child,1); if (rc<0) return child_error(c,rc);
+    if (tempo_runtime_committed_count(c->child)!=before+1) return TEMPO_ERR_STATE;
+    *completed=tempo_runtime_committed_event(c->child,before);
+    if ((*completed)->instance!=expected) return TEMPO_ERR_STATE;
+    return TEMPO_PROGRESSED;
+}
+static int bind_profile(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *child,const tempo_composite_config_t *cfg,bool events)
 {
     if (!parent || !child || !cfg || id>=parent->plan->n_parts || cfg->abi_version!=TEMPO_ABI_V2 ||
-        cfg->struct_size!=sizeof(*cfg) || !cfg->max_progress_calls) return TEMPO_ERR_INVALID_ARG;
+        cfg->struct_size!=sizeof(*cfg) || !cfg->max_progress_calls || (cfg->n_inputs && !cfg->inputs) ||
+        (cfg->n_outputs && !cfg->outputs)) return TEMPO_ERR_INVALID_ARG;
     if (parent->started || child->composition_parent || !child->started || child->scope || child->trial || child->failure ||
         parent->parts[id].bound || parent==child) return TEMPO_ERR_STATE;
     if (parent->cfg.start!=child->cfg.start || parent->cfg.end!=child->cfg.end) return TEMPO_ERR_CONFIG;
     uint32_t depth=1;
     for (tempo_runtime_t *p=parent;p;p=p->composition_parent) { if (p==child) return TEMPO_ERR_CONFIG; if (p!=parent) depth++; }
     if (depth+child->composition_height>64) return TEMPO_ERR_OVERFLOW;
-    if (child->coordinated || child->periodic || child->hybrid || tempo_runtime_peek(child))
-        return tempo__runtime_fail(parent,TEMPO_ERR_UNSUPPORTED,"composite '%s': sampled profile requires a local numerical child without pending exact work",parent->parts[id].ctx.name);
+    if (child->coordinated || child->periodic || child->hybrid || (!events && tempo_runtime_peek(child)) || (events && child->initial_output_emitted))
+        return tempo__runtime_fail(parent,TEMPO_ERR_UNSUPPORTED,events?"event composite '%s': requires a registered local director without initialize-time output emissions":"composite '%s': sampled profile requires a local numerical child without pending exact work",parent->parts[id].ctx.name);
+    if (events && (cfg->n_outputs || tempo_plan_n_outputs(parent->plan,id) || cfg->n_inputs!=tempo_plan_n_inputs(parent->plan,id)))
+        return tempo__runtime_fail(parent,TEMPO_ERR_UNSUPPORTED,"event composite input-only profile requires one map per input and no output exports");
     uint64_t features=TEMPO_FEATURE_VARIABLE_STEP|TEMPO_FEATURE_PRE_EVENT|TEMPO_FEATURE_CONSTANT_INPUT|TEMPO_FEATURE_STAGED_EFFECTS|TEMPO_FEATURE_RESET|TEMPO_FEATURE_RESTORE_COMPLETE;
+    if (events) features=TEMPO_FEATURE_EVENT|TEMPO_FEATURE_REGISTERED_WORK|TEMPO_FEATURE_EVENT_DIRECTOR|TEMPO_FEATURE_RESET;
     if (!child->policy.save_state) features&=~TEMPO_FEATURE_RESTORE_COMPLETE;
     tempo_time_t resolution=1;
     for (uint32_t i=0;i<child->plan->n_parts;i++) {
         tempo_capabilities_v2_t caps; tempo_progress_state_t clocks;
         tempo_runtime_capabilities(child,i,&caps); tempo_runtime_clocks(child,i,&clocks);
         uint64_t need=TEMPO_FEATURE_VARIABLE_STEP|TEMPO_FEATURE_PRE_EVENT|TEMPO_FEATURE_CONSTANT_INPUT|TEMPO_FEATURE_STAGED_EFFECTS;
-        if ((caps.features&need)!=need || caps.period || caps.fixed_step || child->parts[i].commit_serial ||
+        if (events) need=TEMPO_FEATURE_EVENT|TEMPO_FEATURE_REGISTERED_WORK;
+        if ((events && child->parts[i].adapter.advance) || (caps.features&need)!=need || caps.period || caps.fixed_step || child->parts[i].commit_serial ||
             clocks.reached.reached.time!=child->cfg.start || clocks.reached.reached.microstep)
             return tempo__runtime_fail(parent,TEMPO_ERR_UNSUPPORTED,"composite '%s': child '%s' requires initial variable pre-event constant-input staged execution",parent->parts[id].ctx.name,tempo_plan_participant_name(child->plan,i));
         features&=caps.features | ~(TEMPO_FEATURE_RESET|TEMPO_FEATURE_RESTORE_COMPLETE);
@@ -142,6 +160,8 @@ int tempo_composite_bind(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *ch
         if (resolution>(TEMPO_TIME_NEVER-1)/factor) return TEMPO_ERR_OVERFLOW;
         resolution*=factor;
     }
+    if (events) for (uint32_t i=0;i<cfg->n_inputs;i++) for (uint32_t j=0;j<i;j++)
+        if (cfg->inputs[i].parent_port==cfg->inputs[j].parent_port) return TEMPO_ERR_CONFIG;
     int rc=mapping(parent,id,child,cfg->inputs,cfg->n_inputs,TEMPO_PORT_INPUT);
     if (rc==TEMPO_OK) rc=mapping(parent,id,child,cfg->outputs,cfg->n_outputs,TEMPO_PORT_OUTPUT);
     if (rc<0) return tempo__runtime_fail(parent,rc,"composite '%s': invalid/ambiguous boundary mapping or incompatible type",parent->parts[id].ctx.name);
@@ -155,10 +175,107 @@ int tempo_composite_bind(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *ch
     tempo_adapter_t adapter={TEMPO_V2_INIT(tempo_adapter_t),.name="composite",
         .capabilities={TEMPO_V2_INIT(tempo_capabilities_v2_t),.features=features,.resolution=resolution},
         .initialize=initialize,.advance=advance,.save_state=save,.restore_state=restore,.release_state=release,.reset=reset,.destroy=destroy};
+    if (events) {
+        adapter.advance=NULL; adapter.save_state=NULL; adapter.restore_state=NULL; adapter.release_state=NULL;
+        adapter.peek_event=peek_event; adapter.progress_event=progress_event;
+    }
     rc=tempo_runtime_bind(parent,id,&adapter,c);
     if (rc<0) { free(c->inputs); free(c->outputs); free(c); return rc; }
     child->composition_parent=parent;
+    if (events) {
+        parent->parts[id].event_child=child; parent->parts[id].event_inputs=c->inputs;
+        parent->parts[id].n_event_inputs=c->n_inputs;
+    }
     uint32_t height=child->composition_height+1;
     for (tempo_runtime_t *p=parent;p;p=p->composition_parent) { if (p->composition_height<height) p->composition_height=height; height++; }
     return TEMPO_OK;
+}
+
+int tempo_composite_bind(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *child,const tempo_composite_config_t *cfg)
+{ return bind_profile(parent,id,child,cfg,false); }
+int tempo_event_composite_bind(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *child,const tempo_composite_config_t *cfg)
+{ return bind_profile(parent,id,child,cfg,true); }
+
+typedef struct { tempo_runtime_t *runtime; uint32_t id; const char *name; } event_leaf;
+static int collect_leaves(tempo_runtime_t *r,event_leaf **leaves,uint32_t *count,uint32_t *capacity)
+{
+    for (uint32_t i=0;i<r->plan->n_parts;i++) {
+        if (r->parts[i].event_child) { int rc=collect_leaves(r->parts[i].event_child,leaves,count,capacity); if (rc<0) return rc; }
+        else {
+            if (*count==65536) return TEMPO_ERR_OVERFLOW;
+            int rc=TEMPO_RESERVE(leaves,capacity,*count+1,event_leaf); if (rc<0) return rc;
+            (*leaves)[(*count)++]=(event_leaf){r,i,r->parts[i].ctx.name};
+        }
+    }
+    return TEMPO_OK;
+}
+static int leaf_order(const void *a,const void *b) { return strcmp(((const event_leaf *)a)->name,((const event_leaf *)b)->name); }
+static int rekey(tempo_runtime_t *r)
+{
+    for (uint32_t i=0;i<r->plan->n_parts;i++) if (r->parts[i].event_child) {
+        int rc=rekey(r->parts[i].event_child); if (rc<0) return rc;
+    }
+    tempo_delivery_queue_t queue=r->queue; tempo__dq_init(&r->queue,NULL);
+    for (uint32_t i=0;i<queue.n;i++) {
+        tempo_message_t *m=queue.items[i].record;
+        if (m->source!=TEMPO_ID_ANY) {
+            if (m->flags&TEMPO_MESSAGE_ROUTED) {
+                for (uint32_t j=i;j<queue.n;j++) free(queue.items[j].record);
+                tempo__dq_free(&queue); return TEMPO_ERR_UNSUPPORTED;
+            }
+            m->order.source=r->parts[m->source].stable_id;
+        }
+        m->order.destination=r->parts[m->destination].stable_id;
+        int rc=tempo__runtime_enqueue(r,m);
+        if (rc<0) {
+            for (uint32_t j=i;j<queue.n;j++) free(queue.items[j].record);
+            tempo__dq_free(&queue); return rc;
+        }
+    }
+    tempo__dq_free(&queue);
+    for (uint32_t i=0;i<r->n_seeds;i++) r->seeds[i]->order.destination=r->parts[r->seeds[i]->destination].stable_id;
+    return TEMPO_OK;
+}
+static int collect_pending(tempo_runtime_t *r,tempo_message_t ***events,uint32_t *count,uint32_t *capacity)
+{
+    for (uint32_t i=0;i<r->queue.n;i++) {
+        if (*count==UINT32_MAX) return TEMPO_ERR_OVERFLOW;
+        int rc=TEMPO_RESERVE(events,capacity,*count+1,tempo_message_t *); if (rc<0) return rc;
+        (*events)[(*count)++]=r->queue.items[i].record;
+    }
+    for (uint32_t i=0;i<r->plan->n_parts;i++) if (r->parts[i].event_child) {
+        int rc=collect_pending(r->parts[i].event_child,events,count,capacity); if (rc<0) return rc;
+    }
+    return TEMPO_OK;
+}
+static int pending_order(const void *a,const void *b)
+{ return tempo_semantic_key_compare(&(*(tempo_message_t *const *)a)->order,&(*(tempo_message_t *const *)b)->order); }
+int tempo__event_tree_compile(tempo_runtime_t *r)
+{
+    if (!r->n_event_directors) return TEMPO_OK;
+    event_leaf *leaves=NULL; uint32_t count=0,capacity=0;
+    int rc=collect_leaves(r,&leaves,&count,&capacity); if (rc<0) { free(leaves); return rc; }
+    qsort(leaves,count,sizeof(*leaves),leaf_order);
+    for (uint32_t i=0;i<count;i++) {
+        uint64_t need=TEMPO_FEATURE_EVENT|TEMPO_FEATURE_REGISTERED_WORK;
+        if ((leaves[i].runtime->parts[leaves[i].id].caps.features&need)!=need ||
+            leaves[i].runtime->parts[leaves[i].id].adapter.advance) {
+            free(leaves); return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"event hierarchy requires registered event-only leaves");
+        }
+        if (i && !strcmp(leaves[i-1].name,leaves[i].name)) {
+            free(leaves); return tempo__runtime_fail(r,TEMPO_ERR_CONFIG,"event hierarchy requires globally unique configured leaf names");
+        }
+        leaves[i].runtime->parts[leaves[i].id].stable_id=i;
+    }
+    free(leaves); rc=rekey(r);
+    tempo_message_t **pending=NULL; uint32_t n_pending=0,pending_capacity=0;
+    if (rc==TEMPO_OK) rc=collect_pending(r,&pending,&n_pending,&pending_capacity);
+    if (rc==TEMPO_OK && n_pending) {
+        qsort(pending,n_pending,sizeof(*pending),pending_order);
+        for (uint32_t i=1;i<n_pending;i++) if (!tempo_semantic_key_compare(&pending[i-1]->order,&pending[i]->order)) {
+            free(pending); return tempo__runtime_fail(r,TEMPO_ERR_CONFIG,"event hierarchy initial inputs have colliding semantic keys; configure a common ingress identity space");
+        }
+    }
+    free(pending);
+    return rc<0?tempo__runtime_fail(r,rc,"cannot compile event hierarchy routing/order"):TEMPO_OK;
 }

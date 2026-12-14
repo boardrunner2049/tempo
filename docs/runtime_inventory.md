@@ -395,3 +395,36 @@ a saved semantic-key watermark instead of scanning the full committed trace
 on every receipt. After that change, five affected native suites passed again;
 ingress/scopes sanitizer checks passed. Generated declarations and whitespace
 checks passed.
+
+## M4 registered-event director selection and incoming boundaries
+
+Following ingress-ledger commit `5a9d741`, this increment connects actual event
+child directors to parent event selection through public EVENT_DIRECTOR hooks
+and explicitly budgeted runtime progress. Parent dispatch executes one selected
+leaf reaction; wrappers add no microstep or semantic reaction. Input maps route
+parent connections to final child inputs while retaining the occurrence's
+identity and tags and applying modeled delay only once. Initial hierarchy
+compilation assigns common leaf-name ordering IDs and rejects ambiguous names
+or colliding seed keys. Child directors remain separate executable runtimes.
+
+The native event-composition test compares normalized committed records and
+causal references against a flat graph, checks independent registration order,
+child batch fairness, zero/positive-delay parent inputs, same-time reactions,
+identity retention, reset/replay, half-open end and bounded descendant cycles.
+The full 30-suite build/test run passed; six focused suites passed with
+address/undefined-behavior sanitizers. Expanded ordering/validation tests passed
+again in normal and sanitizer builds; final deep-hierarchy verification is
+recorded below. Header, Python capability and CFFI changes are synchronized.
+
+M4 remains incomplete. This first registered-event binding has input boundaries
+only; outgoing exact exports and mixed event/hybrid/numerical nesting remain
+required. Whole-event-tree restoration is explicitly not advertised yet.
+Conservative/periodic/hybrid parent coordination is rejected during setup for
+this profile, and initialization must register events rather than emit outputs.
+The remaining M5–M8 work and original assignment scope are unchanged.
+
+Final verification: the expanded event hierarchy test, including the 64-level
+flat/nested comparison and incoming modeled connections, passes in normal and
+address/undefined-behavior builds. Generated declarations and whitespace checks
+pass. No child-to-parent output-export or mixed-director claim follows from
+these tests.

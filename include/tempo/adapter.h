@@ -5,6 +5,7 @@
 extern "C" {
 #endif
 
+#define TEMPO_FEATURE_EVENT_DIRECTOR    (UINT64_C(1) << 16)
 #define TEMPO_FEATURE_EVENT             (UINT64_C(1) << 0)
 #define TEMPO_FEATURE_REGISTERED_WORK   (UINT64_C(1) << 1)
 #define TEMPO_FEATURE_PRE_EVENT         (UINT64_C(1) << 2)
@@ -81,6 +82,12 @@ typedef struct tempo_adapter {
     void (*release_state)(void *, void *token);
     int (*reset)(void *);
     void (*destroy)(void *);
+    /* EVENT_DIRECTOR: expose the local director's least event without running
+     * it. progress_event performs one bounded local unit and returns a borrowed
+     * completed leaf record, or NULL for routing-only progress. Wrappers add no
+     * reaction/microstep. Returned records remain valid until the next mutation. */
+    const tempo_message_t *(*peek_event)(void *);
+    int (*progress_event)(void *, const tempo_message_t **completed);
 } tempo_adapter_t;
 
 /* Valid only during this participant's initialize/event/activate/advance/boundary callback.

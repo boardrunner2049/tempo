@@ -176,6 +176,7 @@ class Feature(IntFlag):
     KNOWN_ACTIVITY = 1 << 13
     PERIODIC = 1 << 14
     BOUNDARY_EVENTS = 1 << 15
+    EVENT_DIRECTOR = 1 << 16
 
 
 class CoordinationResult(IntEnum):
