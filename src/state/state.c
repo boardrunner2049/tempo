@@ -71,10 +71,11 @@ int tempo_participant_restore(tempo_runtime_t *r, const tempo_checkpoint_t *cp)
     if (!r || !cp || cp->owner != r) return TEMPO_ERR_INVALID_ARG;
     if (!r->started || r->in_callback) return TEMPO_ERR_STATE;
     tempo_runtime_part_t *p = &r->parts[cp->participant];
-    /* A local snapshot is usable for numerical trials. Optimistic restoration
-     * will require an explicit uncommitted context; never rewind committed
-     * event work with this service. */
-    if (p->grant_pending || (!r->scope_restoring && (cp->commit_serial != p->commit_serial ||
+    /* Only the validated LP history service may restore a base checkpoint
+     * preceding its current frontier. Its target event remains uncommitted;
+     * committed clock/serial are preserved below. Ordinary calls cannot rewind
+     * accepted event work. */
+    if (p->grant_pending || (!r->scope_restoring && r->speculation_restore!=cp && (cp->commit_serial != p->commit_serial ||
         tempo_tag_cmp(cp->clocks.reached.reached, p->clocks.committed) < 0)))
         return tempo__runtime_fail(r, TEMPO_ERR_STATE, "participant '%s': restore would cross committed frontier", p->ctx.name);
     int rc = p->adapter.restore_state(p->self, cp->token);
@@ -82,8 +83,11 @@ int tempo_participant_restore(tempo_runtime_t *r, const tempo_checkpoint_t *cp)
     tempo__slots_copy(p->inputs, cp->inputs, p->ctx.n_inputs);
     tempo__slots_copy(p->outputs, cp->outputs, p->ctx.n_outputs);
     if (p->ctx.n_inputs) memcpy(p->provenance, cp->provenance, p->ctx.n_inputs * sizeof(*p->provenance));
+    tempo_tag_t committed=p->clocks.committed;
+    uint64_t serial=p->commit_serial;
     p->emission = cp->emission; p->clocks = cp->clocks;
     p->boundary_ready = cp->boundary_ready; p->commit_serial = cp->commit_serial;
+    if (r->speculation_restore==cp) { p->clocks.committed=committed; p->commit_serial=serial; }
     p->permanent_finished = cp->permanent_finished; p->request_pending = cp->request_pending;
     r->stats.restores++;
     tempo_observation_t o = { .kind = TEMPO_OBS_RESTORE, .participant = cp->participant, .tag = p->clocks.reached.reached };
@@ -162,7 +166,7 @@ int tempo_scope_begin(tempo_runtime_t *r,tempo_scope_t **out)
     *out=NULL;
     if (r->failure) return r->failure;
     if (!r->started || r->in_callback || r->trial || r->n_effects || r->ingress_dirty) return TEMPO_ERR_STATE;
-    if (r->coordinated || r->periodic || !r->policy.save_state)
+    if (r->speculation || r->coordinated || r->periodic || !r->policy.save_state)
         return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,
             "enclosing scope: policy '%s' lacks complete director/coordination restoration",r->policy.name);
     if ((r->scope && r->scope->depth==64) || r->next_trial==UINT64_MAX) return TEMPO_ERR_OVERFLOW;

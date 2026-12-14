@@ -304,6 +304,33 @@ int tempo_scope_rewind(tempo_scope_t *);
 int tempo_scope_accept(tempo_scope_t *);
 int tempo_scope_discard(tempo_scope_t *);
 
+typedef struct tempo_speculation_config {
+    uint32_t abi_version, struct_size;
+    uint32_t max_records, _reserved;
+    uint64_t max_bytes;
+} tempo_speculation_config_t;
+typedef struct tempo_execution tempo_execution_t;
+typedef enum tempo_execution_state {
+    TEMPO_EXECUTION_PROVISIONAL=0, TEMPO_EXECUTION_UNDONE=1, TEMPO_EXECUTION_COMMITTED=2
+} tempo_execution_state_t;
+int tempo_speculation_enable(tempo_runtime_t *,const tempo_speculation_config_t *);
+
+int tempo_speculation_take_initial(tempo_runtime_t *,tempo_message_t **out);
+void tempo_message_release(tempo_message_t *);
+
+int tempo_speculation_execute(tempo_runtime_t *,const tempo_message_t *,tempo_execution_t **out);
+const tempo_message_t *tempo_execution_input(const tempo_execution_t *);
+size_t tempo_execution_effect_count(const tempo_execution_t *);
+const tempo_message_t *tempo_execution_effect(const tempo_execution_t *,size_t);
+tempo_execution_state_t tempo_execution_status(const tempo_execution_t *);
+
+int tempo_speculation_rollback(tempo_execution_t *);
+
+int tempo_speculation_commit(tempo_runtime_t *,tempo_tag_t frontier);
+tempo_tag_t tempo_speculation_frontier(const tempo_runtime_t *);
+
+int tempo_execution_release(tempo_execution_t *);
+
 typedef struct tempo_sample_view tempo_sample_view_t;
 typedef struct tempo_trial tempo_trial_t;
 

@@ -173,7 +173,7 @@ int tempo_trial_begin(tempo_runtime_t *r, tempo_time_t end, tempo_trial_t **out)
 {
     if (!r || !out || end > r->execution_limit) return TEMPO_ERR_INVALID_ARG;
     *out = NULL;
-    if (!r->started || r->in_callback || r->ingress_dirty || r->coordinated || r->periodic || (!r->trial && r->n_effects)) return TEMPO_ERR_STATE;
+    if (!r->started || r->speculation || r->in_callback || r->ingress_dirty || r->coordinated || r->periodic || (!r->trial && r->n_effects)) return TEMPO_ERR_STATE;
     if (r->failure) return r->failure;
     tempo_time_t start = r->plan->n_parts ? r->parts[0].clocks.reached.reached.time : r->cfg.start;
     if (end < start) return TEMPO_ERR_TIME_REGRESSION;

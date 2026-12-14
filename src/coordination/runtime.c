@@ -126,7 +126,7 @@ int tempo_runtime_enable_coordination(tempo_runtime_t *r, const tempo_bound_prov
             return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"conservative hierarchy '%s': director lacks compiled boundary routes",p->ctx.name);
     }
     if (r->trial) return TEMPO_ERR_STATE;
-    if (r->in_callback || r->coordinated || r->periodic || r->hybrid) return TEMPO_ERR_STATE;
+    if (r->speculation || r->in_callback || r->coordinated || r->periodic || r->hybrid) return TEMPO_ERR_STATE;
     for (uint32_t i = 0; i < r->plan->n_parts; i++) if (!r->parts[i].initialized) return TEMPO_ERR_STATE;
     if (provider) {
         if (provider->abi_version != TEMPO_ABI_V2 || provider->struct_size != sizeof(*provider) || !provider->name || !provider->production)

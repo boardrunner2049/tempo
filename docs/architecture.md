@@ -153,3 +153,12 @@ one broker and a root/two-child hierarchy with two simulator workers. See
 [transport protocol and worker contracts](../transport/README.md)
 for the implemented pieces and their tests, including which process tests are
 protocol fixtures rather than full simulator runs.
+
+## Provisional event history
+
+The [LP history service](speculation.md) shares the ordinary native event reactor
+and checkpoint machinery. A public policy can execute a private event, inspect
+owned emitted effects, restore an LP suffix and publish records below a proven
+frontier. Receipt/cancellation knowledge belongs outside snapshots. This service
+is groundwork for the required Time Warp policy; automatic cancellation routing
+and GVT calculation are not yet implemented.

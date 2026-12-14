@@ -157,6 +157,7 @@ void tempo_runtime_free(tempo_runtime_t *r)
     tempo__ingress_clear(r);
     if ((r->policy_created || r->policy_state) && r->policy.destroy) r->policy.destroy(r->policy_state);
     while (r->trial) tempo_trial_discard(r->trial);
+    tempo__speculation_free(r);
     tempo__runtime_release_checkpoints(r);
     tempo__runtime_coordination_free(r);
     tempo__periodic_free(r);

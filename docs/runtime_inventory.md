@@ -945,3 +945,43 @@ worker request_ledger runtime coordination --print-errorlogs` passed 7/7 with
 address/undefined sanitizers (process integration 12.71 s). Generated CFFI
 `--check` and `git diff --check` passed. No test worker/broker processes remained.
 These timings describe test execution, not the final performance benchmark.
+
+### M6 increment: public LP execution and history service
+
+Inspected clean `f94f8df` after the verified M5 process bridge. The next required
+work is optimistic event execution, with participant checkpoints distinct from
+receipt/cancellation knowledge. Added installed `tempo/speculation.h` and native
+`src/state/speculation.c`, reusing ordinary event reaction, effect generation,
+identity, payload and checkpoint mechanisms. No history is allocated for other
+policies. New versioned configuration and execution-state enum are mirrored in
+CFFI/Python and the layout test.
+
+Opaque execution tokens retain a pre-event checkpoint, input and emitted
+transmission records. LP suffix rollback restores model/slots/logical counters,
+retains newly acquired input knowledge outside snapshots, and leaves unrelated
+LPs untouched. Explicit policy-proven frontier commitment merges records in
+semantic order and retains the earliest uncommitted base checkpoint. Limits,
+reset and destruction release owned state without forcing commitment. Normal
+reactor diagnostics and simulator-independent capability checks remain in place.
+
+`test_speculation` drives a provisional 1/1/2 cascade and corrected 11/11/22
+replay through public services. It checks sink visibility, prefix reclamation
+followed by rollback, full-key equal-tag ordering, fresh replacement IDs,
+record/memory limits, malformed input, end exclusion, reset and trace parity.
+The first new fixture failed binding because it omitted its required resolution;
+that fixture was corrected to resolution=1, without weakening capability checks.
+
+This is an M6 mechanism increment, NOT a completed Time Warp policy. Test code
+currently supplies cancellation delivery and safe frontiers explicitly. The
+automatic multi-LP dispatcher, positive/negative ledgers, anti-before-positive,
+duplicate retirement, in-flight GVT computation and speculation throttling
+remain required. Provisional model assertions also need an explicit result
+contract distinct from fatal callback errors. M7/M8 and the entire assignment
+remain active. See `docs/speculation.md` for exact ownership and scope.
+
+Validation: `.venv/bin/meson test -C build --print-errorlogs` passed 44/44
+registered tests (Python 47.69 s). `.venv/bin/meson test -C /tmp/tempo-v2-asan
+speculation runtime coordination numerical scopes process --print-errorlogs`
+passed 6/6 with address/undefined sanitizers. CFFI generation `--check` and
+`git diff --check` passed. These are correctness checks, not final performance
+measurements or a claim that all M6 acceptance tests exist.

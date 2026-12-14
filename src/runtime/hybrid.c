@@ -4,7 +4,7 @@ int tempo_runtime_enable_hybrid(tempo_runtime_t *r)
 {
     if (!r) return TEMPO_ERR_INVALID_ARG;
     if (r->failure) return r->failure;
-    if (r->started || r->initializing || r->in_callback || r->trial || r->periodic || r->coordinated || r->hybrid) return TEMPO_ERR_STATE;
+    if (r->speculation || r->started || r->initializing || r->in_callback || r->trial || r->periodic || r->coordinated || r->hybrid) return TEMPO_ERR_STATE;
     for (uint32_t i=0;i<r->plan->n_parts;i++) {
         tempo_runtime_part_t *p=&r->parts[i];
         if (!p->initialized) return TEMPO_ERR_STATE;

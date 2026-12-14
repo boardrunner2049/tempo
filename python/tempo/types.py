@@ -227,3 +227,9 @@ class WorkerEffectKind(IntEnum):
     EMIT = 1
     TIMER = 2
     VALUE = 3
+
+
+class ExecutionState(IntEnum):
+    PROVISIONAL = 0
+    UNDONE = 1
+    COMMITTED = 2

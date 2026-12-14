@@ -8,6 +8,8 @@
 #include "tempo/periodic.h"
 #include "tempo/hybrid.h"
 #include "tempo/composition.h"
+#include "tempo/speculation.h"
+typedef struct tempo_speculation tempo_speculation_t;
 typedef struct tempo_periodic_state tempo_periodic_state_t;
 
 typedef struct {
@@ -73,6 +75,9 @@ struct tempo_runtime {
     tempo_runtime_stats_t stats;
     tempo_checkpoint_t *checkpoints;
     tempo_scope_t *scope;
+    tempo_speculation_t *speculation;
+    tempo_execution_t *executing;
+    const tempo_checkpoint_t *speculation_restore;
     tempo_message_t **ingress;
     uint32_t n_ingress, cap_ingress;
     bool ingress_dirty;
@@ -84,6 +89,10 @@ struct tempo_runtime {
     uint64_t next_trial;
 };
 
+uint64_t tempo__execution_serial(const tempo_execution_t *);
+int tempo__runtime_react(tempo_runtime_t *,tempo_message_t *);
+int tempo__speculation_capture(tempo_runtime_t *);
+void tempo__speculation_free(tempo_runtime_t *);
 void tempo__runtime_host_init(tempo_runtime_t *);
 tempo_message_t *tempo__message_copy(const tempo_message_t *);
 bool tempo__payload_equal(const tempo_payload_t *, const tempo_payload_t *);
