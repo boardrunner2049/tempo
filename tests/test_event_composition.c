@@ -41,11 +41,26 @@ static tempo_adapter_t restorable_adapter(void)
     tempo_adapter_t a=adapter; a.capabilities.features|=TEMPO_FEATURE_RESTORE_COMPLETE|TEMPO_FEATURE_STAGED_EFFECTS;
     a.save_state=save_model; a.restore_state=restore_model; a.release_state=release_model; return a;
 }
-static tempo_plan_t *plans[512]; static unsigned nplans;
+static tempo_plan_t *plans[2048]; static unsigned nplans;
 static uint32_t microstep_limit=100;
+static bool conservative_root;
+static int registered_bound(void *context,tempo_runtime_t *r,uint32_t id,tempo_bound_t *out)
+{
+    /* Autonomous work is fully queued. The coordinator must still account for
+     * local AND descendant queues independently of this provider. */
+    *out=(tempo_bound_t){.known=1,.tag={TEMPO_TIME_NEVER,0},.phase=TEMPO_CLOSED_BOUNDARY};
+    return TEMPO_OK;
+}
+static const tempo_bound_provider_t registry_provider={TEMPO_V2_INIT(tempo_bound_provider_t),
+    .name="complete_registered_work",.production=registered_bound};
+static int start_root(tempo_runtime_t *root)
+{
+    tempo_conservative_config_t cfg={TEMPO_V2_INIT(tempo_conservative_config_t),.window=10,.stall_limit=32,.provider=&registry_provider};
+    return tempo_runtime_start(root,conservative_root?tempo_conservative_policy():tempo_event_policy(),conservative_root?&cfg:NULL);
+}
 static tempo_runtime_t *runtime(const char **names,uint32_t n)
 {
-    tempo_federation_spec_t *spec=tempo_spec_new(); OK(tempo_spec_set_policy(spec,"event")); OK(tempo_spec_set_end_time(spec,10));
+    tempo_federation_spec_t *spec=tempo_spec_new(); OK(tempo_spec_set_policy(spec,"external")); OK(tempo_spec_set_end_time(spec,10));
     for (uint32_t i=0;i<n;i++) {
         uint32_t id; OK(tempo_spec_add_participant(spec,names[i],"event",&id));
         OK(tempo_spec_add_port(spec,id,"in",TEMPO_PORT_INPUT,TEMPO_TYPE_INT64,0,NULL));
@@ -88,7 +103,7 @@ static unsigned run(bool nested,unsigned depth,normalized *records)
         tempo_payload_t external={.type=TEMPO_TYPE_INT64,.scalar.i64=9};
         OK(tempo_runtime_inject(root,2,0,tempo_tag(6,0),&external));
     }
-    OK(tempo_runtime_start(root,tempo_event_policy(),NULL)); unsigned count=0;
+    OK(start_root(root)); unsigned count=0;
     for (unsigned repeat=0;repeat<2;repeat++) {
         /* Even with child budget 8, one parent unit executes one leaf reaction. */
         const tempo_message_t *first=tempo_runtime_peek(root); CHECK(first); CHECK_U64(first->receive.time,3);
@@ -117,7 +132,7 @@ static void modeled_input(tempo_time_t delay)
     const char *names[]={"sink"}; tempo_runtime_t *child=runtime(names,1);
     OK(tempo_runtime_bind(child,0,&adapter,&sink)); OK(tempo_runtime_start(child,tempo_event_policy(),NULL)); child=wrap(child,3);
     tempo_federation_spec_t *spec=tempo_spec_new(); uint32_t id;
-    OK(tempo_spec_set_policy(spec,"event")); OK(tempo_spec_set_end_time(spec,10));
+    OK(tempo_spec_set_policy(spec,"external")); OK(tempo_spec_set_end_time(spec,10));
     OK(tempo_spec_add_participant(spec,"source","event",&id));
     OK(tempo_spec_add_port(spec,0,"in",TEMPO_PORT_INPUT,TEMPO_TYPE_INT64,0,NULL));
     OK(tempo_spec_add_port(spec,0,"out",TEMPO_PORT_OUTPUT,TEMPO_TYPE_INT64,0,NULL));
@@ -128,7 +143,7 @@ static void modeled_input(tempo_time_t delay)
     tempo_diagnostics_t diagnostic; tempo_plan_t *plan=tempo_compile(spec,&diagnostic); CHECK(plan); plans[nplans++]=plan; tempo_spec_free(spec);
     tempo_runtime_config_t cfg={TEMPO_V2_INIT(tempo_runtime_config_t),.end=10,.work_budget=8,.max_microsteps=100,.max_payload=64,.max_pending=64};
     tempo_runtime_t *root=tempo_runtime_new(plan,&cfg); CHECK(root); OK(tempo_runtime_bind(root,0,&adapter,&source)); attach(root,1,child,0);
-    OK(tempo_runtime_start(root,tempo_event_policy(),NULL));
+    OK(start_root(root));
     for (unsigned repeat=0;repeat<2;repeat++) {
         CHECK(tempo_runtime_progress_budget(root,1)==TEMPO_PROGRESSED);
         const tempo_message_t *pending=tempo_runtime_peek(root); CHECK(pending); uint64_t identity=pending->instance;
@@ -146,7 +161,7 @@ static void modeled_input(tempo_time_t delay)
 static tempo_runtime_t *graph(const char **names,uint32_t n,const char **from,const char **to,uint32_t edges,tempo_time_t delay)
 {
     tempo_federation_spec_t *spec=tempo_spec_new(); uint32_t id;
-    OK(tempo_spec_set_policy(spec,"event")); OK(tempo_spec_set_end_time(spec,10));
+    OK(tempo_spec_set_policy(spec,"external")); OK(tempo_spec_set_end_time(spec,10));
     for (uint32_t i=0;i<n;i++) {
         OK(tempo_spec_add_participant(spec,names[i],"event",&id));
         OK(tempo_spec_add_port(spec,id,"in",TEMPO_PORT_INPUT,TEMPO_TYPE_INT64,0,NULL));
@@ -196,8 +211,15 @@ static void exported_output(bool nested,tempo_time_t delay,normalized *records)
         OK(tempo_runtime_bind(root,0,&adapter,&source)); OK(tempo_runtime_bind(root,1,&adapter,&local)); OK(tempo_runtime_bind(root,2,&adapter,&sink));
         tempo_payload_t value={.type=TEMPO_TYPE_INT64,.scalar.i64=1}; OK(tempo_runtime_inject(root,0,0,tempo_tag(3,0),&value));
     }
-    OK(tempo_runtime_start(root,tempo_event_policy(),NULL));
+    OK(start_root(root));
     for (unsigned repeat=0;repeat<2;repeat++) {
+        if (conservative_root && nested) {
+            tempo_bound_t activity,bound;
+            OK(tempo_runtime_activity_bound(root,0,&activity)); CHECK(activity.known);
+            CHECK_U64(activity.tag.time,3); CHECK_I(activity.phase,TEMPO_PRE_EVENT);
+            OK(tempo_runtime_connection_bound(root,0,&bound)); CHECK(bound.known);
+            CHECK_U64(bound.tag.time,3+delay); CHECK_U64(bound.tag.microstep,delay?0:1);
+        }
         CHECK(tempo_runtime_run(root)==TEMPO_COMPLETE); CHECK_U64(source.count,2); CHECK_U64(local.count,2); CHECK_U64(sink.count,2);
         CHECK_U64(tempo_runtime_committed_count(root),6);
         for (unsigned i=0;i<6;i++) {
@@ -206,6 +228,11 @@ static void exported_output(bool nested,tempo_time_t delay,normalized *records)
             if (m->cause) CHECK(cause);
             if (!repeat) records[i]=(normalized){m->order,m->production,m->value.scalar.i64,cause};
             else { CHECK_I(tempo_semantic_key_compare(&records[i].key,&m->order),0); CHECK_U64(records[i].cause,cause); }
+        }
+        if (conservative_root && nested) {
+            tempo_bound_t bound; OK(tempo_runtime_refresh_bounds(root));
+            OK(tempo_runtime_connection_bound(root,0,&bound));
+            CHECK_U64(bound.covered_sequence,2); CHECK_U64(bound.tag.time,TEMPO_TIME_NEVER);
         }
         CHECK_U64(sink.seen[0].time,3+delay); CHECK_U64(sink.seen[0].microstep,delay?0:1);
         if (!repeat) OK(tempo_runtime_reset(root));
@@ -228,7 +255,7 @@ static void tree_restoration(void)
     tempo_runtime_t *a=restorable_child("source",&source,3),*b=restorable_child("sink",&sink,2);
     const char *names[]={"A","B"},*from[]={"A.out"},*to[]={"B.in"};
     tempo_runtime_t *root=graph(names,2,from,to,1,2); attach_export(root,0,a); attach_export(root,1,b);
-    OK(tempo_runtime_start(root,tempo_event_policy(),NULL));
+    OK(start_root(root));
     tempo_capabilities_v2_t caps; OK(tempo_runtime_capabilities(root,0,&caps)); CHECK(caps.features&TEMPO_FEATURE_RESTORE_COMPLETE);
     tempo_scope_t *outer,*inner; OK(tempo_scope_begin(root,&outer));
     CHECK(tempo_runtime_progress_budget(root,1)==TEMPO_PROGRESSED); CHECK_U64(source.count,1); CHECK_U64(sink.count,0);
@@ -275,7 +302,7 @@ static void tree_state_cleanup(bool fail)
     tempo_runtime_t *a=restorable_child("first",&first,2),*b=restorable_child("second",&second,1);
     const char *names[]={"A","B"},*from[]={"A.out"},*to[]={"B.in"};
     tempo_runtime_t *root=graph(names,2,from,to,1,2); attach_export(root,0,a); attach_export(root,1,b);
-    OK(tempo_runtime_start(root,tempo_event_policy(),NULL)); tempo_scope_t *scope=NULL;
+    OK(start_root(root)); tempo_scope_t *scope=NULL;
     int rc=tempo_scope_begin(root,&scope);
     if (fail) { CHECK(rc<0); CHECK(!scope); CHECK_U64(first.saves,first.releases); }
     else {
@@ -296,7 +323,7 @@ static void partial_tree_scope(void)
     tempo_runtime_t *child=restorable_child("source",&source,1);
     const char *names[]={"box","sink"},*from[]={"box.out"},*to[]={"sink.in"};
     tempo_runtime_t *root=graph(names,2,from,to,1,0); attach_export(root,0,child);
-    OK(tempo_runtime_bind(root,1,&adapter,&sink)); OK(tempo_runtime_start(root,tempo_event_policy(),NULL));
+    OK(tempo_runtime_bind(root,1,&adapter,&sink)); OK(start_root(root));
     tempo_checkpoint_t *checkpoint; OK(tempo_participant_save(root,0,&checkpoint));
     CHECK(tempo_runtime_run(root)==TEMPO_ERR_STATE); CHECK(strstr(tempo_runtime_error(root),"common enclosing scope"));
     CHECK_U64(source.count,0); CHECK_U64(sink.count,0);
@@ -307,7 +334,7 @@ static void boundaries_and_validation(void)
     const char *leaf_names[]={"leaf"},*wrapper_names[]={"wrapper"};
     model leaf={.timer=10}; tempo_runtime_t *child=runtime(leaf_names,1);
     OK(tempo_runtime_bind(child,0,&adapter,&leaf)); OK(tempo_runtime_start(child,tempo_event_policy(),NULL));
-    tempo_runtime_t *root=runtime(wrapper_names,1); attach(root,0,child,0); OK(tempo_runtime_start(root,tempo_event_policy(),NULL));
+    tempo_runtime_t *root=runtime(wrapper_names,1); attach(root,0,child,0); OK(start_root(root));
     CHECK(tempo_runtime_run(root)==TEMPO_COMPLETE); CHECK_U64(leaf.count,0); CHECK_U64(tempo_runtime_peek(root)->receive.time,10);
     tempo_capabilities_v2_t caps; OK(tempo_runtime_capabilities(root,0,&caps)); CHECK(!(caps.features&TEMPO_FEATURE_RESTORE_COMPLETE));
     tempo_scope_t *unsupported=NULL; CHECK(tempo_scope_begin(root,&unsupported)==TEMPO_ERR_UNSUPPORTED); CHECK(!unsupported);
@@ -315,14 +342,14 @@ static void boundaries_and_validation(void)
     model cycle={.timer=0,.cycle=true}; child=runtime(leaf_names,1);
     OK(tempo_runtime_bind(child,0,&adapter,&cycle)); OK(tempo_runtime_start(child,tempo_event_policy(),NULL));
     microstep_limit=3; root=runtime(wrapper_names,1); microstep_limit=100;
-    attach(root,0,child,0); OK(tempo_runtime_start(root,tempo_event_policy(),NULL));
+    attach(root,0,child,0); OK(start_root(root));
     CHECK(tempo_runtime_run(root)==TEMPO_ERR_NON_CONVERGENT); CHECK(strstr(tempo_runtime_error(root),"parent microstep limit"));
     CHECK_U64(cycle.count,4); CHECK_U64(cycle.seen[3].time,0); tempo_runtime_free(root);
     model inside={.timer=3},outside={.timer=7}; child=runtime(leaf_names,1);
     OK(tempo_runtime_bind(child,0,&adapter,&inside)); OK(tempo_runtime_start(child,tempo_event_policy(),NULL));
     const char *duplicate_names[]={"leaf","wrapper"}; root=runtime(duplicate_names,2);
     OK(tempo_runtime_bind(root,0,&adapter,&outside)); attach(root,1,child,0);
-    CHECK(tempo_runtime_start(root,tempo_event_policy(),NULL)==TEMPO_ERR_CONFIG);
+    CHECK(start_root(root)==TEMPO_ERR_CONFIG);
     CHECK(strstr(tempo_runtime_error(root),"unique")); CHECK_U64(inside.count,0); CHECK_U64(outside.count,0);
     tempo_runtime_free(root);
     model ingress={.timer=TEMPO_TIME_NEVER}; child=runtime(leaf_names,1);
@@ -331,7 +358,7 @@ static void boundaries_and_validation(void)
     OK(tempo_runtime_bind(child,0,&adapter,&ingress)); OK(tempo_runtime_start(child,tempo_event_policy(),NULL));
     root=runtime(wrapper_names,1); attach(root,0,child,0);
     OK(tempo_runtime_inject(root,0,0,tempo_tag(4,0),&value));
-    CHECK(tempo_runtime_start(root,tempo_event_policy(),NULL)==TEMPO_ERR_CONFIG);
+    CHECK(start_root(root)==TEMPO_ERR_CONFIG);
     CHECK(strstr(tempo_runtime_error(root),"colliding")); CHECK_U64(ingress.count,0); tempo_runtime_free(root);
 }
 int main(void)
@@ -353,6 +380,24 @@ int main(void)
             CHECK_I(flat[i].value,nested[i].value); CHECK_U64(flat[i].cause,nested[i].cause);
         }
     }
+    conservative_root=true;
+    for (unsigned level=0;level<3;level++) {
+        CHECK_U64(run(false,0,flat),5); CHECK_U64(run(true,depths[level],nested),5);
+        for (unsigned i=0;i<5;i++) {
+            CHECK_I(tempo_semantic_key_compare(&flat[i].key,&nested[i].key),0);
+            CHECK_I(tempo_tag_cmp(flat[i].production,nested[i].production),0);
+            CHECK_I(flat[i].value,nested[i].value); CHECK_U64(flat[i].cause,nested[i].cause);
+        }
+    }
+    for (unsigned delay=0;delay<=2;delay+=2) {
+        exported_output(false,delay,flat); exported_output(true,delay,nested);
+        for (unsigned i=0;i<6;i++) {
+            CHECK_I(tempo_semantic_key_compare(&flat[i].key,&nested[i].key),0);
+            CHECK_I(tempo_tag_cmp(flat[i].production,nested[i].production),0);
+            CHECK_I(flat[i].value,nested[i].value); CHECK_U64(flat[i].cause,nested[i].cause);
+        }
+    }
+    modeled_input(0); modeled_input(2); conservative_root=false;
     tree_restoration(); tree_state_cleanup(false); tree_state_cleanup(true); partial_tree_scope();
     modeled_input(0); modeled_input(2); boundaries_and_validation();
     for (unsigned i=0;i<nplans;i++) tempo_plan_free(plans[i]);

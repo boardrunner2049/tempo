@@ -10,7 +10,7 @@
 typedef struct tempo_periodic_state tempo_periodic_state_t;
 
 typedef struct {
-    tempo_runtime_t *target;
+    tempo_runtime_t *target, *connection_owner;
     uint32_t destination, input, connection;
     tempo_time_t delay;
 } tempo_event_route_t;
@@ -59,7 +59,8 @@ struct tempo_runtime {
     int failure;
     char error[512];
     tempo_message_t **effects, **committed, **seeds;
-    tempo_runtime_t **effect_targets;
+    tempo_runtime_t **effect_targets, **effect_connection_owners;
+    uint32_t cap_effect_connection_owners;
     uint32_t cap_effect_targets;
     uint32_t *event_route_offsets;
     tempo_event_route_t *event_routes;

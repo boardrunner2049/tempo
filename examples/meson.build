@@ -32,3 +32,5 @@ test('native_composition_gauss_seidel_example', native_composition, args: ['--ga
 
 test('native_mixed_hybrid_example', native_hybrid, args: ['--mixed'])
 test('native_mixed_adaptive_hybrid_example', native_hybrid, args: ['--mixed', '--adaptive'])
+
+test('native_nested_conservative_example', native_events, args: ['--nested', '--conservative'])

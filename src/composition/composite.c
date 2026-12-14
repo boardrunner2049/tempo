@@ -347,7 +347,7 @@ static int collect_routes(tempo_runtime_t *owner,tempo_runtime_t *at,uint32_t id
         if (owner->n_event_routes==65536) return TEMPO_ERR_OVERFLOW;
         int rc=TEMPO_RESERVE(&owner->event_routes,&owner->cap_event_routes,owner->n_event_routes+1,tempo_event_route_t);
         if (rc<0) return rc;
-        owner->event_routes[owner->n_event_routes++]=(tempo_event_route_t){target,destination,input,index,route->delay};
+        owner->event_routes[owner->n_event_routes++]=(tempo_event_route_t){target,at,destination,input,index,route->delay};
     }
     tempo_runtime_t *parent=at->composition_parent;
     if (parent) for (uint32_t i=0;i<parent->plan->n_parts;i++) {

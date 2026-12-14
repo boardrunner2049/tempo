@@ -35,6 +35,14 @@ int tempo_runtime_activity_bound(tempo_runtime_t *r, uint32_t id, tempo_bound_t 
 {
     if (!r || !out || id >= r->plan->n_parts) return TEMPO_ERR_INVALID_ARG;
     tempo_runtime_part_t *p = &r->parts[id];
+    if (p->event_child) {
+        *out=unknown_bound(r);
+        if (!(p->caps.features&TEMPO_FEATURE_REGISTERED_WORK)) return TEMPO_OK;
+        const tempo_message_t *pending=tempo_runtime_peek(p->event_child);
+        *out=infinity_bound(r);
+        if (pending) { out->tag=pending->receive; out->phase=TEMPO_PRE_EVENT; }
+        return TEMPO_OK;
+    }
     if (p->permanent_finished || (p->caps.features & TEMPO_FEATURE_REGISTERED_WORK)) {
         *out = infinity_bound(r); return TEMPO_OK;
     }
@@ -110,7 +118,13 @@ int tempo_runtime_enable_coordination(tempo_runtime_t *r, const tempo_bound_prov
 {
     if (!r) return TEMPO_ERR_INVALID_ARG;
     if (r->failure) return r->failure;
-    if (r->n_event_directors) return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"event composite requires a registered-event parent director");
+    if (r->n_event_directors) for (uint32_t i=0;i<r->plan->n_parts;i++) {
+        const tempo_runtime_part_t *p=&r->parts[i];
+        if (!(p->caps.features&TEMPO_FEATURE_REGISTERED_WORK) || p->adapter.advance)
+            return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"conservative hierarchy participant '%s': requires complete registered event work; advancing child/external bounds are unavailable",p->ctx.name);
+        if ((p->caps.features&TEMPO_FEATURE_EVENT_DIRECTOR) && !p->event_child)
+            return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"conservative hierarchy '%s': director lacks compiled boundary routes",p->ctx.name);
+    }
     if (r->trial) return TEMPO_ERR_STATE;
     if (r->in_callback || r->coordinated || r->periodic || r->hybrid) return TEMPO_ERR_STATE;
     for (uint32_t i = 0; i < r->plan->n_parts; i++) if (!r->parts[i].initialized) return TEMPO_ERR_STATE;
@@ -137,6 +151,15 @@ int tempo_runtime_refresh_bounds(tempo_runtime_t *r)
         if (!b->known) {
             b->known = 1; b->tag = r->parts[i].clocks.reached.reached;
             b->phase = TEMPO_PRE_EVENT;
+        }
+    }
+    /* A provider cannot hide registered work inside a child director. Routing
+     * wrappers are transparent, so this is a production tag, with no delay. */
+    for (uint32_t i=0;i<r->plan->n_parts;i++) if (r->parts[i].event_child) {
+        const tempo_message_t *pending=tempo_runtime_peek(r->parts[i].event_child);
+        if (pending) {
+            tempo_bound_t b={.known=1,.tag=pending->receive,.phase=TEMPO_PRE_EVENT};
+            lower(&r->production_bounds[i],&b);
         }
     }
     /* Registered pending work can trigger outputs at its own receive tag. */
@@ -306,8 +329,10 @@ int tempo__runtime_event_ready(tempo_runtime_t *r, const tempo_message_t *m)
 {
     int rc = tempo_runtime_refresh_bounds(r);
     if (rc < 0) return rc;
-    if (r->parts[m->destination].permanent_finished)
-        return tempo__runtime_fail(r, TEMPO_ERR_PARTICIPANT, "event %llu targets finished participant '%s'", (unsigned long long)m->instance, r->parts[m->destination].ctx.name);
+    uint32_t director; tempo__select_event(r,&director);
+    uint32_t destination=director==TEMPO_ID_ANY?m->destination:director;
+    if (r->parts[destination].permanent_finished)
+        return tempo__runtime_fail(r, TEMPO_ERR_PARTICIPANT, "event %llu targets finished participant '%s'", (unsigned long long)m->instance, r->parts[destination].ctx.name);
     /* Global reference order: discover relevant earlier internal boundaries
      * before publishing an ordered semantic record. No transport timing tie. */
     for (uint32_t i = 0; i < r->plan->n_parts; i++) {

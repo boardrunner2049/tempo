@@ -618,3 +618,35 @@ and sampled-composition sanitizer suites pass again. Generated CFFI declarations
 and whitespace checks pass. The next hierarchy gap is conservative parent
 coordination: its present setup guard still rejects event directors rather than
 claiming bounds from only a wrapper clock or an empty local queue.
+
+
+## M4 conservative registered-event hierarchy
+
+After `c6c7f1b`, a conservative root can delegate registered-event child directors.
+Production bounds account for their earliest pending work, including when a
+custom bound provider reports no autonomous work. Compiled routes now retain
+the modeled connection owner; exports validate its promise and update boundary
+coverage only after destination queue registration. Leaf identity and semantic
+ordering remain unchanged. Opaque/advancing composite activity bounds report
+unknown. No public descriptor layout changes are needed.
+
+The initial expanded fixture selected conservative execution on a plan pinned
+to event execution, and setup correctly rejected that mismatch. These reusable
+test plans now explicitly select the public `external` policy slot; root and
+child policies remain separately selected at runtime. Tests subsequently pass
+flat/nested trace comparisons through 64 director levels, positive/zero delays,
+identical events, local/export fanout and reset, using a custom registered-work
+bound provider. Focused assertions check the initial open production bound,
+delayed channel bound and final covered export prefix. A three-director
+conservative example is registered in Meson.
+
+Conservative hierarchy with advancing leaves/hybrid children is still rejected
+with participant-specific diagnostics. Its bound/grant derivation remains M4
+work; M5–M8 and the full assignment remain active.
+
+Verification: all 34 native/example suites pass, including the new nested
+conservative command, and six focused address/undefined-behavior suites pass.
+The first full run caught stale generated CFFI text after a public-header comment
+introduced a blank line. Regeneration changed only that blank line; the Python
+suite then passed (40.69 s), along with the declaration and whitespace checks.
+The final hybrid focused run also verifies unknown composite activity bounds.

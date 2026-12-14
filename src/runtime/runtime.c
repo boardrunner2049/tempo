@@ -169,7 +169,7 @@ void tempo_runtime_free(tempo_runtime_t *r)
         if (p->bound && p->adapter.destroy) p->adapter.destroy(p->self);
         free(p->inputs); free(p->input_bytes); free(p->outputs); free(p->output_bytes); free(p->provenance);
     }
-    free(r->event_route_offsets); free(r->event_routes); free(r->effect_targets);
+    free(r->event_route_offsets); free(r->event_routes); free(r->effect_targets); free(r->effect_connection_owners);
     free(r->parts); free(r->effects); free(r->committed); free(r->seeds); free(r->observations); free(r);
 }
 

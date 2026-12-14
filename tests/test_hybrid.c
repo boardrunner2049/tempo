@@ -140,6 +140,8 @@ static void bind_hybrid_child(tempo_runtime_t *parent,uint32_t id,tempo_runtime_
     CHECK_I(mixed_inputs?tempo_hybrid_composite_bind_mixed(parent,id,child,&cfg,kinds):tempo_hybrid_composite_bind(parent,id,child,&cfg),TEMPO_OK);
     tempo_capabilities_v2_t caps; CHECK_I(tempo_runtime_capabilities(parent,id,&caps),TEMPO_OK);
     CHECK(!!(caps.features&TEMPO_FEATURE_CONSTANT_INPUT)==mixed_inputs);
+    tempo_bound_t bound; CHECK_I(tempo_runtime_activity_bound(parent,id,&bound),TEMPO_OK);
+    CHECK(!bound.known); /* A wrapper clock cannot prove an external output bound. */
 }
 static void bind_model(tempo_runtime_t *root,uint32_t id,const tempo_adapter_t *leaf_adapter,model *m,tempo_time_t end)
 {

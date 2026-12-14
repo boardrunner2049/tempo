@@ -261,6 +261,7 @@ typedef struct tempo_bound_provider {
     void *context;
     int (*production)(void *context, tempo_runtime_t *, uint32_t, tempo_bound_t *);
 } tempo_bound_provider_t;
+
 int tempo_runtime_activity_bound(tempo_runtime_t *, uint32_t, tempo_bound_t *);
 int tempo_runtime_next_activity(tempo_runtime_t *, uint32_t, tempo_tag_t *);
 int tempo_runtime_enable_coordination(tempo_runtime_t *, const tempo_bound_provider_t *);

@@ -88,7 +88,7 @@ int tempo__runtime_enqueue(tempo_runtime_t *r, tempo_message_t *m)
     if (r->queue.n > r->stats.pending_peak) r->stats.pending_peak = r->queue.n;
     return TEMPO_OK;
 }
-static int stage_to(tempo_runtime_t *r, const tempo_message_t *message, tempo_runtime_t *target)
+static int stage_to(tempo_runtime_t *r, const tempo_message_t *message, tempo_runtime_t *target, tempo_runtime_t *connection_owner)
 {
     tempo_message_t *m;
     int transaction=tempo__trial_route(r,target);
@@ -105,28 +105,37 @@ static int stage_to(tempo_runtime_t *r, const tempo_message_t *message, tempo_ru
     if (r->event_route_offsets) {
         rc=TEMPO_RESERVE(&r->effect_targets,&r->cap_effect_targets,r->n_effects+1,tempo_runtime_t *);
         if (rc<0) { free(m); return tempo__runtime_fail(r,rc,"cannot retain event target"); }
+        rc=TEMPO_RESERVE(&r->effect_connection_owners,&r->cap_effect_connection_owners,r->n_effects+1,tempo_runtime_t *);
+        if (rc<0) { free(m); return tempo__runtime_fail(r,rc,"cannot retain modeled connection owner"); }
         r->effect_targets[r->n_effects]=target;
+        r->effect_connection_owners[r->n_effects]=connection_owner;
     }
     r->effects[r->n_effects++] = m;
     return TEMPO_OK;
 }
-static int stage(tempo_runtime_t *r,const tempo_message_t *m) { return stage_to(r,m,r); }
+static int stage(tempo_runtime_t *r,const tempo_message_t *m) { return stage_to(r,m,r,r); }
 int tempo__runtime_publish_effects(tempo_runtime_t *r)
 {
     for (uint32_t i = 0; i < r->n_effects; i++) {
         tempo_message_t *m = r->effects[i];
         tempo_runtime_part_t *source = &r->parts[m->source];
         int rc = TEMPO_OK;
-        if (source->origin_sequence == UINT64_MAX)
-            rc = tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "origin sequence exhausted");
-        else {
-            m->origin_sequence = ++source->origin_sequence;
-            if (r->coordinated && m->connection != TEMPO_ID_ANY)
-                rc = tempo_channel_validate(r->channels[m->connection], r->epoch, m->origin_sequence, m->receive);
-            if (rc != TEMPO_OK)
-                rc = tempo__runtime_fail(r, rc, "participant '%s' connection %u: effect %llu at %llu:%u violates an irrevocable bound",
-                    source->ctx.name, m->connection, (unsigned long long)m->instance,
-                    (unsigned long long)m->receive.time, m->receive.microstep);
+        tempo_runtime_t *authority=r->event_route_offsets?r->effect_connection_owners[i]:r;
+        tempo_runtime_part_t *channel_source=NULL;
+        uint64_t coverage=0;
+        if (authority->coordinated && m->connection!=TEMPO_ID_ANY) {
+            channel_source=&authority->parts[authority->plan->routes[m->connection].src_participant];
+            if (channel_source->origin_sequence==UINT64_MAX) rc=TEMPO_ERR_OVERFLOW;
+            else {
+                coverage=channel_source->origin_sequence+1;
+                rc=tempo_channel_validate(authority->channels[m->connection],authority->epoch,coverage,m->receive);
+            }
+            if (rc<0) rc=tempo__runtime_fail(r,rc,"participant '%s' connection %u: routed effect %llu violates an irrevocable bound",source->ctx.name,m->connection,(unsigned long long)m->instance);
+        }
+        if (rc==TEMPO_OK) {
+            if (source->origin_sequence==UINT64_MAX)
+                rc=tempo__runtime_fail(r,TEMPO_ERR_OVERFLOW,"origin sequence exhausted");
+            else m->origin_sequence=++source->origin_sequence;
         }
         bool registered = false;
         if (rc == TEMPO_OK) {
@@ -134,6 +143,11 @@ int tempo__runtime_publish_effects(tempo_runtime_t *r)
             rc=tempo__trial_track_delivery(r,target,m->instance);
             if (rc==TEMPO_OK) rc=tempo__runtime_enqueue(target,m);
             registered = rc == TEMPO_OK;
+        }
+        if (rc==TEMPO_OK && channel_source && channel_source!=source) {
+            channel_source->origin_sequence=coverage;
+            rc=tempo_stream_receive(channel_source->stream,authority->epoch,coverage);
+            if (rc!=TEMPO_OK) rc=tempo__runtime_fail(r,TEMPO_ERR_STATE,"composite export coverage failed after registration");
         }
         if (rc == TEMPO_OK && source->stream) {
             rc = tempo_stream_receive(source->stream, r->epoch, m->origin_sequence);
@@ -193,7 +207,7 @@ int tempo_emit(const tempo_adapter_context_t *ctx, uint32_t output,
             m.order.destination=route->target->parts[m.destination].stable_id;
             m.flags|=TEMPO_MESSAGE_ROUTED;
             if (k!=begin && (rc=tempo__next_instance(r,&m.instance))<0) return rc;
-            if ((rc=stage_to(r,&m,route->target))<0) return rc;
+            if ((rc=stage_to(r,&m,route->target,route->connection_owner))<0) return rc;
         }
         return TEMPO_OK;
     }
@@ -318,7 +332,7 @@ const tempo_message_t *tempo_runtime_peek(const tempo_runtime_t *r)
 static int dispatch_director(tempo_runtime_t *r,uint32_t id)
 {
     tempo_runtime_part_t *p=&r->parts[id];
-    if (r->coordinated || r->periodic)
+    if (r->periodic)
         return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"event director dispatch requires the local registered-event profile");
     if (p->event_child && !!r->scope!=!!p->event_child->scope)
         return tempo__runtime_fail(r,TEMPO_ERR_STATE,"event director '%s': event tree requires a common enclosing scope",p->ctx.name);
@@ -381,6 +395,7 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
         (peek->receive.time == r->execution_limit && !r->dispatching_boundary))
         return r->execution_limit < r->cfg.end ? TEMPO_WAITING : TEMPO_COMPLETE;
     if (director!=TEMPO_ID_ANY) {
+        if (r->coordinated && (rc=tempo__runtime_event_ready(r,peek))!=TEMPO_OK) return rc;
         if (r->hybrid && (rc=tempo__hybrid_event_ready(r,peek))!=TEMPO_OK) return rc;
         if (peek->receive.microstep>r->cfg.max_microsteps)
             return tempo__runtime_fail(r,TEMPO_ERR_NON_CONVERGENT,"event director '%s' cycle at %llu:%u exceeds parent microstep limit %u",

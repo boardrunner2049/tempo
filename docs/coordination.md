@@ -131,3 +131,11 @@ The unchanged event counter adapters in `test_runtime.c` run under both event
 and conservative policies with identical normalized semantic keys. The native
 example also runs under either policy. This does not establish distributed
 conservative support, which still requires the worker/broker implementation.
+
+
+Registered-event hierarchies use the same coordinator and bound provider.
+Child pending work independently constrains provider promises, and compiled
+routes identify the modeled connection owner for validation and publication
+coverage. See [conservative registered-event trees](composition.md#conservative-registered-event-trees)
+for the supported profile and executable evidence. Advancing hybrid children
+remain rejected until an external grant/bound derivation is supplied.

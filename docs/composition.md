@@ -119,8 +119,9 @@ limits are 64 director levels and 65,536 leaves. Initialization registers timers
 or injects events; initialize-time output emission is rejected in this profile
 so assembling/resetting wrappers cannot lose an early output.
 
-This registered-event profile rejects conservative parent coordination. A
-hybrid parent may coordinate its registered work alongside advancing regions;
+This registered-event profile supports event or conservative parent coordination
+for a complete registered-event tree. A hybrid parent may coordinate its
+registered work alongside advancing regions;
 the hybrid composite profile below supplies advancing child directors. Complete restoration requires each leaf to support complete
 checkpointing and staged effects, and every local director to save its state. Local leaf-to-leaf connections inside a child
 remain normal event connections; enclosing input and output connections are supported.
@@ -295,3 +296,43 @@ stragglers, anti-messages, or distributed commitment.
 M4 still needs general sampled input boundary mappings for the hybrid profile
 and conservative composite bounds. Process transport and optimistic commitment
 remain separate required milestones.
+
+
+## Conservative registered-event trees
+
+A conservative root can coordinate registered-event child directors without
+changing leaf adapters. The children keep their local event policies. The root
+selects the least semantic event across the tree and checks its channel promises
+before delegating exactly one leaf reaction. No wrapper reaction is invented.
+`tempo_runtime_activity_bound` derives an open production bound from the least
+pending descendant event; an empty child may contribute infinity only under its
+complete registered-work contract. Advancing/opaque composites report unknown
+through this operation. The coordinator incorporates descendant pending work
+even when a custom bound provider supplies the autonomous-work promises.
+
+Compiled leaf routes retain the runtime that owns each modeled connection.
+Publication validates that owner's channel promise, enqueues the effect at its
+actual destination, and only then advances the boundary export coverage. This
+local aggregate counter is separate from the original leaf transmission ID,
+epoch, logical key and emission sequence. It is not a wire-protocol replacement
+for producer-origin coverage. Internal queues and root input promises constrain
+progress; wrapper depth does not add lookahead or delay.
+
+The first conservative hierarchy profile requires registered work at the root
+and throughout the children. It rejects advancing participants, hybrid child
+directors and external director adapters lacking compiled boundary routes.
+It does not yet derive external grants for a continuous/hybrid child. Numerical
+trial restoration remains under the hybrid profile; conservative grants cannot
+be revoked by invoking that restoration service.
+
+```sh
+build/examples/native_events --nested --conservative
+.venv/bin/meson test -C build event_composition coordination --print-errorlogs
+```
+
+The example uses three directors and reports two identical deliveries at 3:1
+and three committed reactions. Tests compare normalized flat/nested records,
+including causes, at depths up to 64 directors, two equal occurrences, zero and
+positive physical delays, exported/local fanout, and reset. A custom provider
+with no additional autonomous work cannot conceal pending child work; exported
+channel coverage reaches two only after both original occurrences are queued.

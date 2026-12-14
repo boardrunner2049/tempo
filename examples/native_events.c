@@ -39,12 +39,15 @@ static const tempo_adapter_t adapter = {
 };
 int main(int argc, char **argv)
 {
-    bool conservative = argc == 2 && !strcmp(argv[1], "--conservative");
-    if (argc > 1 && !conservative) {
-        fprintf(stderr, "usage: native_events [--conservative]\n"); return 2;
+    bool conservative=false,nested=false;
+    for (int i=1;i<argc;i++) {
+        if (!strcmp(argv[i],"--conservative")) conservative=true;
+        else if (!strcmp(argv[i],"--nested")) nested=true;
+        else { fprintf(stderr,"usage: native_events [--conservative] [--nested]\n"); return 2; }
     }
     tempo_federation_spec_t *spec = tempo_spec_new();
-    tempo_plan_t *plan = NULL;
+    tempo_plan_t *plan = NULL,*wrapper_plan=NULL;
+    tempo_federation_spec_t *wrapper_spec=NULL;
     tempo_runtime_t *runtime = NULL;
     tempo_diagnostics_t diagnostic;
     counter source = {.source = 1}, sink = {0};
@@ -52,7 +55,7 @@ int main(int argc, char **argv)
     int result = 1;
     if (!spec) return 1;
 #define REQUIRE(call) do { if ((call) < 0) goto cleanup; } while (0)
-    REQUIRE(tempo_spec_set_policy(spec, conservative ? "conservative" : "event"));
+    REQUIRE(tempo_spec_set_policy(spec, conservative && !nested ? "conservative" : "event"));
     REQUIRE(tempo_spec_set_end_time(spec, 10));
     REQUIRE(tempo_spec_add_participant(spec, "source", "counter", &source_id));
     REQUIRE(tempo_spec_add_participant(spec, "sink", "counter", &sink_id));
@@ -70,6 +73,25 @@ int main(int argc, char **argv)
     if (!runtime) goto cleanup;
     REQUIRE(tempo_runtime_bind(runtime, source_id, &adapter, &source));
     REQUIRE(tempo_runtime_bind(runtime, sink_id, &adapter, &sink));
+    if (nested) {
+        REQUIRE(tempo_runtime_start(runtime,tempo_event_policy(),NULL));
+        wrapper_spec=tempo_spec_new(); if (!wrapper_spec) goto cleanup;
+        REQUIRE(tempo_spec_set_policy(wrapper_spec,"external")); REQUIRE(tempo_spec_set_end_time(wrapper_spec,10));
+        uint32_t id; REQUIRE(tempo_spec_add_participant(wrapper_spec,"group","composite",&id));
+        REQUIRE(tempo_spec_add_port(wrapper_spec,id,"timer",TEMPO_PORT_INPUT,TEMPO_TYPE_INT64,0,NULL));
+        wrapper_plan=tempo_compile(wrapper_spec,&diagnostic); if (!wrapper_plan) goto cleanup;
+        for (unsigned level=0;level<2;level++) {
+            tempo_runtime_t *parent=tempo_runtime_new(wrapper_plan,&config); if (!parent) goto cleanup;
+            tempo_boundary_map_t input={0,0,0};
+            tempo_composite_config_t composition={TEMPO_V2_INIT(tempo_composite_config_t),
+                .inputs=&input,.n_inputs=1,.max_progress_calls=100};
+            if (tempo_event_composite_bind(parent,0,runtime,&composition)<0) {
+                fprintf(stderr,"%s\n",tempo_runtime_error(parent)); tempo_runtime_free(parent); goto cleanup;
+            }
+            runtime=parent;
+            if (!level) REQUIRE(tempo_runtime_start(runtime,tempo_event_policy(),NULL));
+        }
+    }
     tempo_conservative_config_t coordination = {TEMPO_V2_INIT(tempo_conservative_config_t), .window = 1, .stall_limit = 8};
     REQUIRE(tempo_runtime_start(runtime, conservative ? tempo_conservative_policy() : tempo_event_policy(),
                                 conservative ? &coordination : NULL));
@@ -81,5 +103,6 @@ int main(int argc, char **argv)
 cleanup:
     if (result && runtime) fprintf(stderr, "%s\n", tempo_runtime_error(runtime));
     tempo_runtime_free(runtime); tempo_plan_free(plan); tempo_spec_free(spec);
+    tempo_plan_free(wrapper_plan); tempo_spec_free(wrapper_spec);
     return result;
 }
