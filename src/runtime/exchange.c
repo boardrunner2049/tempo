@@ -254,7 +254,8 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
                     "uncoordinated dispatch requires REGISTERED_WORK for participant '%s'", r->parts[i].ctx.name);
     }
     peek = tempo_runtime_peek(r);
-    if (!peek || peek->receive.time >= r->cfg.end) return TEMPO_COMPLETE;
+    if (!peek || peek->receive.time >= r->execution_limit)
+        return r->execution_limit < r->cfg.end ? TEMPO_WAITING : TEMPO_COMPLETE;
     if (peek->receive.microstep > r->cfg.max_microsteps)
         return tempo__runtime_fail(r, TEMPO_ERR_NON_CONVERGENT, "event cycle at %llu:%u exceeds microstep limit %u; '%s' -> '%s' connection %u", (unsigned long long)peek->receive.time, peek->receive.microstep, r->cfg.max_microsteps, peek->source == TEMPO_ID_ANY ? "external" : r->parts[peek->source].ctx.name, r->parts[peek->destination].ctx.name, peek->connection);
     if (r->coordinated) {
@@ -314,6 +315,7 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
     }
     p->clocks.reached.reason = TEMPO_EVENT;
     r->committed[r->n_committed++] = m;
+    if (r->latest_reaction==TEMPO_TIME_NEVER || m->receive.time>r->latest_reaction) r->latest_reaction=m->receive.time;
     p->commit_serial++;
     if (r->hybrid) for (uint32_t i=0; i<r->plan->n_parts; i++) r->parts[i].boundary_ready = TEMPO_TIME_NEVER;
     if (activation) r->stats.activations++; else r->stats.events++;
@@ -336,7 +338,7 @@ int tempo_runtime_reset(tempo_runtime_t *r)
     tempo__runtime_clear_queue(r); tempo__runtime_clear_effects(r);
     for (uint32_t i = 0; i < r->n_committed; i++) free(r->committed[i]);
     r->n_committed = 0; r->n_observations = 0; r->failure = 0; r->error[0] = 0;
-    r->finished = false; r->epoch++;
+    r->finished = false; r->latest_reaction=TEMPO_TIME_NEVER; r->epoch++;
     bool coordinated = r->coordinated;
     tempo__runtime_coordination_free(r);
     memset(&r->stats, 0, sizeof(r->stats));

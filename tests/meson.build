@@ -59,3 +59,6 @@ test('periodic', periodic_test, timeout: 60)
 hybrid_test = executable('test_hybrid', 'test_hybrid.c',
   include_directories: include_directories('../include'), link_with: libtempo)
 test('hybrid', hybrid_test, timeout: 60)
+limits_test = executable('test_limits', 'test_limits.c',
+  include_directories: include_directories('../include'), link_with: libtempo)
+test('limits', limits_test, timeout: 60)

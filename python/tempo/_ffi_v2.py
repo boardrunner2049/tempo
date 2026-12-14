@@ -233,6 +233,11 @@ int tempo_runtime_start(tempo_runtime_t *, const tempo_policy_t *, const void *c
 int tempo_runtime_progress(tempo_runtime_t *);
 int tempo_runtime_run(tempo_runtime_t *);
 int tempo_runtime_reset(tempo_runtime_t *);
+
+int tempo_runtime_set_limit(tempo_runtime_t *, tempo_time_t limit);
+tempo_time_t tempo_runtime_limit(const tempo_runtime_t *);
+
+bool tempo_runtime_at_limit(const tempo_runtime_t *);
 const char *tempo_runtime_error(const tempo_runtime_t *);
 int tempo_runtime_fail(tempo_runtime_t *, int status, const char *message);
 const tempo_plan_t *tempo_runtime_plan(const tempo_runtime_t *);

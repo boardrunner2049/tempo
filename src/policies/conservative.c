@@ -82,12 +82,12 @@ static int progress(void *opaque, uint32_t budget)
     conservative_state *s = opaque;
     const tempo_plan_t *plan = tempo_runtime_plan(s->runtime);
     uint32_t n = tempo_plan_n_participants(plan);
-    tempo_runtime_config_t runtime = tempo_runtime_configuration(s->runtime);
     for (uint32_t unit = 0; unit < budget; unit++) {
         int rc = tempo_runtime_dispatch(s->runtime);
         if (rc < 0) return rc;
         if (rc == TEMPO_PROGRESSED) { s->stalled = 0; continue; }
         if (tempo_runtime_completion(s->runtime) == TEMPO_COMPLETE) return TEMPO_COMPLETE;
+        if (tempo_runtime_at_limit(s->runtime)) { s->stalled=0; return TEMPO_WAITING; }
         bool moved = false;
         for (uint32_t tried = 0; tried < n; tried++) {
             uint32_t id = s->cursor++ % n;
@@ -96,9 +96,9 @@ static int progress(void *opaque, uint32_t budget)
             tempo_runtime_capabilities(s->runtime, id, &caps);
             tempo_runtime_clocks(s->runtime, id, &clock);
             if (!(caps.features & TEMPO_FEATURE_VARIABLE_STEP) || clock.reached.reason == TEMPO_FINISHED ||
-                clock.reached.reached.time >= runtime.end) continue;
+                clock.reached.reached.time >= tempo_runtime_limit(s->runtime)) continue;
             if (clock.requested.request_id == UINT64_MAX) return tempo_runtime_fail(s->runtime, TEMPO_ERR_OVERFLOW, "request ID exhausted");
-            tempo_time_t target = tempo_time_min(tempo_time_add(clock.reached.reached.time, s->config.window), runtime.end);
+            tempo_time_t target = tempo_time_min(tempo_time_add(clock.reached.reached.time, s->config.window), tempo_runtime_limit(s->runtime));
             const tempo_message_t *next = tempo_runtime_peek(s->runtime);
             if (next && next->receive.time > clock.reached.reached.time && next->receive.time < target) target = next->receive.time;
             tempo_time_request_t request = {.request_id = clock.requested.request_id + 1, .desired = {target, 0, 0}};

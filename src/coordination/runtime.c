@@ -198,6 +198,7 @@ int tempo_runtime_grant(tempo_runtime_t *r, uint32_t id, tempo_time_grant_t *out
     int rc = tempo_runtime_refresh_bounds(r);
     if (rc < 0) return rc;
     tempo_tag_t boundary = p->clocks.requested.desired;
+    if (boundary.time >= r->execution_limit) boundary=tempo_tag(r->execution_limit,0);
     for (uint32_t i = 0; i < r->plan->n_routes; i++) {
         if (r->plan->routes[i].dst_participant != id) continue;
         tempo_bound_t b;
@@ -216,7 +217,7 @@ int tempo_runtime_grant(tempo_runtime_t *r, uint32_t id, tempo_time_grant_t *out
      * separate event operation. Do not invoke arbitrary zero-size steps. */
     boundary.microstep = 0;
     if (boundary.time <= p->clocks.reached.reached.time || p->permanent_finished) return TEMPO_WAITING;
-    tempo_boundary_phase_t phase = boundary.time == r->cfg.end ? TEMPO_PRE_EVENT : TEMPO_CLOSED_BOUNDARY;
+    tempo_boundary_phase_t phase = boundary.time == r->execution_limit ? TEMPO_PRE_EVENT : TEMPO_CLOSED_BOUNDARY;
     for (uint32_t i = 0; i < r->plan->n_routes; i++) {
         if (r->plan->routes[i].dst_participant != id) continue;
         tempo_bound_t b; tempo_channel_effective(r->channels[i], &b);

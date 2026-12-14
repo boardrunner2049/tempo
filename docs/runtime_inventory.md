@@ -270,3 +270,27 @@ rates and unsupported sampled delay/resolution combinations. High-level
 Python/TOML policy configuration remains unfinished. M4–M8 still require actual
 composites, process brokers/workers, Time Warp, real FMI/FastDyn evidence,
 installed external-policy proof and final performance/delivery artifacts.
+
+## M4 prerequisite: bounded child-director execution
+
+The previous increment committed tested hybrid behavior as `792a8c6`. Inspection
+for real hierarchy exposed a missing execution control: a child could only run
+to its configured end. Added public execution ceilings independent of that end,
+with native dispatch/grant/trial enforcement and resumable WAITING behavior in
+all existing policies. No adapter or event timestamp is rewritten. Limits cannot
+change while a trial or irrevocable grant is outstanding, or retract already
+completed reactions. Checking prior event closure uses a retained maximum time,
+not a scan of the growing semantic trace on every ceiling change.
+
+The new native limit suite verifies event/conservative/periodic/numerical/hybrid
+profiles, fixed and adaptive paths, exact endpoint deferral, stateful resumption,
+reset retention, and an explicit request 20 / grant 6 / reached 6 case. This is
+working common infrastructure for M4, not completed semantic hierarchy: child
+runtime ownership, public boundary mappings, composite state and the required
+flat/nested evidence remain next. No completion status changes for M5–M8.
+
+Validation: the complete 24-test Meson run passed, including Python/CFFI.
+After adding outstanding-grant/trial assertions and replacing history scanning
+with the closure watermark, the six affected native suites passed again in
+both normal and address/undefined-behavior builds. Generated declarations and
+whitespace checks passed. No hierarchy-equivalence claim is made yet.

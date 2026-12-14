@@ -192,3 +192,29 @@ the production time of an internally discovered boundary; it does not change
 the grant or conceal an overrun. Owned effect views compare semantic histories
 across numerical trials without confusing replacement transmission IDs. See
 [hybrid execution](hybrid.md) for lifecycle, restrictions and tested commands.
+
+## Enclosing execution ceilings
+
+`tempo_runtime_set_limit(runtime, time)` sets a pre-event execution ceiling
+without changing the configured run end. It is initially the run end. Public
+dispatch, numerical trial and conservative grant services enforce it. Existing
+policies return `TEMPO_WAITING` at a temporary ceiling; raising the ceiling
+resumes their saved policy state and existing queues. `tempo_runtime_at_limit`
+distinguishes a reached ceiling from a wait on unresolved input dependencies.
+It accounts for unfinished continuous participants, pending events and active
+trials/grants. Registered event participants need no fabricated clock advance.
+
+An event exactly at the ceiling remains pending, including microstep zero.
+Continuous state can reach the pre-event state there. Requests may exceed the
+ceiling, but grants cannot; requested/granted/reached fields stay distinct.
+Changes are allowed between progress calls with no active callback, trial or
+outstanding grant. A new ceiling cannot precede reached state or include an
+already committed reaction at its excluded endpoint. Invalid changes return an
+error and preserve the old ceiling. Reset preserves the ceiling but resets model
+and policy execution normally. Limits are local authorizations, not output-bound
+promises or permission to discard history.
+
+`tests/test_limits.c` exercises all current policy families, adaptive trial
+suspension, exact endpoint deferral, resumption, reset and request/grant identity.
+This service is a prerequisite for child directors; it does not by itself supply
+composite boundary routing, child-state checkpoints or a semantic hierarchy.

@@ -76,7 +76,7 @@ int tempo_sample_view_value(const tempo_sample_view_t *v, uint32_t output,
 int tempo_sample_view_bind(tempo_runtime_t *r, const tempo_sample_view_t *v,
                            uint32_t id, tempo_time_t start, tempo_time_t end)
 {
-    if (!r || !v || v->owner != r || id >= r->plan->n_parts || start > end || end > r->cfg.end)
+    if (!r || !v || v->owner != r || id >= r->plan->n_parts || start > end || end > r->execution_limit)
         return TEMPO_ERR_INVALID_ARG;
     if (!r->trial || r->in_callback || start != r->trial->start || end != r->trial->end)
         return TEMPO_ERR_STATE;
@@ -85,7 +85,7 @@ int tempo_sample_view_bind(tempo_runtime_t *r, const tempo_sample_view_t *v,
 int tempo__sample_view_hold(tempo_runtime_t *r, const tempo_sample_view_t *v,
                            uint32_t id, tempo_time_t start, tempo_time_t end)
 {
-    if (!r || !v || v->owner != r || id >= r->plan->n_parts || start > end || end > r->cfg.end)
+    if (!r || !v || v->owner != r || id >= r->plan->n_parts || start > end || end > r->execution_limit)
         return TEMPO_ERR_INVALID_ARG;
     tempo_runtime_part_t *p = &r->parts[id];
     for (uint32_t local = 0; local < p->ctx.n_inputs; local++) {
@@ -116,7 +116,7 @@ static void release_trial(tempo_trial_t *t)
 }
 int tempo_trial_begin(tempo_runtime_t *r, tempo_time_t end, tempo_trial_t **out)
 {
-    if (!r || !out || end > r->cfg.end) return TEMPO_ERR_INVALID_ARG;
+    if (!r || !out || end > r->execution_limit) return TEMPO_ERR_INVALID_ARG;
     *out = NULL;
     if (!r->started || r->in_callback || r->coordinated || r->periodic || (!r->trial && r->n_effects)) return TEMPO_ERR_STATE;
     if (r->failure) return r->failure;

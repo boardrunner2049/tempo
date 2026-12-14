@@ -102,7 +102,7 @@ tempo_runtime_t *tempo_runtime_new(const tempo_plan_t *plan, const tempo_runtime
         return NULL;
     r = calloc(1, sizeof(*r));
     if (!r) return NULL;
-    r->plan = plan; r->cfg = *cfg; r->next_instance = 1; r->epoch = 1;
+    r->plan = plan; r->cfg = *cfg; r->execution_limit = cfg->end; r->latest_reaction = TEMPO_TIME_NEVER; r->next_instance = 1; r->epoch = 1;
     r->active = TEMPO_ID_ANY;
     tempo__dq_init(&r->queue, NULL);
     r->parts = calloc(plan->n_parts, sizeof(*r->parts));
@@ -340,3 +340,35 @@ const tempo_message_t *tempo_runtime_committed_event(const tempo_runtime_t *r, s
     return r && i < r->n_committed ? r->committed[i] : NULL;
 }
 size_t tempo_runtime_committed_count(const tempo_runtime_t *r) { return r ? r->n_committed : 0; }
+
+int tempo_runtime_set_limit(tempo_runtime_t *r, tempo_time_t limit)
+{
+    if (!r || limit < r->cfg.start || limit > r->cfg.end) return TEMPO_ERR_INVALID_ARG;
+    if (r->failure) return r->failure;
+    if (r->in_callback || r->initializing || r->trial) return TEMPO_ERR_STATE;
+    for (uint32_t i=0; i<r->plan->n_parts; i++) {
+        const tempo_runtime_part_t *p=&r->parts[i];
+        if (p->grant_pending || tempo_tag_cmp(p->clocks.reached.reached,tempo_tag(limit,0))>0 ||
+            tempo_tag_cmp(p->clocks.committed,tempo_tag(limit,0))>0) return TEMPO_ERR_STATE;
+    }
+    /* A closed reaction at (limit,0) is already beyond a pre-event ceiling. */
+    if (r->latest_reaction != TEMPO_TIME_NEVER && r->latest_reaction>=limit) return TEMPO_ERR_STATE;
+    r->execution_limit=limit;
+    return TEMPO_OK;
+}
+tempo_time_t tempo_runtime_limit(const tempo_runtime_t *r)
+{
+    return r ? r->execution_limit : TEMPO_TIME_NEVER;
+}
+bool tempo_runtime_at_limit(const tempo_runtime_t *r)
+{
+    if (!r || !r->started || r->failure || r->in_callback || r->trial) return false;
+    const tempo_message_t *m=tempo_runtime_peek(r);
+    if (m && m->receive.time<r->execution_limit) return false;
+    for (uint32_t i=0; i<r->plan->n_parts; i++) {
+        const tempo_runtime_part_t *p=&r->parts[i];
+        if (p->grant_pending || (p->adapter.advance && !p->permanent_finished &&
+            p->clocks.reached.reached.time<r->execution_limit)) return false;
+    }
+    return true;
+}

@@ -301,8 +301,9 @@ static int progress(void *self, uint32_t budget)
 {
     numerical_policy_t *p = self;
     tempo_runtime_t *r = p->runtime;
-    tempo_time_t end = tempo_runtime_configuration(r).end;
-    if (p->done || p->time >= end) return TEMPO_COMPLETE;
+    tempo_time_t end = tempo_runtime_limit(r);
+    if (p->done) return TEMPO_COMPLETE;
+    if (p->time >= end) return end < tempo_runtime_configuration(r).end ? TEMPO_WAITING : TEMPO_COMPLETE;
     while (budget--) {
         int rc;
         tempo_time_t boundary_limit=end;
@@ -417,7 +418,8 @@ static int progress(void *self, uint32_t budget)
                 p->probe_needed=true; p->probe_cursor=0; p->boundary_attempts=0;
                 if (p->forced_boundary<=p->time) p->forced_boundary=TEMPO_TIME_NEVER;
             }
-            if (p->done || p->time >= end) return TEMPO_COMPLETE;
+            if (p->done) return TEMPO_COMPLETE;
+            if (p->time >= end) return end < tempo_runtime_configuration(r).end ? TEMPO_WAITING : TEMPO_COMPLETE;
         } else {
             if (p->iteration >= p->cfg.max_iterations || !isfinite(residual)) {
                 char message[256];

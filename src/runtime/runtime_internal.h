@@ -27,6 +27,7 @@ typedef struct tempo_runtime_part {
 struct tempo_runtime {
     const tempo_plan_t *plan;
     tempo_runtime_config_t cfg;
+    tempo_time_t execution_limit, latest_reaction;
     tempo_runtime_part_t *parts;
     tempo_delivery_queue_t queue;
     tempo_policy_t policy;

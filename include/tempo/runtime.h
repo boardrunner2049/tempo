@@ -47,6 +47,21 @@ TEMPO_API int tempo_runtime_start(tempo_runtime_t *, const tempo_policy_t *, con
 TEMPO_API int tempo_runtime_progress(tempo_runtime_t *);
 TEMPO_API int tempo_runtime_run(tempo_runtime_t *); /* Returns WAITING unchanged. */
 TEMPO_API int tempo_runtime_reset(tempo_runtime_t *);
+/* Enclosing-director ceiling, independent of configured end. Initially end.
+ * Only [start, limit) events execute; continuous state can reach (limit,0).
+ * Set between progress calls, with no active trial/callback/outstanding grant.
+ * A ceiling cannot precede any reached/committed state. Raising it resumes the
+ * existing director/queue; it does not reset participants. Reset retains it.
+ * Invalid changes leave the old ceiling intact. All policies must honor the
+ * ceiling through public dispatch/grant/trial services and return WAITING at
+ * a temporary limit, reserving COMPLETE for the configured end/finished model.
+ * This is a local execution authorization, never a channel lookahead promise. */
+TEMPO_API int tempo_runtime_set_limit(tempo_runtime_t *, tempo_time_t limit);
+TEMPO_API tempo_time_t tempo_runtime_limit(const tempo_runtime_t *);
+/* True only when all continuous state is ready and no queued work strictly
+ * before the ceiling remains. Registered event-only clocks need not advance.
+ * False during a trial/callback/outstanding grant. Does not imply run end. */
+TEMPO_API bool tempo_runtime_at_limit(const tempo_runtime_t *);
 TEMPO_API const char *tempo_runtime_error(const tempo_runtime_t *);
 TEMPO_API int tempo_runtime_fail(tempo_runtime_t *, int status, const char *message);
 TEMPO_API const tempo_plan_t *tempo_runtime_plan(const tempo_runtime_t *);
