@@ -92,3 +92,6 @@ test('worker', worker_test, timeout: 30)
 worker_wire_test = executable('test_worker_wire', 'test_worker_wire.c',
   include_directories: include_directories('../include'), link_with: libtempo)
 test('worker_wire', worker_wire_test, timeout: 30)
+worker_session_test = executable('test_worker_session', 'test_worker_session.c',
+  include_directories: include_directories('../include'), link_with: libtempo)
+test('worker_session', worker_session_test, timeout: 60)

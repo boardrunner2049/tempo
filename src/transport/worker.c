@@ -261,3 +261,7 @@ int tempo_worker_acknowledge(tempo_worker_t *w)
     w->count=0; w->bytes=0; w->awaiting=false; return TEMPO_OK;
 }
 const char *tempo_worker_error(const tempo_worker_t *w) { return w?w->error:"invalid worker"; }
+
+const tempo_plan_t *tempo_worker_plan(const tempo_worker_t *w) { return w?w->plan:NULL; }
+tempo_worker_config_t tempo_worker_configuration(const tempo_worker_t *w)
+{ return w?w->cfg:(tempo_worker_config_t){0}; }

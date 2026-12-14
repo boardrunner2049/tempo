@@ -146,7 +146,7 @@ run an independent grant algorithm. Acknowledgement gates the next callback
 until the preceding effects have been registered or handed to ordered transport.
 
 The current worker profile is limited to exact-event/conservative leaf callbacks.
-Full socket-session admission and distributed coordinator integration are still
-pending. See [transport protocol and worker contracts](../transport/README.md)
+A preconfigured native socket session now executes those callbacks in a worker
+process. The authoritative multi-worker coordinator integration remains pending. See [transport protocol and worker contracts](../transport/README.md)
 for the implemented pieces and their tests, including which process tests are
 protocol fixtures rather than full simulator runs.

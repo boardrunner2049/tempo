@@ -5,9 +5,10 @@ The native framing and reliable-stream layer is implemented in
 in C. Linux sockets are the first supported IO profile. Python/CFFI can construct
 configuration or inspect a frame; no Python callback participates in IO.
 
-Native broker routing is implemented as described below. The authoritative
-coordinator, reusable participant worker and run-state validation remain M5 work. A working frame codec is not a
-completed distributed scheduler. Distributed Time Warp remains unsupported.
+Native broker routing, participant execution and preconfigured worker stream
+sessions are implemented as described below. The reusable authoritative
+coordinator and multi-worker simulator equivalence remain M5 integration work.
+The transport/session layers alone do not constitute a distributed scheduler. Distributed Time Warp remains unsupported.
 
 ## Version 1 envelope
 
@@ -244,8 +245,8 @@ worker-to-worker bypass, an impossible destination queue limit, and a spoofed
 origin. They require a sticky named failure rather than a stall or fabricated
 grant. These tests prove the routing/transport layer, not yet a distributed
 Tempo participant run. The worker and authority bodies are native protocol
-fixtures, not the reusable adapter execution and coordinator state machines
-required for the remainder of M5. Multi-host deployment is still untested.
+fixtures. The native executor/session is tested separately below; connecting it
+to the authoritative coordinator through this topology remains M5 work. Multi-host deployment is still untested.
 
 ### Request completion ledger
 
@@ -332,9 +333,10 @@ conservative policy and grant/routing services. All three source/integrator dela
 cases run in both registration orders. Byte/timer tests check copied payload
 ownership, two equal occurrences, ordered reactions, initialization failure and
 exactly-once destruction. Invalid grant/overshoot/ignored emission cases fail.
-This bridge is local test code: socket session dispatch, admission schemas and
-the reusable authoritative coordinator are still pending M5 integration. The
-existing broker process test remains a protocol fixture, not this simulator run.
+This bridge is local test code. The separate native socket-session test below
+executes a real adapter in a worker process; the reusable authoritative
+coordinator and multi-worker simulator equivalence remain M5 integration work.
+The existing broker process test remains a protocol fixture.
 
 
 ### Worker output batch payload
@@ -379,7 +381,8 @@ in order, then acknowledges the frame sequence only after all succeed. A partial
 publication failure must abort or retain an explicit continuation; replaying an
 already published prefix would duplicate events. REACHED stays pending until
 this registration completes. These APIs cover advancement output; initialization
-and event-session correlation remain separate pending session integration.
+and event-session correlation remain separate from this advance ledger;
+authoritative coordinator integration is pending.
 
 `worker_wire` tests golden bytes, single-byte fragmentation, all payload types,
 equal occurrences, empty batches, malformed final records, length/count limits,
@@ -387,3 +390,77 @@ nonfinite data and completion arriving before a batch. The native worker timing
 test now encodes/decodes its captured effects before authority registration and
 still checks all three delays in both registration orders. This is wire-format
 and local-authority evidence; a full distributed simulator run is not yet claimed.
+
+### Native worker session (preconfigured profile 1)
+
+`tempo/worker_session.h` connects the native executor to the existing bounded,
+nonblocking stream peer. Provision the matching compiled plan and an unstarted
+leaf executor locally, create the peer, then create the session. Successful
+creation owns both handles; failed creation owns neither. Free closes the peer,
+releases retained command/response frames and destroys the executor once.
+Remote plugin loading, remote plan construction and automatic reconnect are not
+part of this profile. The authority must validate the provisioned participant
+mapping and capabilities before issuing work.
+
+The worker sends REGISTER (8 bytes: model participant ID and profile number 1,
+both big-endian u32) and offered CAPABILITIES. The authoritative endpoint sends
+INITIALIZE (16 bytes: configured start and end nanoseconds, big-endian u64).
+Both must match the provisioned executor. Initialization returns actual
+CAPABILITIES, OUTPUT_BATCH, an intrinsic production BOUND_UPDATE, and READY.
+READY has an empty payload and covers all preceding worker-stream frames.
+
+An advancing worker then sends TIME_REQUEST for its configured end with a fresh
+request ID. This is a desire, not a promise or grant. TIME_GRANT must match that
+outstanding ID; a smaller authorized boundary is allowed. The native executor
+reports its actual stop. OUTPUT_BATCH and the resulting intrinsic BOUND_UPDATE
+precede REACHED. A completed model instead sends REACHED and FINISHED; otherwise
+the worker requests further progress when it has not reached end. At an infinite
+intrinsic bound, open and closed both exclude all legal receive tags; the wire
+uses the canonical closed infinity representation. These intrinsic promises
+still need the coordinator's upstream-dependency and queued-effect accounting.
+
+EVENT invokes one ordered native event reaction at a boundary already made safe
+by the authority. Its response is OUTPUT_BATCH, BOUND_UPDATE, then READY. Event
+operation IDs increase in a namespace separate from worker time-request IDs;
+INITIALIZE/SHUTDOWN echo their authority command ID. Every batch/completion is
+correlated with the currently executing command, never inferred from payload
+values. The session withholds KNOWN_ACTIVITY because its prediction message has
+not been implemented; it does not substitute a prediction for a bound.
+
+All worker output goes to the authoritative endpoint. Original output sequence
+numbers are contiguous and coverage includes data and control frames. Incoming
+authority command sequences increase but may have gaps for commands routed to
+other workers. Exact duplicate frames are ignored without rerunning callbacks;
+the reliable stream retains the original response. Conflicting duplicates,
+unseen regressed command sequences, future epochs, wrong authority IDs and stale
+grants fail. Old epochs are ignored. Reset requires a new worker/session and
+strictly managed new run epoch at the surrounding coordinator.
+
+`progress(work_budget, byte_budget)` bounds IO and model operations without a
+blocking wait. A unit executes at most one model callback plus its read-only
+bound query. Responses drain in order before another command runs. Frame and
+receipt storage are bounded; an unsendable response is an explicit error rather
+than endless backpressure. Deduplication receipts are not silently evicted.
+The optional retirement API requires an independently established transport
+retirement proof; a subsequent command alone does not supply one. The initial
+wire profile has no automatic receipt-retirement acknowledgement protocol.
+
+FAILURE contains a signed 32-bit status encoded as its two's-complement network
+bits, followed by length-delimited diagnostic bytes without a terminating NUL.
+A truncated diagnostic ends in `...`; model payloads are never truncated. A
+protocol/model failure attempts to drain this diagnostic before returning its
+error; a broken stream fails immediately. The owner supplies wall-clock
+watchdogs and child-process reaping. An unexpected EOF is not successful
+simulation completion. Empty SHUTDOWN explicitly closes the session after its
+reply drains; session COMPLETE does not prove federation quiescence.
+
+`meson test -C build worker_session --print-errorlogs` forks an actual native
+worker over loopback TCP and fragments reads/writes into 3/5-byte budgets. It
+checks initialization timers, ordered reactions, duplicate initialization/event/
+grant commands, requested 10 ms / granted 8 ms / reached 7.3 ms, repeated advance,
+finished/shutdown, stale epochs, conflicting duplicates, stale grants, receipt
+exhaustion and a worker exiting inside an advance. Every child is reaped.
+The test authority issues known-safe grants to an isolated fixture. A reusable
+coordinator applying compiled dependency bounds across multiple real workers,
+and its flat/hierarchical simulator-equivalence test, remain M5 integration work;
+the earlier broker hierarchy test still uses protocol fixtures.

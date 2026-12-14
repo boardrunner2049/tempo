@@ -33,6 +33,9 @@ typedef struct tempo_worker_effect {
 } tempo_worker_effect_t;
 TEMPO_API tempo_worker_t *tempo_worker_new(const tempo_plan_t *,const tempo_worker_config_t *,const tempo_adapter_t *,void *self);
 TEMPO_API void tempo_worker_free(tempo_worker_t *);
+/* Borrowed immutable plan; configuration is returned by value. */
+TEMPO_API const tempo_plan_t *tempo_worker_plan(const tempo_worker_t *);
+TEMPO_API tempo_worker_config_t tempo_worker_configuration(const tempo_worker_t *);
 TEMPO_API int tempo_worker_start(tempo_worker_t *);
 /* Capabilities are projected to this profile: exact event/advance/bounds only.
  * Numerical evaluation, snapshots, periodic and composite operations are not

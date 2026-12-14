@@ -532,6 +532,9 @@ typedef struct tempo_worker_effect {
 } tempo_worker_effect_t;
 tempo_worker_t *tempo_worker_new(const tempo_plan_t *,const tempo_worker_config_t *,const tempo_adapter_t *,void *self);
 void tempo_worker_free(tempo_worker_t *);
+
+const tempo_plan_t *tempo_worker_plan(const tempo_worker_t *);
+tempo_worker_config_t tempo_worker_configuration(const tempo_worker_t *);
 int tempo_worker_start(tempo_worker_t *);
 
 int tempo_worker_capabilities(const tempo_worker_t *,tempo_capabilities_v2_t *);
@@ -555,6 +558,20 @@ int tempo_wire_unpack_effects(const tempo_wire_frame_t *,uint32_t max_effects,te
 uint32_t tempo_wire_effects_count(const tempo_wire_effects_t *);
 int tempo_wire_effect_at(const tempo_wire_effects_t *,uint32_t,tempo_worker_effect_t *);
 void tempo_wire_effects_free(tempo_wire_effects_t *);
+
+typedef struct tempo_worker_session_config {
+    uint32_t abi_version,struct_size;
+    uint32_t worker,authority,max_payload,max_receipts;
+    uint64_t epoch,max_receipt_bytes;
+} tempo_worker_session_config_t;
+typedef struct tempo_worker_session tempo_worker_session_t;
+tempo_worker_session_t *tempo_worker_session_new(tempo_worker_t *,tempo_wire_peer_t *,const tempo_worker_session_config_t *);
+void tempo_worker_session_free(tempo_worker_session_t *);
+
+int tempo_worker_session_progress(tempo_worker_session_t *,uint32_t work_budget,size_t byte_budget);
+
+int tempo_worker_session_retire(tempo_worker_session_t *,uint64_t sequence);
+const char *tempo_worker_session_error(const tempo_worker_session_t *);
 
 typedef struct tempo_request_ledger_config {
     uint32_t abi_version, struct_size;

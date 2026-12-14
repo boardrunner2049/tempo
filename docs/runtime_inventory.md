@@ -849,3 +849,41 @@ focused reruns in both builds also pass after adding duplicate-batch and invalid
 last-production coverage checks. Golden-byte and one-byte fragmentation tests
 verify the specified representation independently of encode/decode round trips.
 Generated CFFI declarations and whitespace checks pass.
+
+### M5 increment: native worker stream sessions
+
+Inspected clean `a8bf873`. Added `worker_session.h` and a bounded native session
+state machine around the executor/stream peer. It performs registration,
+provisioned-run initialization, actual capability reporting, timestamped event
+callbacks, worker time requests and correlated grants. Captured effects and
+intrinsic bound reports precede READY/REACHED; native actual reached times are
+preserved. Explicit shutdown drains its reply; unsupported commands and protocol
+violations never become successful model completion. Deduplication stores exact
+command receipts under explicit limits; duplicate commands do not invoke the
+adapter again. Future epochs, bad origin/authority, stale grants, incompatible
+initialization and conflicting duplicates are errors. Session ownership covers
+worker/peer cleanup, not process reaping or remote plan construction.
+
+The public-library process test uses a real native adapter in a forked worker
+and loopback TCP with 3/5-byte IO budgets. It exercises timers and exact input
+reactions, duplicate commands, a 10 ms request / 8 ms grant / actual 7.3 ms early
+return, subsequent finish, shutdown and child destruction. Negative runs cover
+conflicting duplicate initialization, stale grant IDs, receipt exhaustion and
+an adapter process exiting during advance. All children are reaped. The first
+negative-test run exposed a test-driver assumption that writes must keep working
+after peer failure: an outstanding duplicate could fail before the diagnostic
+was read. The resource test now sends one command (its intended limit case),
+and the process-death test accepts either named IO failure or EOF. Neither is
+accepted as completed simulation work.
+
+Installed headers, generated CFFI and layout checks include the new descriptor
+and worker inspection operations. This session is not an authoritative grant
+algorithm. The reusable multi-worker coordinator, full session integration with
+coverage/compiled routing, and native simulator equivalence through hierarchical
+brokers remain M5 work. M6–M8 remain required and active.
+
+Verification: all 42 Meson suites pass (Python 42.18 s). Worker session, executor,
+output codec, request ledger and broker suites pass in the ASan/UBSan build.
+After making diagnostic truncation explicit, the session test passes again in
+both builds (0.23/0.25 s). Generated CFFI and whitespace checks pass; a post-run
+process inventory finds no remaining worker-session or broker test processes.

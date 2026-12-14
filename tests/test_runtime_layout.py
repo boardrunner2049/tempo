@@ -8,6 +8,7 @@ from tempo._ffi import ffi, lib
 
 ROOT = Path(__file__).resolve().parents[1]
 STRUCTS = [
+    "tempo_worker_session_config_t",
     "tempo_worker_config_t", "tempo_worker_effect_t",
     "tempo_request_ledger_config_t",
     "tempo_broker_config_t", "tempo_broker_stats_t",
