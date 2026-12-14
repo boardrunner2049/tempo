@@ -53,3 +53,6 @@ test('coordination', coordination_test, timeout: 60)
 numerical_test = executable('test_numerical', 'test_numerical.c',
   include_directories: include_directories('../include'), link_with: libtempo, dependencies: math_dep)
 test('numerical', numerical_test, timeout: 60)
+periodic_test = executable('test_periodic', 'test_periodic.c',
+  include_directories: include_directories('../include'), link_with: libtempo)
+test('periodic', periodic_test, timeout: 60)

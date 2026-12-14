@@ -70,3 +70,11 @@ Add `--adaptive` to `native_numerical` to compute one coarse step and two privat
 half-steps. The default refined result is `A=2.0625 B=2.625`; `--iterate` and
 `--gauss-seidel` also work with this step controller. Both examples are registered
 with Meson. The adapter code remains unchanged.
+
+## Native multiple rates
+
+`build/examples/native_periodic` runs A every 1 ms and B every 4 ms over
+`[0,8 ms)`. It prints `A ticks=8; B ticks=2; B samples=1,5`. Both use the same
+native adapter with different period configuration. Sampled connections freeze
+before each physical instant's reactions and hold between destination ticks.
+See [periodic execution](../docs/periodic.md) for phase and exact-event behavior.

@@ -174,6 +174,7 @@ class Feature(IntFlag):
     RESET = 1 << 11
     OUTPUT_BOUND = 1 << 12
     KNOWN_ACTIVITY = 1 << 13
+    PERIODIC = 1 << 14
 
 
 class CoordinationResult(IntEnum):
@@ -190,3 +191,7 @@ class Coupling(IntEnum):
 class StepControl(IntEnum):
     FIXED = 0
     DOUBLING = 1
+
+
+class SamplePhase(IntEnum):
+    BEFORE_INSTANT = 1

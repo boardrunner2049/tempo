@@ -118,3 +118,9 @@ The V2 numerical director uses public sample-view and trial services in
 snapshots; policy code owns its iteration guesses and execution permutation.
 [The numerical profile](numerical.md) documents the implemented smooth-interval
 methods and the remaining hybrid/adaptive boundary work.
+
+The periodic director uses the same event queue and semantic record service.
+The runtime owns lazy activation registration and copied/frozen sampled views;
+the native adapter owns its atomic activation and optional exact-event reaction.
+The [periodic profile](periodic.md) specifies sampling before an instant's
+reactions and separate event handling between ticks.

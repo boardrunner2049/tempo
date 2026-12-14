@@ -17,7 +17,7 @@ typedef enum tempo_observation_kind {
     TEMPO_OBS_CHECKPOINT, TEMPO_OBS_RESTORE, TEMPO_OBS_RELEASE,
     TEMPO_OBS_TRIAL, TEMPO_OBS_ACCEPT, TEMPO_OBS_REJECT, TEMPO_OBS_COMMIT,
     TEMPO_OBS_ROLLBACK, TEMPO_OBS_CANCEL, TEMPO_OBS_GVT, TEMPO_OBS_FAILURE,
-    TEMPO_OBS_ERROR_ESTIMATE, TEMPO_OBS_PROVISIONAL_ACCEPT
+    TEMPO_OBS_ERROR_ESTIMATE, TEMPO_OBS_PROVISIONAL_ACCEPT, TEMPO_OBS_ACTIVATION
 } tempo_observation_kind_t;
 typedef struct tempo_observation {
     tempo_observation_kind_t kind;
@@ -32,6 +32,7 @@ typedef struct tempo_runtime_stats {
     uint64_t iterations, retries, accepted_steps, rejected_steps;
     uint64_t rollbacks, cancellations, committed;
     uint64_t error_estimates, error_rejections, provisional_accepts;
+    uint64_t activations;
 } tempo_runtime_stats_t;
 
 /* The plan is borrowed and immutable through runtime_free. Config is copied.

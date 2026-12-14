@@ -173,3 +173,12 @@ save/rewind/accept/discard services. The public-only numerical director implemen
 Jacobi, Gauss–Seidel, both iterative variants and algebraic reevaluation.
 See [numerical regions](numerical.md) for capability requirements, provisional
 visibility, ownership, executable commands and current profile restrictions.
+
+## Periodic extension
+
+`tempo/periodic.h` installs checked integer period/phase activations into the
+shared queue. Adapters implement `activate` separately from exact `event`
+reactions and advertise the actual `PERIODIC` capability. The public-only
+periodic policy supports explicit constant holding between rates and immediate
+exact-event reactions between ticks. See [periodic execution](periodic.md) for
+its before-instant sampling convention, ownership and validation boundaries.

@@ -203,6 +203,25 @@ int tempo_runtime_inject(tempo_runtime_t *r, uint32_t destination, uint32_t inpu
     r->seeds[r->n_seeds++] = seed;
     return TEMPO_OK;
 }
+int tempo__runtime_enqueue_activation(tempo_runtime_t *r, uint32_t id, tempo_time_t time)
+{
+    tempo_message_t message = { .source_port = TEMPO_ID_ANY, .destination = id,
+        .destination_port = TEMPO_ID_ANY, .connection = TEMPO_ID_ANY,
+        .production = tempo_tag(time, 0), .receive = tempo_tag(time, 0),
+        .flags = TEMPO_MESSAGE_TIMER | TEMPO_MESSAGE_ACTIVATION };
+    int rc = identity(r, &message, id);
+    if (rc < 0) return rc;
+    if (r->parts[id].origin_sequence == UINT64_MAX)
+        return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "periodic origin sequence exhausted");
+    message.origin_sequence = ++r->parts[id].origin_sequence;
+    message.order.tag = message.receive; message.order.port = TEMPO_ID_ANY;
+    message.order.destination = r->parts[id].stable_id;
+    tempo_message_t *copy = copy_message(&message);
+    if (!copy) return tempo__runtime_fail(r, TEMPO_ERR_NO_MEMORY, "cannot allocate activation");
+    rc = tempo__runtime_enqueue(r, copy);
+    if (rc < 0) free(copy);
+    return rc;
+}
 const tempo_message_t *tempo_runtime_peek(const tempo_runtime_t *r)
 {
     const tempo_delivery_t *d = r ? tempo__dq_peek(&r->queue) : NULL;
@@ -231,8 +250,13 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
         int ready = tempo__runtime_event_ready(r, peek);
         if (ready != TEMPO_OK) return ready;
     }
+    if ((rc = tempo__periodic_before(r, peek)) < 0)
+        return tempo__runtime_fail(r, rc, "periodic sample/activation preparation failed");
     tempo_runtime_part_t *p = &r->parts[peek->destination];
-    if (!(p->caps.features & TEMPO_FEATURE_EVENT)) return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s' cannot process exact events", p->ctx.name);
+    bool activation = (peek->flags & TEMPO_MESSAGE_ACTIVATION) != 0;
+    if (activation && (!r->periodic || !(p->caps.features & TEMPO_FEATURE_PERIODIC)))
+        return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s' cannot execute periodic activation", p->ctx.name);
+    if (!activation && !(p->caps.features & TEMPO_FEATURE_EVENT)) return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s' cannot process exact events", p->ctx.name);
     if (tempo_tag_cmp(peek->receive, p->clocks.reached.reached) < 0)
         return tempo__runtime_fail(r, TEMPO_ERR_TIME_REGRESSION, "participant '%s': late event %llu at %llu:%u after %llu:%u", p->ctx.name, (unsigned long long)peek->instance, (unsigned long long)peek->receive.time, peek->receive.microstep, (unsigned long long)p->clocks.reached.reached.time, p->clocks.reached.reached.microstep);
     if (r->n_committed == UINT32_MAX || p->commit_serial == UINT64_MAX)
@@ -241,22 +265,34 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
     if (rc < 0) return tempo__runtime_fail(r, rc, "cannot reserve semantic trace");
     tempo__dq_pop(&r->queue, &d);
     tempo_message_t *m = d.record;
-    tempo_slot_t *input = &p->inputs[m->destination_port];
-    if (input->generation == UINT64_MAX) { free(m); return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "input generation overflow"); }
-    input->generation++;
-    memcpy(&input->scalar, &m->value.scalar, sizeof(input->scalar));
-    input->len = m->value.size;
-    if (input->len) memcpy(input->bytes, m->value.bytes, input->len);
+    if (!activation) {
+        tempo_slot_t *input = &p->inputs[m->destination_port];
+        if (input->generation == UINT64_MAX) { free(m); return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "input generation overflow"); }
+        input->generation++;
+        memcpy(&input->scalar, &m->value.scalar, sizeof(input->scalar));
+        input->len = m->value.size;
+        if (input->len) memcpy(input->bytes, m->value.bytes, input->len);
+    }
     r->active = m->destination; r->callback_tag = m->receive; r->cause = m->instance;
     r->in_callback = true;
-    rc = p->adapter.event(p->self, m);
+    rc = activation ? p->adapter.activate(p->self, m->receive) : p->adapter.event(p->self, m);
     r->in_callback = false;
     if (rc == TEMPO_OK && !r->failure) rc = tempo__runtime_validate_outputs(r, m->destination);
     if (rc != TEMPO_OK || r->failure) {
         tempo__runtime_clear_effects(r); free(m);
         return tempo__runtime_fail(r, rc, "participant '%s': event callback failed", p->ctx.name);
     }
+    for (uint32_t i=0; i<p->ctx.n_outputs; i++) {
+        if (p->outputs[i].generation == UINT64_MAX) {
+            tempo__runtime_clear_effects(r); free(m);
+            return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "participant '%s': output generation exhausted", p->ctx.name);
+        }
+        p->outputs[i].generation++;
+    }
     if ((rc = tempo__runtime_publish_effects(r)) < 0) { free(m); return rc; }
+    if ((rc = tempo__periodic_after(r, m)) < 0) {
+        free(m); return tempo__runtime_fail(r, rc, "periodic activation rescheduling failed");
+    }
     p->clocks.reached.reached = p->clocks.speculative = p->clocks.committed = m->receive;
     p->clocks.reached.phase = TEMPO_CLOSED_BOUNDARY;
     for (uint32_t i = 0; i < r->queue.n; i++) {
@@ -267,8 +303,9 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
     p->clocks.reached.reason = TEMPO_EVENT;
     r->committed[r->n_committed++] = m;
     p->commit_serial++;
-    r->stats.events++; r->stats.committed++;
-    tempo_observation_t o = { .kind = TEMPO_OBS_EVENT, .participant = m->destination, .tag = m->receive, .instance = m->instance };
+    if (activation) r->stats.activations++; else r->stats.events++;
+    r->stats.committed++;
+    tempo_observation_t o = { .kind = activation ? TEMPO_OBS_ACTIVATION : TEMPO_OBS_EVENT, .participant = m->destination, .tag = m->receive, .instance = m->instance };
     tempo_runtime_observe(r, &o);
     r->active = TEMPO_ID_ANY; r->cause = 0;
     return TEMPO_PROGRESSED;
@@ -321,7 +358,9 @@ int tempo_runtime_reset(tempo_runtime_t *r)
         int rc = tempo__runtime_enqueue(r, m);
         if (rc < 0) { free(m); return rc; }
     }
-    int rc = coordinated ? tempo__runtime_coordination_reset(r) : TEMPO_OK;
+    int rc = tempo__periodic_reset(r);
+    if (rc < 0) return tempo__runtime_fail(r, rc, "periodic reset failed");
+    rc = coordinated ? tempo__runtime_coordination_reset(r) : TEMPO_OK;
     if (rc < 0) return rc;
     rc = r->policy.reset(r->policy_state);
     if (rc != TEMPO_OK) return tempo__runtime_fail(r, rc, "policy '%s': reset failed", r->policy.name);

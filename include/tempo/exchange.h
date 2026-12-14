@@ -63,6 +63,7 @@ typedef struct tempo_message {
 } tempo_message_t;
 #define TEMPO_MESSAGE_TIMER       (1u << 0)
 #define TEMPO_MESSAGE_PROVISIONAL (1u << 1)
+#define TEMPO_MESSAGE_ACTIVATION  (1u << 2)
 
 typedef struct tempo_sample_provenance {
     tempo_tag_t sample;

@@ -138,6 +138,8 @@ typedef struct tempo_adapter {
     tempo_capabilities_v2_t capabilities;
     int (*initialize)(void *, const tempo_adapter_context_t *, tempo_capabilities_v2_t *actual);
     int (*event)(void *, const tempo_message_t *);
+
+    int (*activate)(void *, tempo_tag_t);
     int (*advance)(void *, const tempo_time_grant_t *, tempo_step_result_t *);
     int (*evaluate)(void *);
 
@@ -202,7 +204,7 @@ typedef enum tempo_observation_kind {
     TEMPO_OBS_CHECKPOINT, TEMPO_OBS_RESTORE, TEMPO_OBS_RELEASE,
     TEMPO_OBS_TRIAL, TEMPO_OBS_ACCEPT, TEMPO_OBS_REJECT, TEMPO_OBS_COMMIT,
     TEMPO_OBS_ROLLBACK, TEMPO_OBS_CANCEL, TEMPO_OBS_GVT, TEMPO_OBS_FAILURE,
-    TEMPO_OBS_ERROR_ESTIMATE, TEMPO_OBS_PROVISIONAL_ACCEPT
+    TEMPO_OBS_ERROR_ESTIMATE, TEMPO_OBS_PROVISIONAL_ACCEPT, TEMPO_OBS_ACTIVATION
 } tempo_observation_kind_t;
 typedef struct tempo_observation {
     tempo_observation_kind_t kind;
@@ -217,6 +219,7 @@ typedef struct tempo_runtime_stats {
     uint64_t iterations, retries, accepted_steps, rejected_steps;
     uint64_t rollbacks, cancellations, committed;
     uint64_t error_estimates, error_rejections, provisional_accepts;
+    uint64_t activations;
 } tempo_runtime_stats_t;
 
 tempo_runtime_t *tempo_runtime_new(const tempo_plan_t *, const tempo_runtime_config_t *);
@@ -315,6 +318,27 @@ typedef struct tempo_numerical_config {
     double error_absolute_tolerance, error_relative_tolerance;
 } tempo_numerical_config_t;
 const tempo_policy_t *tempo_numerical_policy(void);
+
+typedef struct tempo_activation {
+    uint32_t participant, _reserved;
+    tempo_time_t period, phase;
+} tempo_activation_t;
+typedef enum tempo_sample_phase {
+
+    TEMPO_SAMPLE_BEFORE_INSTANT = 1
+} tempo_sample_phase_t;
+typedef struct tempo_periodic_config {
+    uint32_t abi_version, struct_size;
+    const tempo_activation_t *activations;
+    uint32_t count;
+    tempo_sample_phase_t sample_phase;
+} tempo_periodic_config_t;
+
+int tempo_activation_time(tempo_time_t period, tempo_time_t phase,
+                                   uint64_t index, tempo_time_t *time);
+
+int tempo_runtime_enable_periodic(tempo_runtime_t *, const tempo_periodic_config_t *);
+const tempo_policy_t *tempo_periodic_policy(void);
 
 
 int tempo_spec_connect(tempo_federation_spec_t *, const char *, const char *,

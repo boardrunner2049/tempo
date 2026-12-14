@@ -13,3 +13,7 @@ test('native_iterative_gauss_seidel_example', native_numerical, args: ['--iterat
 
 test('native_adaptive_example', native_numerical, args: ['--adaptive'])
 test('native_adaptive_iterative_example', native_numerical, args: ['--adaptive', '--gauss-seidel', '--iterate'])
+
+native_periodic = executable('native_periodic', 'native_periodic.c',
+  include_directories: include_directories('../include'), link_with: libtempo)
+test('native_periodic_example', native_periodic)

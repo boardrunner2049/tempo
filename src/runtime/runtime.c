@@ -67,6 +67,7 @@ static int check_caps(tempo_runtime_t *r, uint32_t id, const tempo_capabilities_
     const char *missing = NULL;
     if (!version(caps->abi_version, caps->struct_size, sizeof(*caps)))
         return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s': capability ABI mismatch", r->plan->parts[id].name);
+    if ((f & TEMPO_FEATURE_PERIODIC) && !a->activate) missing = "activate";
     if ((f & TEMPO_FEATURE_EVENT) && !a->event) missing = "event";
     if ((f & TEMPO_FEATURE_VARIABLE_STEP) && !a->advance) missing = "advance";
     if ((f & TEMPO_FEATURE_EVALUATE) && !a->evaluate) missing = "evaluate";
@@ -77,14 +78,14 @@ static int check_caps(tempo_runtime_t *r, uint32_t id, const tempo_capabilities_
         (!a->save_state || !a->restore_state || !a->release_state)) missing = "save/restore/release_state";
     if (missing)
         return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s': claimed capability requires %s callback", r->plan->parts[id].name, missing);
-    if ((f & ~((UINT64_C(1) << 14) - 1)) || (f & TEMPO_FEATURE_SERIALIZE_STATE))
+    if ((f & ~((UINT64_C(1) << 15) - 1)) || (f & TEMPO_FEATURE_SERIALIZE_STATE))
         return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s': unknown capability or unavailable state serialization profile", r->plan->parts[id].name);
     if (a->advance && !(f & TEMPO_FEATURE_VARIABLE_STEP) && !caps->fixed_step)
         return tempo__runtime_fail(r, TEMPO_ERR_CONFIG, "participant '%s': advance callback needs a declared step contract", r->plan->parts[id].name);
     if ((f & TEMPO_FEATURE_VARIABLE_STEP) && caps->fixed_step)
         return tempo__runtime_fail(r, TEMPO_ERR_CONFIG, "participant '%s': conflicting fixed and variable step contracts", r->plan->parts[id].name);
-    if ((f & TEMPO_FEATURE_REGISTERED_WORK) && !(f & TEMPO_FEATURE_EVENT))
-        return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s': registered work requires event reactions", r->plan->parts[id].name);
+    if ((f & TEMPO_FEATURE_REGISTERED_WORK) && !(f & (TEMPO_FEATURE_EVENT | TEMPO_FEATURE_PERIODIC)))
+        return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s': registered work requires event reactions or periodic activations", r->plan->parts[id].name);
     if (caps->resolution == 0 || caps->phase == TEMPO_TIME_NEVER || caps->period == TEMPO_TIME_NEVER ||
         (caps->period && caps->phase >= caps->period))
         return tempo__runtime_fail(r, TEMPO_ERR_CONFIG, "participant '%s': invalid resolution/period/phase", r->plan->parts[id].name);
@@ -150,6 +151,7 @@ void tempo_runtime_free(tempo_runtime_t *r)
     while (r->trial) tempo_trial_discard(r->trial);
     tempo__runtime_release_checkpoints(r);
     tempo__runtime_coordination_free(r);
+    tempo__periodic_free(r);
     tempo__runtime_clear_effects(r);
     tempo__runtime_clear_queue(r);
     tempo__dq_free(&r->queue);
@@ -211,12 +213,12 @@ static int requirements(tempo_runtime_t *r, const void *configuration)
             static const char *const names[] = { "EVENT", "REGISTERED_WORK", "PRE_EVENT",
                 "VARIABLE_STEP", "CONSTANT_INPUT", "EARLY_RETURN", "EVALUATE",
                 "RESTORE_COMPLETE", "SERIALIZE_STATE", "REPLAYABLE", "STAGED_EFFECTS",
-                "RESET", "OUTPUT_BOUND", "KNOWN_ACTIVITY" };
+                "RESET", "OUTPUT_BOUND", "KNOWN_ACTIVITY", "PERIODIC" };
             uint32_t first = 0;
-            while (first < 14 && !(missing & (UINT64_C(1) << first))) first++;
+            while (first < 15 && !(missing & (UINT64_C(1) << first))) first++;
             return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED,
                 "policy '%s': participant '%s' lacks required %s capability (missing mask 0x%llx)",
-                r->policy.name, r->plan->parts[i].name, first < 14 ? names[first] : "unknown",
+                r->policy.name, r->plan->parts[i].name, first < 15 ? names[first] : "unknown",
                 (unsigned long long)missing);
         }
     }

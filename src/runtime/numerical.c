@@ -39,7 +39,9 @@ int tempo_sample_view_capture(tempo_runtime_t *r, tempo_sample_view_t **out)
 {
     if (!r || !out) return TEMPO_ERR_INVALID_ARG;
     *out = NULL;
-    if (!r->started || r->in_callback) return TEMPO_ERR_STATE;
+    if (r->in_callback || r->initializing) return TEMPO_ERR_STATE;
+    if (!r->started) for (uint32_t i=0; i<r->plan->n_parts; i++)
+        if (!r->parts[i].initialized) return TEMPO_ERR_STATE;
     tempo_sample_view_t *v = calloc(1, sizeof(*v));
     if (!v) return TEMPO_ERR_NO_MEMORY;
     v->owner = r;
@@ -78,15 +80,22 @@ int tempo_sample_view_bind(tempo_runtime_t *r, const tempo_sample_view_t *v,
         return TEMPO_ERR_INVALID_ARG;
     if (!r->trial || r->in_callback || start != r->trial->start || end != r->trial->end)
         return TEMPO_ERR_STATE;
+    return tempo__sample_view_hold(r, v, id, start, end);
+}
+int tempo__sample_view_hold(tempo_runtime_t *r, const tempo_sample_view_t *v,
+                           uint32_t id, tempo_time_t start, tempo_time_t end)
+{
+    if (!r || !v || v->owner != r || id >= r->plan->n_parts || start > end || end > r->cfg.end)
+        return TEMPO_ERR_INVALID_ARG;
     tempo_runtime_part_t *p = &r->parts[id];
     if (!(p->caps.features & TEMPO_FEATURE_CONSTANT_INPUT))
         return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s': constant input approximation unavailable", p->ctx.name);
-    for (uint32_t i = 0; i < r->plan->n_routes; i++) {
+    for (uint32_t local = 0; local < p->ctx.n_inputs; local++) {
+        uint32_t i = r->plan->input_writer[r->plan->parts[id].input_base + local];
+        if (i == TEMPO_ID_ANY || r->plan->exchange[i].kind != TEMPO_COMM_SAMPLED) continue;
         const tempo_route_t *route = &r->plan->routes[i];
-        if (route->dst_participant != id || r->plan->exchange[i].kind != TEMPO_COMM_SAMPLED) continue;
         if (route->delay)
             return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "sampled connection %u: delayed signal history resolver unavailable", i);
-        uint32_t local = r->plan->inputs[route->dst_global].local_index;
         tempo_slot_t *dst = &p->inputs[local];
         if (dst->generation == UINT64_MAX) return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "sample generation exhausted");
         uint64_t generation = dst->generation + 1;
@@ -109,7 +118,7 @@ int tempo_trial_begin(tempo_runtime_t *r, tempo_time_t end, tempo_trial_t **out)
 {
     if (!r || !out || end > r->cfg.end) return TEMPO_ERR_INVALID_ARG;
     *out = NULL;
-    if (!r->started || r->in_callback || r->coordinated || (!r->trial && r->n_effects)) return TEMPO_ERR_STATE;
+    if (!r->started || r->in_callback || r->coordinated || r->periodic || (!r->trial && r->n_effects)) return TEMPO_ERR_STATE;
     if (r->failure) return r->failure;
     tempo_time_t start = r->plan->n_parts ? r->parts[0].clocks.reached.reached.time : r->cfg.start;
     if (end < start) return TEMPO_ERR_TIME_REGRESSION;

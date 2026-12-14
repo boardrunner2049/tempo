@@ -18,6 +18,7 @@ extern "C" {
 #define TEMPO_FEATURE_STAGED_EFFECTS    (UINT64_C(1) << 10)
 #define TEMPO_FEATURE_RESET             (UINT64_C(1) << 11)
 #define TEMPO_FEATURE_OUTPUT_BOUND      (UINT64_C(1) << 12)
+#define TEMPO_FEATURE_PERIODIC          (UINT64_C(1) << 14)
 #define TEMPO_FEATURE_KNOWN_ACTIVITY    (UINT64_C(1) << 13)
 
 typedef struct tempo_capabilities_v2 {
@@ -53,6 +54,9 @@ typedef struct tempo_adapter {
     tempo_capabilities_v2_t capabilities;
     int (*initialize)(void *, const tempo_adapter_context_t *, tempo_capabilities_v2_t *actual);
     int (*event)(void *, const tempo_message_t *);
+    /* Atomic periodic transition at the indicated tag, separate from init
+     * and exact-event reaction. It may emit timestamped effects. */
+    int (*activate)(void *, tempo_tag_t);
     int (*advance)(void *, const tempo_time_grant_t *, tempo_step_result_t *);
     int (*evaluate)(void *);
     /* Intrinsic/autonomous production bound: earlier input-triggered effects
@@ -71,7 +75,7 @@ typedef struct tempo_adapter {
     void (*destroy)(void *);
 } tempo_adapter_t;
 
-/* Valid only during this participant's initialize/event/advance callback.
+/* Valid only during this participant's initialize/event/activate/advance callback.
  * Inputs must have the declared port type. Bytes are copied before return.
  * A failure must be returned by the callback; it also poisons the runtime so
  * an adapter cannot ignore an emission error and report a successful run. */

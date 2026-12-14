@@ -4,6 +4,8 @@
 #include "tempo/runtime.h"
 #include "tempo/state.h"
 #include "tempo/numerical.h"
+#include "tempo/periodic.h"
+typedef struct tempo_periodic_state tempo_periodic_state_t;
 
 typedef struct tempo_runtime_part {
     tempo_adapter_t adapter;
@@ -43,10 +45,17 @@ struct tempo_runtime {
     tempo_runtime_stats_t stats;
     tempo_checkpoint_t *checkpoints;
     tempo_trial_t *trial;
+    tempo_periodic_state_t *periodic;
     bool evaluating;
     uint64_t next_trial;
 };
 
+int tempo__sample_view_hold(tempo_runtime_t *, const tempo_sample_view_t *, uint32_t, tempo_time_t, tempo_time_t);
+int tempo__runtime_enqueue_activation(tempo_runtime_t *, uint32_t, tempo_time_t);
+int tempo__periodic_before(tempo_runtime_t *, const tempo_message_t *);
+int tempo__periodic_after(tempo_runtime_t *, const tempo_message_t *);
+int tempo__periodic_reset(tempo_runtime_t *);
+void tempo__periodic_free(tempo_runtime_t *);
 uint64_t tempo__trial_id(const tempo_trial_t *);
 int tempo__runtime_fail(tempo_runtime_t *, int, const char *format, ...);
 int tempo__slots_new(const tempo_port_desc_t *, uint32_t, tempo_slot_t **, uint8_t **);

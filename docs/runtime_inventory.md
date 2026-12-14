@@ -208,3 +208,34 @@ adding an explicit end-boundary regression, the numerical suite passed again
 in both builds: state reaches `end` without consuming the queued event at
 `(end,0)`. Generated declarations and whitespace checks pass. No distributed or
 external-simulator claim follows from these local tests.
+
+## Periodic and multirate increment
+
+The preceding increment was verified progress: adaptive step doubling and
+nested provisional trials were committed as `14c4df5`. The next M3 slice adds
+an actual periodic activation capability/callback, a public versioned activation
+configuration and a public-only periodic policy. Native runtime services lazily
+register integer period/phase ticks in the existing queue, freeze sampled values
+before an instant's reactions, and hold inputs across different rates with
+provenance. The input resolver now uses compiled input-writer indices. New
+headers, CFFI declarations, Python enums and layout probes are updated together;
+legacy participant layouts are unchanged. V2 development descriptors enforce
+the new adapter size rather than reinterpreting older development layouts.
+
+Native tests exercise T14 in both registrations, floating-point/integer/byte samples, initialization versus first tick, explicit phases/nonzero starts,
+exact events and causal microsteps between ticks, event-before-tick sampling,
+reset, normalized semantic records, trace-off/on equivalence, a portless clock,
+and end/overflow cases. Unsupported timing and implicit-conversion combinations
+fail explicitly. `examples/native_periodic.c` demonstrates the required 1 ms
+and 4 ms rates. See `docs/periodic.md` for semantics and exact commands.
+
+Hybrid localization/recovery remains the major unfinished M3 behavior. This
+increment does not complete hierarchy, transport, optimistic execution, real
+adapter integration or the final control-plane/extension/performance delivery.
+Validation results are appended after the normal and sanitizer runs finish.
+
+Validation: all twenty registered Meson tests passed, including native/Python
+ABI layout checks and the periodic example. A separate address/undefined-behavior
+build passed `periodic`, `native_periodic_example`, `runtime`, `numerical` and
+`coordination`. Generated CFFI and whitespace checks pass. The example prints
+`A ticks=8; B ticks=2; B samples=1,5` and asserts every activation timestamp.
