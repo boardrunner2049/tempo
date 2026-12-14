@@ -1,8 +1,8 @@
 # FastDyn-owned native integration
 
-Apply the three numbered patches in `patches/` to FastDyn base
+Apply the four numbered patches in `patches/` to FastDyn base
 `dd2205ca74d04f9de52aa25f97e23651fa279a24` with `git am`. They reproduce FastDyn
-branch `tempo-native-adapter`, commits `743b726`, `b7122d8` and `fd93393`. The adapter source
+branch `tempo-native-adapter`, commits `743b726`, `b7122d8`, `fd93393` and `7f6d240`. The adapter source
 belongs to FastDyn; these are delivery patches, not a second adapter in Tempo.
 FastDyn's resulting `docs/TempoNative.md` supplies complete build, firmware,
 configuration-template, launch and test commands. Its optional Meson target
@@ -73,3 +73,11 @@ unchanged from the hashes above. Final FastDyn tests: 369 passed, 21 skipped;
 The deterministic peer separately verifies early-stop rescheduling and capability
 rejections. Python configures only; it never polls QMP or handles an event/grant
 inside this native execution path.
+
+
+The fourth patch adds a direct native-budget timing mode to the existing probe.
+It executes the same twelve exact grants as Tempo and prints monotonic run time
+outside initialization. [Repeated measurements](../../docs/benchmarks.md) include
+raw output and binary/firmware hashes for both modes. Native protocol/plugin
+tests now include the budget mode (18 cases). The measured ranges overlap; no
+speedup or general sub-5% overhead guarantee is claimed.

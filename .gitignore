@@ -30,3 +30,4 @@ fastdyn_work*/
 .cache/
 compile_commands.json
 *.swp
+/build-acceptance/

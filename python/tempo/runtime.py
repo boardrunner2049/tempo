@@ -56,6 +56,7 @@ class RuntimeSimulation:
         self._deployment = None
         self._external_declarations = {}
         self._external_instances = {}
+        self._timewarp_statistics = ffi.NULL
         self.configuration = copy.deepcopy(configuration)
         self.source = source
         self._configuration_source = source if _configuration_source is None else _configuration_source
@@ -344,7 +345,9 @@ class RuntimeSimulation:
                 negative=int(rule.get("negative", False)), delay_turns=int(rule.get("turns", 0))))
         array = ffi.new("tempo_timewarp_delay_t[]", delays) if delays else ffi.NULL
         self._owned.append(array)
-        return _v2("tempo_timewarp_config_t", max_records=int(coord.get("max_records", 4096)),
+        self._timewarp_statistics = ffi.new("tempo_timewarp_stats_t *")
+        self._owned.append(self._timewarp_statistics)
+        return _v2("tempo_timewarp_config_t", statistics=self._timewarp_statistics, max_records=int(coord.get("max_records", 4096)),
             max_frames=int(coord.get("max_frames", 4096)), max_bytes=int(coord.get("max_bytes", 16*1024*1024)),
             max_lead=_time(coord.get("max_lead", self.end-self.start), "coordination.max_lead"),
             forward_batch=int(coord.get("forward_batch", 8)), reverse_delivery=int(coord.get("reverse_delivery", False)),
@@ -514,6 +517,12 @@ class RuntimeSimulation:
         if not self._runtime: return {}
         value = lib.tempo_runtime_statistics(self._runtime)
         result = {name: int(getattr(value, name)) for name, _ in ffi.typeof(value).fields}
+        if self._timewarp_statistics:
+            snapshot = self._timewarp_statistics[0]
+            result.update({"timewarp_"+name: int(getattr(snapshot, name))
+                           for name, _ in ffi.typeof(snapshot).fields if name != "gvt"})
+            result["timewarp_gvt_ns"] = int(snapshot.gvt.time)
+            result["timewarp_gvt_microstep"] = int(snapshot.gvt.microstep)
         if self._deployment: result.update(self._deployment.statistics)
         return result
 
@@ -569,6 +578,7 @@ class RuntimeSimulation:
         lib.tempo_spec_free(self._spec)
         self._runtime = self._plan = self._spec = ffi.NULL
         self._owned.clear()
+        self._timewarp_statistics = ffi.NULL
         self._finished = False
 
     def __enter__(self): return self

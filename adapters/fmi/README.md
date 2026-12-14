@@ -25,8 +25,7 @@ Successful binding transfers destroy ownership to the runtime. On binding/setup
 failure before ownership transfer, call `tempo_fmi_free`. `tempo_fmi_error`
 retains adapter detail; runtime errors also identify the failed participant.
 The installed CFFI declarations include the optional API/config layout; load the
-optional library separately with the same FFI object. The high-level Python/TOML
-runner is not yet wired to this adapter.
+optional library separately with the same FFI object. The high-level Python/TOML runner supports `type="fmi3"`; see [configuration](../../docs/runtime_configuration.md) and `examples/runtime/fmi.toml`.
 
 Initialization instantiates CS, enters/exits Initialization Mode, and performs
 bounded discrete iteration before Step Mode when the FMU declares Event Mode.

@@ -36,7 +36,7 @@ inside the scheduler's loop.
 | `src/trace/` | The native trace ring buffer. |
 | `adapters/mock/` | A scriptable mock participant, and the reference for what an adapter looks like. |
 | `adapters/fmi/` | Optional native FMI 3 scalar loader, state machine and state ownership; uses public Tempo interfaces. |
-| `src/transport/`, `transport/` | Native wire codecs, bounded stream peers, forwarding brokers, request ledgers and leaf worker executor; process-session integration remains in progress. |
+| `src/transport/`, `transport/` | Native wire codecs, bounded stream peers, forwarding brokers, request ledgers and leaf worker executor, native process sessions and the authoritative process bridge. |
 | `python/tempo/` | The control plane: cffi bindings, `Simulation`, TOML front end, trace reader. |
 | `tools/tempo-trace/` | Native trace converter: text, JSONL, CSV, Chrome trace. |
 | `tests/` | C tests (`test_*.c`) and Python tests (`test_*.py`), both run by `meson test`. |
@@ -131,8 +131,7 @@ reactions and separate event handling between ticks.
 The sampled [composite adapter](composition.md) owns a child runtime with its
 own local director. It delegates execution through public ceilings, sample
 binding and state-scope services. Registry ownership forms a separate tree;
-child plans are retained rather than flattened into the parent. Exact boundary
-mapping and broker topology remain separate work.
+child plans are retained rather than flattened into the parent. Exact event/hybrid boundary mapping uses retained child runtimes and ingress ledgers. Broker topology is configured separately from this director tree.
 
 ## Native adapter hosts
 

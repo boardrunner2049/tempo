@@ -95,6 +95,10 @@ static void report(const char *name, double secs, tempo_scheduler_stats_t st,
            secs / (windows > 0 ? windows : 1) * 1e9,
            (double)st.advance_calls / secs / 1e6,
            (unsigned long long)traced);
+    printf("counters wall_seconds=%.9f windows=%llu advances=%llu deliveries=%llu early_returns=%llu microsteps=%llu\n",
+           secs, (unsigned long long)st.windows, (unsigned long long)st.advance_calls,
+           (unsigned long long)st.deliveries, (unsigned long long)st.early_returns,
+           (unsigned long long)st.microsteps);
 }
 
 static void run_scenario(const scenario_t *sc, tempo_time_t end, tempo_time_t quantum)
@@ -166,6 +170,7 @@ static void run_scenario(const scenario_t *sc, tempo_time_t end, tempo_time_t qu
     snprintf(label, sizeof(label), "%s (%u parts)", sc->name, sc->n_parts);
     report(label, t1 - t0, tempo_scheduler_stats(sched),
            trace ? tempo_trace_total(trace) : 0);
+    printf("diagnostic_dropped=%llu\n", (unsigned long long)(trace ? tempo_trace_dropped(trace) : 0));
 
 done:
     tempo_scheduler_free(sched);

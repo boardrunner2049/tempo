@@ -1,0 +1,145 @@
+From 7f6d240f16a6db65da29a66e55766a0851248da9 Mon Sep 17 00:00:00 2001
+From: Arslan8 <arslankhan52@gmail.com>
+Date: Mon, 14 Dec 2026 04:05:03 -0500
+Subject: [PATCH] Measure native budget and Tempo grant loops with identical
+ firmware deadlines
+
+---
+ adapters/tempo/probe.c          | 33 +++++++++++++++++++++++++++++++--
+ adapters/tempo/smoke.py         |  2 +-
+ docs/TempoNative.md             | 11 +++++++++++
+ tests/unit/test_tempo_native.py |  8 ++++++--
+ 4 files changed, 49 insertions(+), 5 deletions(-)
+
+diff --git a/adapters/tempo/probe.c b/adapters/tempo/probe.c
+index c8aadd8..1e23349 100644
+--- a/adapters/tempo/probe.c
++++ b/adapters/tempo/probe.c
+@@ -1,3 +1,4 @@
++#define _POSIX_C_SOURCE 200809L
+ /* Native integration probe. Timing constants are test cases, not user settings. */
+ #include "fastdyn/tempo.h"
+ #include "fastdyn/budget_client.h"
+@@ -5,9 +6,34 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <time.h>
+ 
+ #include <tempo/tempo.h>
+ 
++static double wall_seconds(void) {
++    struct timespec now;
++    clock_gettime(CLOCK_MONOTONIC, &now);
++    return (double)now.tv_sec + (double)now.tv_nsec * 1e-9;
++}
++static int probe_budget(const char *socket_path) {
++    FastdynBudgetClient *client = NULL;
++    FastdynBudgetState state = {0};
++    char error[512];
++    int rc = fastdyn_budget_open(socket_path, 10000, &client, error, sizeof(error));
++    if (rc < 0) { fprintf(stderr, "%s\n", error); return 1; }
++    double started = wall_seconds();
++    for (unsigned tick = 1; !rc && tick <= 12; tick++) {
++        rc = fastdyn_budget_grant(client, tick * 500000);
++        if (!rc) rc = fastdyn_budget_wait(client, &state);
++        if (!rc && state.current_ns != tick * 500000) rc = FASTDYN_BUDGET_CONTRACT;
++        if (!rc) printf("grant_ns=%u reached_ns=%llu\n", tick * 500000,
++                        (unsigned long long)state.current_ns);
++    }
++    printf("run_wall_seconds=%.9f\n", wall_seconds() - started);
++    if (rc < 0) fprintf(stderr, "budget: %s (%d)\n", fastdyn_budget_error(client), rc);
++    fastdyn_budget_close(client);
++    return rc < 0;
++}
+ static int probe_retarget(const char *socket_path) {
+     FastdynBudgetClient *client = NULL;
+     FastdynBudgetState state = {0};
+@@ -135,7 +161,9 @@ static int probe_runtime(const char *socket_path, bool early_fixture) {
+     tempo_conservative_config_t policy = {TEMPO_V2_INIT(tempo_conservative_config_t),
+         .window = 500000, .stall_limit = 100};
+     PROBE_TRY(tempo_runtime_start(runtime, tempo_conservative_policy(), &policy));
++    double started = wall_seconds();
+     PROBE_TRY(tempo_runtime_run(runtime));
++    printf("run_wall_seconds=%.9f\n", wall_seconds() - started);
+     if (rc != TEMPO_COMPLETE) {
+         rc = TEMPO_ERR_STATE;
+         goto done;
+@@ -182,10 +210,11 @@ done:
+     return rc < 0;
+ }
+ int main(int argc, char **argv) {
+-    if (argc != 3 || (strcmp(argv[1], "runtime") && strcmp(argv[1], "retarget") && strcmp(argv[1], "early"))) {
+-        fprintf(stderr, "usage: %s runtime|retarget|early QMP_SOCKET\n", argv[0]);
++    if (argc != 3 || (strcmp(argv[1], "runtime") && strcmp(argv[1], "retarget") && strcmp(argv[1], "early") && strcmp(argv[1], "budget"))) {
++        fprintf(stderr, "usage: %s runtime|retarget|early|budget QMP_SOCKET\n", argv[0]);
+         return 2;
+     }
++    if (!strcmp(argv[1], "budget")) return probe_budget(argv[2]);
+     return !strcmp(argv[1], "retarget") ? probe_retarget(argv[2]) :
+         probe_runtime(argv[2], !strcmp(argv[1], "early"));
+ }
+diff --git a/adapters/tempo/smoke.py b/adapters/tempo/smoke.py
+index 639cc43..79735b2 100644
+--- a/adapters/tempo/smoke.py
++++ b/adapters/tempo/smoke.py
+@@ -30,7 +30,7 @@ def main() -> None:
+     parser.add_argument("--probe", type=Path)
+     parser.add_argument("--tempo-config", type=Path)
+     parser.add_argument("--work-dir", type=Path, required=True)
+-    parser.add_argument("--mode", choices=("runtime", "retarget", "configuration"), default="runtime")
++    parser.add_argument("--mode", choices=("runtime", "retarget", "configuration", "budget"), default="runtime")
+     args = parser.parse_args()
+     if args.mode == "configuration" and args.tempo_config is None:
+         parser.error("configuration mode requires --tempo-config")
+diff --git a/docs/TempoNative.md b/docs/TempoNative.md
+index a9e2ebe..bfb1490 100644
+--- a/docs/TempoNative.md
++++ b/docs/TempoNative.md
+@@ -259,3 +259,14 @@ passed 369 tests with 21 skips. The live configuration run recorded all twelve
+ exact deadlines, saved 36 V2 diagnostic records and left no running guest group.
+ The plugin requires the Tempo branch exposing `tempo.native`; older Python
+ control planes fail the explicit plugin import instead of substituting a loop.
++
++## Repeated native timing probe
++
++`fastdyn_tempo_probe budget QMP_SOCKET` performs the same twelve 500000 ns
++absolute grants directly through FastDyn's native budget client. `runtime`
++performs them through Tempo with diagnostic observations. Both print monotonic
++`run_wall_seconds` after initialization, and validate every observed reached
++time. Run each with a fresh paused guest using `smoke.py --mode budget` or
++`--mode runtime`; all repeated control stays in C. This comparison includes
++QMP round trips and exact-stop overhead in both modes, excludes guest startup,
++and does not establish a general simulator throughput improvement.
+diff --git a/tests/unit/test_tempo_native.py b/tests/unit/test_tempo_native.py
+index 2dd43a8..06ed26b 100644
+--- a/tests/unit/test_tempo_native.py
++++ b/tests/unit/test_tempo_native.py
+@@ -134,11 +134,11 @@ class Peer:
+         assert not self.thread.is_alive()
+ 
+ 
+-@pytest.mark.parametrize("case", ["normal", "stop_first", "early", "retarget"])
++@pytest.mark.parametrize("case", ["normal", "stop_first", "early", "retarget", "budget"])
+ def test_native_progress(native_probe, tmp_path, case):
+     peer = Peer(tmp_path / "qmp.sock", case)
+     try:
+-        mode = case if case in ("early", "retarget") else "runtime"
++        mode = case if case in ("early", "retarget", "budget") else "runtime"
+         result = subprocess.run([str(native_probe), mode, peer.path],
+                                 text=True, capture_output=True, timeout=15)
+         assert result.returncode == 0, result.stderr
+@@ -149,6 +149,10 @@ def test_native_progress(native_probe, tmp_path, case):
+             assert "early_ns=300000" in result.stdout
+         elif case == "early":
+             assert "reached_ns=300000" in result.stdout
++        elif case == "budget":
++            assert result.stdout.count("reached_ns=") == 12
++            assert "reached_ns=6000000" in result.stdout
++            assert "run_wall_seconds=" in result.stdout
+         else:
+             assert "grants=12" in result.stdout
+     finally:
+-- 
+2.43.0
+

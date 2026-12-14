@@ -168,6 +168,8 @@ def test_config_optimistic_replay_matches_reference():
     with from_dict(raw) as optimistic:
         optimistic.run()
         assert optimistic.stats["rollbacks"] > 0
+        assert optimistic.stats["timewarp_cancellations"] == optimistic.stats["cancellations"] > 0
+        assert optimistic.stats["timewarp_peak_bytes"] > 0
         assert optimistic.committed_events == expected
         assert [optimistic.output(name) for name in ["A", "B", "C"]] == values
 

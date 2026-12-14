@@ -208,20 +208,11 @@ See [runtime_inventory.md](runtime_inventory.md) for the milestone map and
 behavioral evidence. Distributed Time Warp remains an unsupported combination
 until a consistent distributed commitment protocol is implemented.
 
-## Known gaps in what is built
+## Current limits
 
-Worth knowing before relying on any of it:
-
-- **One policy.** `conservative` with a fixed window. The participant API is
-  `advance_to(deadline)` specifically so that event-driven, multi-rate, and
-  adaptive policies can arrive without changing it, but none exist yet.
-- **`snapshot`/`restore` are API only.** Declared, never implemented, and no
-  participant advertises them. Federation-wide snapshots need every relevant
-  participant to restore consistently, which is a phase in itself.
-- **Subscription argument matching is not enforced at emit time.** See phase 3.
-- **Single-threaded.** The scheduler runs participants in order on one thread.
-  Concurrency belongs with the process transport, not before it.
-- **`O(n²)` setup structures.** Fine for tens to hundreds of participants; the
-  wrong shape for thousands. See [`benchmarks.md`](benchmarks.md).
-- **Byte ports cap at 4096 bytes.** Larger messages are the shared-memory
-  transport's job.
+The [support matrix](support_matrix.md) is the authoritative capability report.
+Distributed Time Warp, optimistic mixed boundaries, delayed numerical signal
+history and unsupported director/transport combinations are rejected. Current
+local restoration, hierarchy, native process coordination and trace argument
+filters have executable tests. Dense setup graphs remain a scalability limit;
+no performance improvement is claimed from synthetic results alone.

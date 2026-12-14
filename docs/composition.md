@@ -55,7 +55,7 @@ It supplies no event conversion, composite output-bound derivation or broker
 placement. The separate registered-event profile below supplies registered event
 selection, incoming/outgoing boundary routing, and retained parent ingress across
 whole-tree restoration. The hybrid profile below adds delegated continuous advancement and exact
-boundary reactions. Transactional interval-effect exports are described below; composite output bounds remain required M4 work. They are not implied by sampled hierarchy.
+boundary reactions. Transactional interval-effect exports are described below; registered-event output bounds are documented below. Unknown advancing-child bounds remain unknown; sampled hierarchy does not imply a conservative grant contract.
 
 ## Runnable evidence
 

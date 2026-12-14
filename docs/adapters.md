@@ -7,7 +7,14 @@ scheduler's request into whatever that simulator requires.
 Adapters are native. Building one in Python would put Python in the
 scheduler's loop, which the design forbids.
 
-## The contract
+For new adapters use the versioned descriptor in `tempo/adapter.h` and the
+[public ownership/capability contract](runtime_api.md). The [native reference
+models](../adapters/reference/reference.c), [FMI adapter](../adapters/fmi/README.md)
+and [FastDyn delivery](../integrations/fastdyn/README.md) demonstrate it.
+The simple callback below describes the retained legacy API; it cannot express
+all event/sample, boundary, restoration and commitment requirements of V2.
+
+## The legacy contract
 
 ```c
 initialize(self, ctx)

@@ -224,7 +224,7 @@ for analysis and, eventually, fuzzing.
 
 ## Policy
 
-`conservative` is the only policy in this version, and it is a fixed
+`conservative` is the only policy in the legacy API, and it is a fixed
 communication window:
 
 ```toml
@@ -236,5 +236,4 @@ quantum = "100us"
 Numerical, event, periodic, adaptive, hybrid and optimistic policies are
 required by the current runtime assignment but are not implemented by this
 legacy scheduler. Its single advance callback is insufficient for those
-contracts. The public interface, state and policy work is tracked in
-[runtime_inventory.md](runtime_inventory.md).
+contracts. The versioned runtime implements those families through public operations; see [the support matrix](support_matrix.md) and [configuration](runtime_configuration.md).

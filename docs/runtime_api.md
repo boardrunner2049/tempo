@@ -131,16 +131,13 @@ destruction release forgotten live checkpoints before destroying adapters.
 Local snapshots exclude pending input records, transport identity allocation
 and diagnostic history. Those are runtime knowledge, not model state. A local
 restore cannot cross committed work, including another event at the same
-physical tag. This is not yet an optimistic rollback service. Numerical region
-snapshots must additionally cover region queues, views and policy trial state;
-that layer remains to be implemented.
+physical tag. Numerical region trials additionally cover queues, views and policy trial state through `tempo/numerical.h`. Optimistic rollback uses the separate [history service](speculation.md), whose inbound knowledge survives restoration.
 
 The diagnostic buffer is optional and bounded; dropped records are counted.
 Disabling it does not disable event delivery or change semantic results.
 Accepted records are available through `tempo_runtime_committed_event()`.
 Normalize transmission instances and numeric participant IDs when comparing
-runs; `message.order` contains the stable semantic key. The optimistic runtime
-must delay these records until GVT establishes commitment; it is not enabled.
+runs; `message.order` contains the stable semantic key. The [Time Warp policy](timewarp.md) delays these records until GVT establishes commitment.
 
 ## Executable evidence
 
@@ -307,10 +304,7 @@ transport by itself.
 numerical trial, restore/replay with newly acquired inputs, owned bytes,
 ancestor recovery, unchanged event identity/tags/key, same-valued occurrences,
 duplicate handling before and after acceptance, epoch reset, resource limits,
-semantic-key collisions and malformed/provisional-message rejection. The
-sampled composite adapter does not yet expose event boundary maps; wiring this
-ingress service into mixed event/hybrid hierarchy remains M4 work. Registered-event
-composites route root ingress to retained leaf ledgers and restore the whole tree.
+semantic-key collisions and malformed/provisional-message rejection. Event and hybrid [composite profiles](composition.md) expose boundary maps. Registered-event composites route root ingress to retained leaf ledgers and restore the whole tree.
 
 ## Event director adapters
 
