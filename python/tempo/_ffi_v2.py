@@ -313,6 +313,10 @@ typedef struct tempo_execution tempo_execution_t;
 typedef enum tempo_execution_state {
     TEMPO_EXECUTION_PROVISIONAL=0, TEMPO_EXECUTION_UNDONE=1, TEMPO_EXECUTION_COMMITTED=2
 } tempo_execution_state_t;
+
+int tempo_speculation_memory_limit(tempo_runtime_t *,uint64_t bytes);
+
+int tempo_speculation_note_cancellation(tempo_runtime_t *,const tempo_message_t *);
 int tempo_speculation_enable(tempo_runtime_t *,const tempo_speculation_config_t *);
 
 int tempo_speculation_take_initial(tempo_runtime_t *,tempo_message_t **out);
@@ -330,6 +334,32 @@ int tempo_speculation_commit(tempo_runtime_t *,tempo_tag_t frontier);
 tempo_tag_t tempo_speculation_frontier(const tempo_runtime_t *);
 
 int tempo_execution_release(tempo_execution_t *);
+
+typedef struct tempo_timewarp_delay {
+    uint32_t source,destination;
+    tempo_tag_t receive;
+    uint32_t negative,delay_turns;
+} tempo_timewarp_delay_t;
+typedef struct tempo_timewarp_stats {
+    uint64_t turns,positive_frames,negative_frames,duplicates,cancellations;
+    uint64_t anti_before_positive,retired,retained_bytes,peak_bytes;
+    uint64_t forward_events,lead_pauses,history_pauses;
+    tempo_tag_t gvt;
+} tempo_timewarp_stats_t;
+typedef struct tempo_timewarp_config {
+    uint32_t abi_version,struct_size;
+    uint32_t max_records,max_frames;
+    uint64_t max_bytes;
+    tempo_time_t max_lead;
+
+    uint32_t forward_batch,duplicate_positive,duplicate_negative,reverse_delivery;
+    const uint32_t *order; uint32_t order_count;
+    const tempo_timewarp_delay_t *delays; uint32_t delay_count;
+
+    tempo_timewarp_stats_t *statistics;
+} tempo_timewarp_config_t;
+
+const tempo_policy_t *tempo_timewarp_policy(void);
 
 typedef struct tempo_sample_view tempo_sample_view_t;
 typedef struct tempo_trial tempo_trial_t;

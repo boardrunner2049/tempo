@@ -159,6 +159,7 @@ protocol fixtures rather than full simulator runs.
 The [LP history service](speculation.md) shares the ordinary native event reactor
 and checkpoint machinery. A public policy can execute a private event, inspect
 owned emitted effects, restore an LP suffix and publish records below a proven
-frontier. Receipt/cancellation knowledge belongs outside snapshots. This service
-is groundwork for the required Time Warp policy; automatic cancellation routing
-and GVT calculation are not yet implemented.
+frontier. Receipt/cancellation knowledge belongs outside snapshots. The native
+[Time Warp policy](timewarp.md) now uses this service for automatic local LP
+dispatch, queued cancellation, held-message GVT and commitment. Distributed
+optimism and provisional model-assertion results remain unsupported.

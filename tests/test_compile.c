@@ -243,7 +243,7 @@ static void test_bad_settings(void)
     expect_fail(spec, TEMPO_ERR_CONFIG, "simulation.end_time");
 
     tempo_spec_set_end_time(spec, TEMPO_NS_PER_MS);
-    tempo_spec_set_policy(spec, "time_warp");
+    tempo_spec_set_policy(spec, "unknown_policy");
     expect_fail(spec, TEMPO_ERR_CONFIG, "scheduler.policy");
 
     /* A zero quantum is refused up front rather than compiled into a

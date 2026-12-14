@@ -34,3 +34,9 @@ test('native_mixed_hybrid_example', native_hybrid, args: ['--mixed'])
 test('native_mixed_adaptive_hybrid_example', native_hybrid, args: ['--mixed', '--adaptive'])
 
 test('native_nested_conservative_example', native_events, args: ['--nested', '--conservative'])
+
+native_timewarp = executable('native_timewarp', 'native_timewarp.c',
+  include_directories: include_directories('../include'), link_with: libtempo)
+test('native_timewarp_example', native_timewarp)
+test('native_timewarp_anti_first_example', native_timewarp, args: ['--anti-first', '--duplicates'])
+test('native_timewarp_event_reference', native_timewarp, args: ['--reference'])

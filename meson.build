@@ -60,6 +60,7 @@ tempo_sources = files(
   'src/policies/periodic.c',
   'src/policies/numerical.c',
   'src/policies/event.c',
+  'src/policies/timewarp.c',
   'src/policies/conservative.c',
   'adapters/mock/mock.c',
 )
@@ -73,6 +74,7 @@ tempo_headers = files(
   'include/tempo/runtime.h',
   'include/tempo/state.h',
   'include/tempo/speculation.h',
+  'include/tempo/timewarp.h',
   'include/tempo/numerical.h',
   'include/tempo/periodic.h',
   'include/tempo/hybrid.h',

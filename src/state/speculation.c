@@ -217,3 +217,20 @@ int tempo_execution_release(tempo_execution_t *e)
     if(!e || !idle(e->owner) || e->state==TEMPO_EXECUTION_PROVISIONAL) return TEMPO_ERR_STATE;
     release(e); return TEMPO_OK;
 }
+
+int tempo_speculation_memory_limit(tempo_runtime_t *r,uint64_t bytes)
+{
+    if(!idle(r)) return TEMPO_ERR_STATE;
+    if(r->failure) return r->failure;
+    if(bytes<r->stats.state_bytes) return TEMPO_ERR_OVERFLOW;
+    r->speculation->cfg.max_bytes=bytes; return TEMPO_OK;
+}
+int tempo_speculation_note_cancellation(tempo_runtime_t *r,const tempo_message_t *m)
+{
+    if(!idle(r) || !m || m->destination>=r->plan->n_parts) return TEMPO_ERR_INVALID_ARG;
+    if(r->failure) return r->failure;
+    if(r->stats.cancellations==UINT64_MAX) return TEMPO_ERR_OVERFLOW;
+    r->stats.cancellations++;
+    tempo_observation_t o={.kind=TEMPO_OBS_CANCEL,.participant=m->destination,.tag=m->receive,.instance=m->instance};
+    tempo_runtime_observe(r,&o); return TEMPO_OK;
+}

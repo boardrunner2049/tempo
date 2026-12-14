@@ -985,3 +985,49 @@ speculation runtime coordination numerical scopes process --print-errorlogs`
 passed 6/6 with address/undefined sanitizers. CFFI generation `--check` and
 `git diff --check` passed. These are correctness checks, not final performance
 measurements or a claim that all M6 acceptance tests exist.
+
+### M6 increment: automatic local Time Warp policy
+
+Inspected clean `e8797f9`. Added `tempo/timewarp.h` and a public-header-only native
+policy in `src/policies/timewarp.c`, selected explicitly as `time_warp`. It uses
+the existing provisional execution service. Initial work and emitted messages
+enter runtime-owned local transport frames; each event participant is an LP.
+Receipts, cancellation knowledge and copy counts survive LP rollback. Aggressive
+anti-messages travel through queues, not recursive adapter calls. Held and
+pending positives/negatives constrain GVT between atomic operations. Committed
+records are globally merged by semantic key, and receipt retirement requires
+GVT plus zero outstanding copies in the closed local transport.
+
+Native tests reuse the same cascade adapter under the event reference, manual
+history service and automatic Time Warp. They exercise the actual 1/1/2 then
+11/11/22 cascade, anti-before-positive, duplicate frames, delayed negatives versus
+replacement sends, held-message GVT, prefix retirement followed by rollback,
+equal-tag semantic-order stragglers, dispatch/delivery orders, lead throttling,
+resource failures, end exclusion, trace parity and reset. The prefix test first
+mistook D's still-provisional old value during cancellation propagation for the
+whole old chain; it now checks all three provisional values before asserting the
+pre-straggler frontier. No runtime behavior was altered to satisfy that assertion.
+
+`examples/native_timewarp.c` supplies runnable native cascade/reference modes.
+Observed duplicate case: B=11,C=11,D=22, sink 22 once at 12000000 ns, three
+rollbacks, two cancellations. Anti-first case: one rollback/one cancellation,
+one positive suppressed before delivery. Neither transport control changes a
+modeled timestamp. Public headers, installation lists, CFFI and layout checks
+include the new configuration, delay rules and statistics types.
+
+See `docs/timewarp.md` for exact GVT assumptions, retirement proof and budgets.
+M6 still requires provisional assertion/result handling and completion review of
+remaining timer/frontier paths. The high-level TOML/Python runner, M7 real native
+adapters and M8 final delivery remain required. Distributed Time Warp is rejected;
+no multiprocess commitment protocol or mixed speculative boundary is claimed.
+
+Validation: the first full run exposed two historical unknown-policy tests using
+`time_warp`; they now use `unknown_policy`, and a separate Python test verifies
+that the legacy runner rejects native Time Warp rather than substituting a
+scheduler. A missing exception import in that new test was corrected. The full
+`.venv/bin/meson test -C build --print-errorlogs` then passed 48/48 (Python
+40.69 s). The final fair alternate-delivery/diagnostic-statistics adjustment
+passed all five targeted policy/service/example tests in both normal and
+address/undefined sanitizer builds. All seven Python runtime-layout checks passed
+after regenerating CFFI. `git diff --check` passed. Test timings are not final
+performance measurements.

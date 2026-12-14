@@ -8,6 +8,7 @@ from tempo._ffi import ffi, lib
 
 ROOT = Path(__file__).resolve().parents[1]
 STRUCTS = [
+    "tempo_timewarp_config_t", "tempo_timewarp_delay_t", "tempo_timewarp_stats_t",
     "tempo_speculation_config_t",
     "tempo_process_config_t",
     "tempo_worker_session_config_t",

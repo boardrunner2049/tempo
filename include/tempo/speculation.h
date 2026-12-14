@@ -18,6 +18,13 @@ typedef struct tempo_execution tempo_execution_t;
 typedef enum tempo_execution_state {
     TEMPO_EXECUTION_PROVISIONAL=0, TEMPO_EXECUTION_UNDONE=1, TEMPO_EXECUTION_COMMITTED=2
 } tempo_execution_state_t;
+/* Policy storage shares the configured budget: tighten the service limit before
+ * execution after accounting separately owned transport/receipt bytes. This does
+ * not reclaim or discard state. A limit below retained state is rejected. */
+TEMPO_API int tempo_speculation_memory_limit(tempo_runtime_t *,uint64_t bytes);
+/* Record one newly applied cancellation for common diagnostics/counters. The
+ * policy owns deduplication; this does not itself undo a receiver. */
+TEMPO_API int tempo_speculation_note_cancellation(tempo_runtime_t *,const tempo_message_t *);
 TEMPO_API int tempo_speculation_enable(tempo_runtime_t *,const tempo_speculation_config_t *);
 /* Transfer the least initial registered/injected event from the runtime queue.
  * OK owns *out; WAITING means no initial work. Release with message_release.

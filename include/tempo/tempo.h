@@ -6,6 +6,7 @@
 #include "tempo/runtime.h"
 #include "tempo/state.h"
 #include "tempo/speculation.h"
+#include "tempo/timewarp.h"
 #include "tempo/numerical.h"
 #include "tempo/periodic.h"
 #include "tempo/hybrid.h"

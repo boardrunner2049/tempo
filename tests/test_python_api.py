@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 import tempo
-from tempo import CompileError, Mock, Simulation, TempoError
+from tempo import CompileError, Mock, Simulation, TempoError, SchedulerError
 
 
 def basic(**kwargs) -> Simulation:
@@ -210,11 +210,20 @@ def test_two_writers_into_one_input():
 
 
 def test_unknown_policy():
-    sim = Simulation(end_time="1ms", policy="time_warp")
+    sim = Simulation(end_time="1ms", policy="unknown_policy")
     sim.add(Mock("a"))
     with pytest.raises(CompileError) as excinfo:
         sim.compile()
     assert excinfo.value.location == "scheduler.policy"
+
+
+def test_time_warp_requires_native_runtime():
+    sim = Simulation(end_time="1ms", policy="time_warp")
+    sim.add(Mock("a"))
+    sim.compile()
+    with pytest.raises(SchedulerError, match="versioned tempo_runtime"):
+        sim.run()
+    sim.close()
 
 
 def test_bad_port_name_and_missing_port():

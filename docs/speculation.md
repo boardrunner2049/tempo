@@ -1,10 +1,10 @@
 # Provisional event execution service
 
 `tempo/speculation.h` supplies native event-LP history operations to public
-policies. It is the execution/state portion of M6, not a completed Time Warp
-policy. The current test explicitly drives delivery, cancellation and frontier
-selection. Automatic positive/anti-message transport, retained receipt ledgers,
-GVT calculation and bounded speculative dispatch remain required next work.
+policies. It is the execution/state portion of M6, used by the native
+[Time Warp policy](timewarp.md). The service test explicitly drives delivery,
+cancellation and frontier selection; the separate `timewarp` test exercises
+automatic transport, receipt ledgers, GVT and bounded dispatch.
 Distributed optimistic execution remains rejected by the worker profile.
 
 Enable the service during policy creation after participant initialization.
@@ -82,5 +82,5 @@ corrected D event is visible to a committed sink. It also commits/reclaims a
 prefix before rolling back the earliest uncommitted suffix, checks equal-tag
 semantic ordering, distinct replacement transmission IDs, reset epochs, bounded
 record/memory failures, malformed input, end exclusion, and tracing on/off.
-This proves state/reaction mechanisms; it does **not** yet satisfy the automatic
-Time Warp cascade, anti-before-positive, duplicate-frame or in-flight GVT tests.
+This proves state/reaction mechanisms. Automatic cascade, anti-before-positive,
+duplicate-frame and in-flight GVT tests are registered separately as `timewarp`.
