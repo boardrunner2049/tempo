@@ -1,6 +1,7 @@
 #ifndef TEMPO_REQUEST_LEDGER_H
 #define TEMPO_REQUEST_LEDGER_H
 #include "tempo/wire_records.h"
+#include "tempo/worker_wire.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -9,7 +10,7 @@ extern "C" {
  * a bound. The coordinator must use runtime coordination for those operations.
  * One request may execute at a time. All frames use the configured origin,
  * source, destination and epoch. This operation-stream profile starts at 1
- * and accepts TIME_REQUEST/EVENT/REACHED; admission/control integration is
+ * and accepts TIME_REQUEST/EVENT/OUTPUT_BATCH/REACHED; admission/control integration is
  * separate. Sequence includes data AND control frames. */
 typedef struct tempo_request_ledger_config {
     uint32_t abi_version, struct_size;
@@ -36,6 +37,14 @@ TEMPO_API int tempo_request_ledger_authorize(tempo_request_ledger_t *,tempo_tag_
  * Registration allocates nothing. A prepared duplicate not yet registered
  * returns OK so a caller can retry registration, never false acknowledgement. */
 TEMPO_API int tempo_request_ledger_prepare_effect(tempo_request_ledger_t *,const tempo_wire_frame_t *,tempo_message_t *);
+/* Native worker OUTPUT_BATCH variant. Fully validates all records and their
+ * grant/production range before returning a borrowed view over retained bytes.
+ * Caller owns/frees the view before retiring/resetting/freeing this ledger.
+ * Register the frame only after ALL operations have been routed, in order.
+ * A partial routing failure must abort or retain caller-side continuation;
+ * retrying the whole batch after partially publishing it duplicates effects. */
+TEMPO_API int tempo_request_ledger_prepare_outputs(tempo_request_ledger_t *,const tempo_wire_frame_t *,
+                                                  uint32_t max_effects,tempo_wire_effects_t **);
 TEMPO_API int tempo_request_ledger_registered(tempo_request_ledger_t *,uint64_t sequence);
 /* REACHED must cover the complete original frame prefix preceding itself
  * (covered_sequence == sequence-1). It may arrive before data on another path.

@@ -89,3 +89,6 @@ test('request_ledger', request_ledger_test, timeout: 30)
 worker_test = executable('test_worker', 'test_worker.c',
   include_directories: include_directories('../include'), link_with: libtempo)
 test('worker', worker_test, timeout: 30)
+worker_wire_test = executable('test_worker_wire', 'test_worker_wire.c',
+  include_directories: include_directories('../include'), link_with: libtempo)
+test('worker_wire', worker_wire_test, timeout: 30)

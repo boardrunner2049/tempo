@@ -35,16 +35,28 @@ static const tempo_adapter_t adapter={TEMPO_V2_INIT(tempo_adapter_t),.name="work
     .initialize=initialize,.advance=advance,.event=event,.output_bound=bound,.destroy=destroy};
 /* Test authority bridge. Same leaf descriptor above runs directly or inside a
  * worker. Real socket/session machinery is separate from this bridge. */
-typedef struct proxy { tempo_worker_t *worker; const tempo_adapter_context_t *ctx; } proxy;
+typedef struct proxy { tempo_worker_t *worker; const tempo_adapter_context_t *ctx; uint64_t sequence; } proxy;
 static int publish(proxy *p)
 {
-    for (size_t i=0;i<tempo_worker_effect_count(p->worker);i++) {
-        const tempo_worker_effect_t *e=tempo_worker_effect(p->worker,i);
-        int rc=e->kind==TEMPO_WORKER_EMIT?tempo_emit(p->ctx,e->port,e->production,&e->value):
-            tempo_schedule_at(p->ctx,e->port,e->production,e->receive,&e->value);
-        if (rc<0) return rc;
+    uint32_t count=(uint32_t)tempo_worker_effect_count(p->worker);
+    const tempo_worker_effect_t **effects=count?malloc(count*sizeof(*effects)):NULL;
+    if (count && !effects) return TEMPO_ERR_NO_MEMORY;
+    for (uint32_t i=0;i<count;i++) effects[i]=tempo_worker_effect(p->worker,i);
+    p->sequence++;
+    tempo_wire_message_t envelope={TEMPO_V2_INIT(tempo_wire_message_t),.type=TEMPO_WIRE_OUTPUT_BATCH,
+        .source=p->ctx->participant_id+1,.origin=p->ctx->participant_id+1,.destination=0,
+        .epoch=1,.sequence=p->sequence,.request_id=p->sequence};
+    tempo_wire_frame_t *frame=NULL;
+    int rc=tempo_wire_pack_effects(&envelope,effects,count,4096,&frame); free(effects);
+    if (rc<0) return rc;
+    tempo_wire_effects_t *batch=NULL; rc=tempo_wire_unpack_effects(frame,128,&batch);
+    for (uint32_t i=0;rc==TEMPO_OK && i<tempo_wire_effects_count(batch);i++) {
+        tempo_worker_effect_t e; rc=tempo_wire_effect_at(batch,i,&e); if (rc<0) break;
+        rc=e.kind==TEMPO_WORKER_EMIT?tempo_emit(p->ctx,e.port,e.production,&e.value):
+            tempo_schedule_at(p->ctx,e.port,e.production,e.receive,&e.value);
     }
-    return tempo_worker_acknowledge(p->worker);
+    tempo_wire_effects_free(batch); tempo_wire_frame_free(frame);
+    return rc<0?rc:tempo_worker_acknowledge(p->worker);
 }
 static int proxy_init(void *self,const tempo_adapter_context_t *ctx,tempo_capabilities_v2_t *actual)
 { proxy *p=self; p->ctx=ctx; int rc=tempo_worker_start(p->worker); if (rc<0) return rc; rc=tempo_worker_capabilities(p->worker,actual); return rc<0?rc:publish(p); }

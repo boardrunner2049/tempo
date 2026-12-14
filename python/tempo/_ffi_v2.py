@@ -513,34 +513,6 @@ int tempo_broker_progress(tempo_broker_t *,uint32_t units,size_t byte_budget);
 tempo_broker_stats_t tempo_broker_statistics(const tempo_broker_t *);
 const char *tempo_broker_error(const tempo_broker_t *);
 
-typedef struct tempo_request_ledger_config {
-    uint32_t abi_version, struct_size;
-    uint32_t worker, authority, receive_window, max_records;
-    uint64_t epoch, max_bytes;
-} tempo_request_ledger_config_t;
-typedef struct tempo_request_ledger tempo_request_ledger_t;
-tempo_request_ledger_t *tempo_request_ledger_new(const tempo_request_ledger_config_t *);
-void tempo_request_ledger_free(tempo_request_ledger_t *);
-
-int tempo_request_ledger_request(tempo_request_ledger_t *,const tempo_wire_frame_t *);
-
-int tempo_request_ledger_pending(const tempo_request_ledger_t *,tempo_time_request_t *);
-
-int tempo_request_ledger_authorize(tempo_request_ledger_t *,tempo_tag_t start,const tempo_time_grant_t *);
-
-int tempo_request_ledger_prepare_effect(tempo_request_ledger_t *,const tempo_wire_frame_t *,tempo_message_t *);
-int tempo_request_ledger_registered(tempo_request_ledger_t *,uint64_t sequence);
-
-int tempo_request_ledger_reached(tempo_request_ledger_t *,const tempo_wire_frame_t *);
-int tempo_request_ledger_ready(const tempo_request_ledger_t *,tempo_step_result_t *);
-int tempo_request_ledger_accept(tempo_request_ledger_t *,uint64_t request_id);
-uint64_t tempo_request_ledger_prefix(const tempo_request_ledger_t *);
-
-int tempo_request_ledger_retire(tempo_request_ledger_t *,uint64_t prefix);
-
-int tempo_request_ledger_reset(tempo_request_ledger_t *,uint64_t epoch);
-const char *tempo_request_ledger_error(const tempo_request_ledger_t *);
-
 typedef struct tempo_worker_config {
     uint32_t abi_version,struct_size;
     uint32_t participant,max_effects,max_payload,_reserved;
@@ -574,6 +546,46 @@ const tempo_worker_effect_t *tempo_worker_effect(const tempo_worker_t *,size_t);
 
 int tempo_worker_acknowledge(tempo_worker_t *);
 const char *tempo_worker_error(const tempo_worker_t *);
+
+int tempo_wire_pack_effects(const tempo_wire_message_t *,const tempo_worker_effect_t *const *effects,
+                                     uint32_t count,uint32_t limit,tempo_wire_frame_t **);
+
+typedef struct tempo_wire_effects tempo_wire_effects_t;
+int tempo_wire_unpack_effects(const tempo_wire_frame_t *,uint32_t max_effects,tempo_wire_effects_t **);
+uint32_t tempo_wire_effects_count(const tempo_wire_effects_t *);
+int tempo_wire_effect_at(const tempo_wire_effects_t *,uint32_t,tempo_worker_effect_t *);
+void tempo_wire_effects_free(tempo_wire_effects_t *);
+
+typedef struct tempo_request_ledger_config {
+    uint32_t abi_version, struct_size;
+    uint32_t worker, authority, receive_window, max_records;
+    uint64_t epoch, max_bytes;
+} tempo_request_ledger_config_t;
+typedef struct tempo_request_ledger tempo_request_ledger_t;
+tempo_request_ledger_t *tempo_request_ledger_new(const tempo_request_ledger_config_t *);
+void tempo_request_ledger_free(tempo_request_ledger_t *);
+
+int tempo_request_ledger_request(tempo_request_ledger_t *,const tempo_wire_frame_t *);
+
+int tempo_request_ledger_pending(const tempo_request_ledger_t *,tempo_time_request_t *);
+
+int tempo_request_ledger_authorize(tempo_request_ledger_t *,tempo_tag_t start,const tempo_time_grant_t *);
+
+int tempo_request_ledger_prepare_effect(tempo_request_ledger_t *,const tempo_wire_frame_t *,tempo_message_t *);
+
+int tempo_request_ledger_prepare_outputs(tempo_request_ledger_t *,const tempo_wire_frame_t *,
+                                                  uint32_t max_effects,tempo_wire_effects_t **);
+int tempo_request_ledger_registered(tempo_request_ledger_t *,uint64_t sequence);
+
+int tempo_request_ledger_reached(tempo_request_ledger_t *,const tempo_wire_frame_t *);
+int tempo_request_ledger_ready(const tempo_request_ledger_t *,tempo_step_result_t *);
+int tempo_request_ledger_accept(tempo_request_ledger_t *,uint64_t request_id);
+uint64_t tempo_request_ledger_prefix(const tempo_request_ledger_t *);
+
+int tempo_request_ledger_retire(tempo_request_ledger_t *,uint64_t prefix);
+
+int tempo_request_ledger_reset(tempo_request_ledger_t *,uint64_t epoch);
+const char *tempo_request_ledger_error(const tempo_request_ledger_t *);
 
 
 int tempo_spec_connect(tempo_federation_spec_t *, const char *, const char *,

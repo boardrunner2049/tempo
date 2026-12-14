@@ -821,3 +821,31 @@ and adding the Python effect enum, worker tests pass again in both builds and
 all seven Python ABI/binding tests pass. Generated declaration and whitespace
 checks pass. No external simulator or distributed execution claim is based on
 these local executor tests.
+
+### M5 increment: worker output batches and completion coverage
+
+Inspected clean revision `f2da251`. Added public `worker_wire.h` with a bounded,
+explicit big-endian OUTPUT_BATCH schema for captured EMIT/TIMER operations.
+It preserves operation order, equal payload occurrences and original tags,
+leaving modeled routing and identity assignment to the authority exactly once.
+Decoder validation covers the whole batch before exposing indexed borrowed
+views. Empty batches are valid; malformed tails, missing/oversize payloads,
+invalid kinds/tags and nonfinite scalars fail. Shared scalar helpers keep EVENT
+and OUTPUT_BATCH validation consistent rather than duplicating their codecs.
+
+Extended the request ledger to retain/prepare worker batches and validate every
+production tag against the issued grant and reported reached time. Receipt
+coverage advances only after the caller registers all operations. Tests hold
+REACHED ahead of the batch, retain views after caller-frame destruction, and
+check that the completion remains pending until registration. Native worker
+source/integrator tests now pass their effects through the actual batch codec
+before the authority bridge routes them. This remains a local test bridge,
+not a completed native process coordinator; M5 session/admission integration
+and M6–M8 remain active.
+
+Verification: all 41 Meson suites pass (Python 40.57 s). Worker, worker-wire,
+EVENT/control codecs and request-ledger suites pass under ASan/UBSan. Final
+focused reruns in both builds also pass after adding duplicate-batch and invalid
+last-production coverage checks. Golden-byte and one-byte fragmentation tests
+verify the specified representation independently of encode/decode round trips.
+Generated CFFI declarations and whitespace checks pass.

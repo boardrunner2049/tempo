@@ -257,7 +257,7 @@ before recording it with `authorize`, and validate/apply a ready result before
 calling `accept`.
 
 The current operation-stream profile starts its sequence at 1 and accepts
-TIME_REQUEST, EVENT and REACHED. Registration, initialization and other control
+TIME_REQUEST, EVENT, OUTPUT_BATCH and REACHED. Registration, initialization and other control
 state machines are not yet integrated with this ledger. One request is active
 at a time; IDs increase after acceptance. A pending request cannot authorize
 work until its preceding frame prefix is registered. An effect must follow its
@@ -335,3 +335,55 @@ exactly-once destruction. Invalid grant/overshoot/ignored emission cases fail.
 This bridge is local test code: socket session dispatch, admission schemas and
 the reusable authoritative coordinator are still pending M5 integration. The
 existing broker process test remains a protocol fixture, not this simulator run.
+
+
+### Worker output batch payload
+
+`tempo/worker_wire.h` defines OUTPUT_BATCH for native captured operations. It
+uses an 8-byte header: unsigned count at offset 0, four reserved zero bytes at
+4. Each operation has the following 56-byte header, followed immediately by
+its byte payload. All integers use network byte order; no C pointers or padding
+are transmitted.
+
+| Offset | Width | Field |
+| --- | --- | --- |
+| 0 | 4 | Kind: EMIT=1 or TIMER=2 |
+| 4 | 4 | Local output/input port respectively |
+| 8 | 8+4 | Production nanoseconds and microstep |
+| 20 | 8+4 | Receive nanoseconds and microstep |
+| 32 | 4 | Payload type |
+| 36 | 4 | Byte payload length |
+| 40 | 8 | Canonical scalar bits, zero for byte payloads |
+| 48 | 8 | Reserved zero |
+| 56 | length | Owned byte payload on encode; borrowed on decode |
+
+EMIT's receive tag must equal production: no modeled connection has yet been
+applied. TIMER preserves its explicit receive tag, which cannot precede
+production. An initialization timer may use equal tags; the execution/session
+context enforces the stronger subsequent-callback rule. Each envelope has a
+nonzero operation request ID. Zero-count batches explicitly represent an
+operation with no effects. Count, frame size and scalar encoding are checked
+before a view is exposed; malformed later records invalidate the entire batch.
+Scalars share the EVENT codec's validation, including finite floats, exact
+integer bits and preserved floating-point negative zero.
+
+Decode owns a bounded offset index and borrows the immutable frame. Indexed
+reads are constant-time; callers free the index before the frame. No record
+owns a process-local pointer received from the wire. Pack copies all bytes;
+count/payload limits cause errors, never truncation.
+
+The authority request ledger can prepare a whole batch against its recorded
+grant and any already arrived REACHED boundary. It owns a frame copy and returns
+a caller-owned index borrowing that copy. The caller registers each operation
+in order, then acknowledges the frame sequence only after all succeed. A partial
+publication failure must abort or retain an explicit continuation; replaying an
+already published prefix would duplicate events. REACHED stays pending until
+this registration completes. These APIs cover advancement output; initialization
+and event-session correlation remain separate pending session integration.
+
+`worker_wire` tests golden bytes, single-byte fragmentation, all payload types,
+equal occurrences, empty batches, malformed final records, length/count limits,
+nonfinite data and completion arriving before a batch. The native worker timing
+test now encodes/decodes its captured effects before authority registration and
+still checks all three delays in both registration orders. This is wire-format
+and local-authority evidence; a full distributed simulator run is not yet claimed.

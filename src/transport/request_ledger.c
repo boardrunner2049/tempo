@@ -142,13 +142,42 @@ int tempo_request_ledger_prepare_effect(tempo_request_ledger_t *l,const tempo_wi
     l->has_effect=true;
     return tempo_wire_unpack_event(r->frame,out);
 }
+int tempo_request_ledger_prepare_outputs(tempo_request_ledger_t *l,const tempo_wire_frame_t *frame,
+                                          uint32_t maximum,tempo_wire_effects_t **out)
+{
+    if (!out) return TEMPO_ERR_INVALID_ARG;
+    *out=NULL; receipt *r; int rc=inspect(l,frame,TEMPO_WIRE_OUTPUT_BATCH,&r); if (rc!=TEMPO_OK) return rc;
+    const tempo_wire_message_t *m=tempo_wire_message(frame);
+    if (!l->authorized || l->accepted || m->request_id!=l->request.request_id || m->sequence<=l->request_sequence ||
+        (l->reported && m->sequence>l->report_coverage))
+        return fail(l,TEMPO_ERR_PARTICIPANT,"output batch outside outstanding request/completion coverage");
+    tempo_wire_effects_t *batch=NULL;
+    rc=tempo_wire_unpack_effects(frame,maximum,&batch); if (rc<0) return fail(l,rc,"malformed or oversized output batch");
+    tempo_tag_t latest=l->latest_production; bool has_effect=l->has_effect;
+    for (uint32_t i=0;i<tempo_wire_effects_count(batch);i++) {
+        tempo_worker_effect_t e; rc=tempo_wire_effect_at(batch,i,&e);
+        if (rc<0 || tempo_tag_cmp(e.production,l->start)<0 || tempo_tag_cmp(e.production,l->grant.allowed)>0 ||
+            (l->reported && tempo_tag_cmp(e.production,l->result.reached)>0)) {
+            tempo_wire_effects_free(batch);
+            return fail(l,TEMPO_ERR_PARTICIPANT,"output batch production violates grant/reached boundary");
+        }
+        if (!has_effect || tempo_tag_cmp(e.production,latest)>0) latest=e.production;
+        has_effect=true;
+    }
+    tempo_wire_effects_free(batch);
+    if (!r && (rc=retain(l,frame,&r))<0) return rc;
+    rc=tempo_wire_unpack_effects(r->frame,maximum,out); if (rc<0) return fail(l,rc,"cannot index retained output batch");
+    l->latest_production=latest; l->has_effect=has_effect;
+    if (m->sequence>l->latest_effect_sequence) l->latest_effect_sequence=m->sequence;
+    return TEMPO_OK;
+}
 int tempo_request_ledger_registered(tempo_request_ledger_t *l,uint64_t sequence)
 {
     if (!l || !sequence) return TEMPO_ERR_INVALID_ARG;
     if (l->failure) return l->failure;
     if (sequence<=l->retired) return TEMPO_COORD_DUPLICATE;
     receipt *r=find(l,sequence);
-    if (!r || tempo_wire_message(r->frame)->type!=TEMPO_WIRE_EVENT) return fail(l,TEMPO_ERR_STATE,"effect was not prepared before registration");
+    if (!r || (tempo_wire_message(r->frame)->type!=TEMPO_WIRE_EVENT && tempo_wire_message(r->frame)->type!=TEMPO_WIRE_OUTPUT_BATCH)) return fail(l,TEMPO_ERR_STATE,"effect was not prepared before registration");
     if (r->registered) return TEMPO_COORD_DUPLICATE;
     return registered(l,r);
 }

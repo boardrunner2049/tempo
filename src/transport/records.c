@@ -1,11 +1,7 @@
 #include "tempo/wire_records.h"
 #include "bytes.h"
-#include <float.h>
-#include <math.h>
+#include "payload.h"
 #include <stdlib.h>
-#include <string.h>
-_Static_assert(sizeof(float)==4 && FLT_RADIX==2 && FLT_MANT_DIG==24 && FLT_MAX_EXP==128,"wire profile requires IEEE binary32");
-_Static_assert(sizeof(double)==8 && DBL_MANT_DIG==53 && DBL_MAX_EXP==1024,"wire profile requires IEEE binary64");
 static bool phase_valid(tempo_boundary_phase_t p) { return p==TEMPO_PRE_EVENT || p==TEMPO_CLOSED_BOUNDARY; }
 static bool finite_tag(tempo_tag_t t) { return t.time!=TEMPO_TIME_NEVER && !t._pad; }
 static void put_tag(uint8_t *p,tempo_tag_t tag) { put64(p,tag.time); put32(p+8,tag.microstep); }
@@ -122,12 +118,7 @@ static int event_valid(const tempo_message_t *e)
         tempo_tag_cmp(e->production,e->receive)>0 || tempo_tag_cmp(e->order.tag,e->receive) || e->order.tag._pad || e->order._reserved ||
         (e->flags&~(TEMPO_MESSAGE_TIMER|TEMPO_MESSAGE_ACTIVATION|TEMPO_MESSAGE_ROUTED)) || e->value.type<TEMPO_TYPE_BOOL || e->value.type>TEMPO_TYPE_BYTES)
         return TEMPO_ERR_INVALID_ARG;
-    if (e->value.type==TEMPO_TYPE_BYTES) {
-        if (e->value.size && !e->value.bytes) return TEMPO_ERR_INVALID_ARG;
-    } else if (e->value.size || e->value.bytes ||
-        (e->value.type==TEMPO_TYPE_FLOAT32 && !isfinite(e->value.scalar.f32)) ||
-        (e->value.type==TEMPO_TYPE_FLOAT64 && !isfinite(e->value.scalar.f64))) return TEMPO_ERR_INVALID_ARG;
-    return TEMPO_OK;
+    return payload_valid(&e->value)?TEMPO_OK:TEMPO_ERR_INVALID_ARG;
 }
 int tempo_wire_pack_event(const tempo_wire_message_t *envelope,const tempo_message_t *e,uint32_t limit,tempo_wire_frame_t **out)
 {
@@ -141,16 +132,7 @@ int tempo_wire_pack_event(const tempo_wire_message_t *envelope,const tempo_messa
     put32(bytes+40,e->source); put32(bytes+44,e->destination); put32(bytes+48,e->source_port); put32(bytes+52,e->destination_port);
     put32(bytes+56,e->connection); put32(bytes+60,e->flags); put_tag(bytes+64,e->production); put_tag(bytes+76,e->receive);
     put32(bytes+88,e->order.source); put32(bytes+92,e->order.destination); put64(bytes+96,e->order.emission); put32(bytes+104,e->order.port);
-    put32(bytes+108,e->value.type); uint64_t bits=0; uint32_t small=0;
-    switch (e->value.type) {
-    case TEMPO_TYPE_BOOL: bits=e->value.scalar.b?1:0; break;
-    case TEMPO_TYPE_INT64: memcpy(&bits,&e->value.scalar.i64,8); break;
-    case TEMPO_TYPE_FLOAT32: memcpy(&small,&e->value.scalar.f32,4); bits=small; break;
-    case TEMPO_TYPE_FLOAT64: memcpy(&bits,&e->value.scalar.f64,8); break;
-    case TEMPO_TYPE_BYTES: break;
-    default: free(bytes); return TEMPO_ERR_INVALID_ARG;
-    }
-    put64(bytes+112,bits); put32(bytes+120,e->value.size);
+    put32(bytes+108,e->value.type); put64(bytes+112,payload_bits(&e->value)); put32(bytes+120,e->value.size);
     if (e->value.size) memcpy(bytes+128,e->value.bytes,e->value.size);
     rc=pack(envelope,TEMPO_WIRE_EVENT,bytes,size,limit,out); free(bytes); return rc;
 }
@@ -167,16 +149,7 @@ int tempo_wire_unpack_event(const tempo_wire_frame_t *f,tempo_message_t *e)
         .order={.tag=get_tag(p+76),.source=get32(p+88),.destination=get32(p+92),.emission=get64(p+96),.port=get32(p+104)},
         .value={.type=(tempo_type_t)type,.size=count}};
     if (value.epoch!=m->epoch) return TEMPO_ERR_IO;
-    switch (type) {
-    case TEMPO_TYPE_BOOL: if (bits>1) return TEMPO_ERR_IO; value.value.scalar.b=bits!=0; break;
-    case TEMPO_TYPE_INT64: memcpy(&value.value.scalar.i64,&bits,8); break;
-    case TEMPO_TYPE_FLOAT32: {
-        if (bits>UINT32_MAX) return TEMPO_ERR_IO;
-        uint32_t small=(uint32_t)bits; memcpy(&value.value.scalar.f32,&small,4); break;
-    }
-    case TEMPO_TYPE_FLOAT64: memcpy(&value.value.scalar.f64,&bits,8); break;
-    case TEMPO_TYPE_BYTES: if (bits) return TEMPO_ERR_IO; value.value.bytes=count?p+128:NULL; break;
-    }
+    if (payload_decode(type,bits,count,p+128,&value.value)<0) return TEMPO_ERR_IO;
     int rc=event_valid(&value); if (rc<0) return rc==TEMPO_ERR_UNSUPPORTED?rc:TEMPO_ERR_IO;
     *e=value; return TEMPO_OK;
 }
