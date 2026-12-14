@@ -33,10 +33,17 @@ static int progress(void *opaque, uint32_t budget)
 }
 static int reset(void *state) { (void)state; return TEMPO_OK; }
 static void destroy(void *state) { free(state); }
+static int save_state(void *self,void **token,size_t *bytes)
+{
+    *token=malloc(1); *bytes=1; return *token?TEMPO_OK:TEMPO_ERR_NO_MEMORY;
+}
+static int restore_state(void *self,const void *token) { return TEMPO_OK; }
+static void release_state(void *self,void *token) { free(token); }
 const tempo_policy_t *tempo_event_policy(void)
 {
     static const tempo_policy_t policy = { TEMPO_V2_INIT(tempo_policy_t),
         .name = "event", .describe_requirements = describe, .validate = validate,
-        .create = create, .progress = progress, .reset = reset, .destroy = destroy };
+        .create = create, .progress = progress, .reset = reset, .destroy = destroy,
+        .save_state=save_state,.restore_state=restore_state,.release_state=release_state };
     return &policy;
 }

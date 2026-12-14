@@ -33,7 +33,7 @@ static int identity(tempo_runtime_t *r, tempo_message_t *m, uint32_t source)
     if (r->next_instance == UINT64_MAX)
         return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "transmission instance space exhausted");
     m->instance = r->next_instance++; m->epoch = r->epoch;
-    if (r->trial) { m->trial = tempo__trial_id(r->trial); m->flags |= TEMPO_MESSAGE_PROVISIONAL; }
+    if (r->trial || r->scope) { m->trial = r->trial ? tempo__trial_id(r->trial) : tempo__scope_id(r->scope); m->flags |= TEMPO_MESSAGE_PROVISIONAL; }
     m->source = source;
     m->cause = r->in_callback ? r->cause : 0;
     if (source == TEMPO_ID_ANY) {
@@ -278,6 +278,7 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
     if (rc < 0) return tempo__runtime_fail(r, rc, "cannot reserve semantic trace");
     tempo__dq_pop(&r->queue, &d);
     tempo_message_t *m = d.record;
+    if (r->scope) { m->flags |= TEMPO_MESSAGE_PROVISIONAL; m->trial=tempo__scope_id(r->scope); }
     if (!activation) {
         tempo_slot_t *input = &p->inputs[m->destination_port];
         if (input->generation == UINT64_MAX) { free(m); return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "input generation overflow"); }
@@ -306,7 +307,8 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
     if ((rc = tempo__periodic_after(r, m)) < 0) {
         free(m); return tempo__runtime_fail(r, rc, "periodic activation rescheduling failed");
     }
-    p->clocks.reached.reached = p->clocks.speculative = p->clocks.committed = m->receive;
+    p->clocks.reached.reached = p->clocks.speculative = m->receive;
+    if (!r->scope) p->clocks.committed=m->receive;
     p->clocks.reached.phase = TEMPO_CLOSED_BOUNDARY;
     for (uint32_t i = 0; i < r->queue.n; i++) {
         const tempo_message_t *pending = r->queue.items[i].record;
@@ -319,8 +321,8 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
     p->commit_serial++;
     if (r->hybrid) for (uint32_t i=0; i<r->plan->n_parts; i++) r->parts[i].boundary_ready = TEMPO_TIME_NEVER;
     if (activation) r->stats.activations++; else r->stats.events++;
-    r->stats.committed++;
-    tempo_observation_t o = { .kind = activation ? TEMPO_OBS_ACTIVATION : TEMPO_OBS_EVENT, .participant = m->destination, .tag = m->receive, .instance = m->instance };
+    if (!r->scope) r->stats.committed++;
+    tempo_observation_t o = { .kind = activation ? TEMPO_OBS_ACTIVATION : TEMPO_OBS_EVENT, .participant = m->destination, .tag = m->receive, .instance = m->instance, .trial = r->scope ? tempo__scope_id(r->scope) : 0 };
     tempo_runtime_observe(r, &o);
     r->active = TEMPO_ID_ANY; r->cause = 0;
     return TEMPO_PROGRESSED;
@@ -334,6 +336,7 @@ int tempo_runtime_reset(tempo_runtime_t *r)
             return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s' lacks RESET", r->parts[i].ctx.name);
     if (r->epoch == UINT64_MAX) return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "run epoch exhausted");
     while (r->trial) tempo_trial_discard(r->trial);
+    tempo__scope_release_all(r);
     tempo__runtime_release_checkpoints(r);
     tempo__runtime_clear_queue(r); tempo__runtime_clear_effects(r);
     for (uint32_t i = 0; i < r->n_committed; i++) free(r->committed[i]);

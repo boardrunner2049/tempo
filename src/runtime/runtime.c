@@ -149,6 +149,7 @@ void tempo__runtime_clear_effects(tempo_runtime_t *r)
 void tempo_runtime_free(tempo_runtime_t *r)
 {
     if (!r) return;
+    tempo__scope_release_all(r);
     if ((r->policy_created || r->policy_state) && r->policy.destroy) r->policy.destroy(r->policy_state);
     while (r->trial) tempo_trial_discard(r->trial);
     tempo__runtime_release_checkpoints(r);
@@ -244,6 +245,9 @@ int tempo_runtime_start(tempo_runtime_t *r, const tempo_policy_t *policy, const 
         return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "policy ABI or lifecycle incomplete");
     if (strcmp(r->plan->policy, policy->name) && strcmp(r->plan->policy, "external"))
         return tempo__runtime_fail(r, TEMPO_ERR_CONFIG, "compiled policy '%s' differs from selected policy '%s'", r->plan->policy, policy->name);
+    if ((policy->save_state || policy->restore_state || policy->release_state) &&
+        (!policy->save_state || !policy->restore_state || !policy->release_state))
+        return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"policy '%s': incomplete save/restore/release lifecycle",policy->name);
     r->policy = *policy;
     rc = requirements(r, configuration);
     if (rc < 0) return rc;
@@ -337,9 +341,9 @@ tempo_runtime_stats_t tempo_runtime_statistics(const tempo_runtime_t *r)
 }
 const tempo_message_t *tempo_runtime_committed_event(const tempo_runtime_t *r, size_t i)
 {
-    return r && i < r->n_committed ? r->committed[i] : NULL;
+    return r && i < tempo__scope_committed_count(r) ? r->committed[i] : NULL;
 }
-size_t tempo_runtime_committed_count(const tempo_runtime_t *r) { return r ? r->n_committed : 0; }
+size_t tempo_runtime_committed_count(const tempo_runtime_t *r) { return r ? tempo__scope_committed_count(r) : 0; }
 
 int tempo_runtime_set_limit(tempo_runtime_t *r, tempo_time_t limit)
 {

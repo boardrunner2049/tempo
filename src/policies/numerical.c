@@ -437,11 +437,29 @@ static int progress(void *self, uint32_t budget)
     }
     return TEMPO_PROGRESSED;
 }
+static int save_policy_state(void *self,void **token,size_t *bytes)
+{
+    numerical_policy_t *p=self;
+    if (p->trial || p->outer || p->guess || p->working || p->coarse || p->iteration_effects || p->coarse_effects)
+        return TEMPO_ERR_STATE;
+    numerical_policy_t *copy=malloc(sizeof(*copy));
+    if (!copy) return TEMPO_ERR_NO_MEMORY;
+    /* Configuration/order/coupling masks are immutable for this lifetime. */
+    *copy=*p; *token=copy; *bytes=sizeof(*copy); return TEMPO_OK;
+}
+static int restore_policy_state(void *self,const void *token)
+{
+    numerical_policy_t *p=self;
+    clear_views(p); clear_histories(p); tempo_sample_view_free(p->coarse);
+    *p=*(const numerical_policy_t *)token; return TEMPO_OK;
+}
+static void release_policy_state(void *self,void *token) { free(token); }
 const tempo_policy_t *tempo_numerical_policy(void)
 {
     static const tempo_policy_t policy = { TEMPO_V2_INIT(tempo_policy_t), .name = "numerical",
         .describe_requirements = describe, .validate = validate, .create = create,
-        .progress = progress, .reset = reset, .destroy = destroy };
+        .progress = progress, .reset = reset, .destroy = destroy,
+        .save_state=save_policy_state,.restore_state=restore_policy_state,.release_state=release_policy_state };
     return &policy;
 }
 
@@ -474,6 +492,7 @@ const tempo_policy_t *tempo_hybrid_policy(void)
 {
     static const tempo_policy_t policy={TEMPO_V2_INIT(tempo_policy_t),.name="hybrid",
         .describe_requirements=hybrid_describe,.validate=hybrid_validate,.create=hybrid_create,
-        .progress=progress,.reset=reset,.destroy=destroy};
+        .progress=progress,.reset=reset,.destroy=destroy,
+        .save_state=save_policy_state,.restore_state=restore_policy_state,.release_state=release_policy_state};
     return &policy;
 }

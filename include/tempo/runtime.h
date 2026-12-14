@@ -112,6 +112,7 @@ TEMPO_API const tempo_observation_t *tempo_runtime_observations(const tempo_runt
 TEMPO_API tempo_runtime_stats_t tempo_runtime_statistics(const tempo_runtime_t *);
 /* Accepted event records, ordered by semantic dispatch order. Borrowed until
  * mutation/reset/free. They own payload copies independently of input slots.
+ * Enclosing scopes withhold their provisional suffix until acceptance.
  * Optimistic policies must withhold these records until commitment. */
 TEMPO_API const tempo_message_t *tempo_runtime_committed_event(const tempo_runtime_t *, size_t index);
 TEMPO_API size_t tempo_runtime_committed_count(const tempo_runtime_t *);

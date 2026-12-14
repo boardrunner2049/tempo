@@ -32,6 +32,14 @@ typedef struct tempo_policy {
     int (*progress)(void *state, uint32_t budget);
     int (*reset)(void *state);
     void (*destroy)(void *state);
+    /* Optional complete director state at an idle boundary. All three or none.
+     * save returns an owned token (including immutable configuration references
+     * valid for this policy lifetime); release frees it exactly once. Restore
+     * follows runtime trial cleanup and must release any current private views.
+     * It must not reset/reexecute adapters. No callback may publish effects. */
+    int (*save_state)(void *state, void **token, size_t *bytes);
+    int (*restore_state)(void *state, const void *token);
+    void (*release_state)(void *state, void *token);
 } tempo_policy_t;
 
 TEMPO_API const tempo_policy_t *tempo_event_policy(void);

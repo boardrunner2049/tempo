@@ -62,3 +62,6 @@ test('hybrid', hybrid_test, timeout: 60)
 limits_test = executable('test_limits', 'test_limits.c',
   include_directories: include_directories('../include'), link_with: libtempo)
 test('limits', limits_test, timeout: 60)
+scopes_test = executable('test_scopes', 'test_scopes.c',
+  include_directories: include_directories('../include'), link_with: libtempo)
+test('scopes', scopes_test, timeout: 60)

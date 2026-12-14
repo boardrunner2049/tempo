@@ -184,6 +184,10 @@ typedef struct tempo_policy {
     int (*progress)(void *state, uint32_t budget);
     int (*reset)(void *state);
     void (*destroy)(void *state);
+
+    int (*save_state)(void *state, void **token, size_t *bytes);
+    int (*restore_state)(void *state, const void *token);
+    void (*release_state)(void *state, void *token);
 } tempo_policy_t;
 
 const tempo_policy_t *tempo_event_policy(void);
@@ -282,6 +286,12 @@ typedef struct tempo_checkpoint tempo_checkpoint_t;
 int tempo_participant_save(tempo_runtime_t *, uint32_t, tempo_checkpoint_t **);
 int tempo_participant_restore(tempo_runtime_t *, const tempo_checkpoint_t *);
 void tempo_checkpoint_release(tempo_checkpoint_t *);
+
+typedef struct tempo_scope tempo_scope_t;
+int tempo_scope_begin(tempo_runtime_t *, tempo_scope_t **);
+int tempo_scope_rewind(tempo_scope_t *);
+int tempo_scope_accept(tempo_scope_t *);
+int tempo_scope_discard(tempo_scope_t *);
 
 typedef struct tempo_sample_view tempo_sample_view_t;
 typedef struct tempo_trial tempo_trial_t;

@@ -47,6 +47,8 @@ struct tempo_runtime {
     size_t n_observations;
     tempo_runtime_stats_t stats;
     tempo_checkpoint_t *checkpoints;
+    tempo_scope_t *scope;
+    bool scope_restoring;
     tempo_trial_t *trial;
     tempo_periodic_state_t *periodic;
     bool evaluating, hybrid;
@@ -74,5 +76,8 @@ int tempo__runtime_enqueue(tempo_runtime_t *, tempo_message_t *);
 int tempo__runtime_event_ready(tempo_runtime_t *, const tempo_message_t *);
 void tempo__runtime_coordination_free(tempo_runtime_t *);
 int tempo__runtime_coordination_reset(tempo_runtime_t *);
+size_t tempo__scope_committed_count(const tempo_runtime_t *);
+uint64_t tempo__scope_id(const tempo_scope_t *);
+void tempo__scope_release_all(tempo_runtime_t *);
 void tempo__runtime_release_checkpoints(tempo_runtime_t *);
 #endif

@@ -13,6 +13,23 @@ typedef struct tempo_checkpoint tempo_checkpoint_t;
 TEMPO_API int tempo_participant_save(tempo_runtime_t *, uint32_t, tempo_checkpoint_t **);
 TEMPO_API int tempo_participant_restore(tempo_runtime_t *, const tempo_checkpoint_t *);
 TEMPO_API void tempo_checkpoint_release(tempo_checkpoint_t *);
+/* A provisional enclosing scope covers a complete local runtime: all model
+ * state, director state, pending queue, clocks and logical counters. No live
+ * external ingress is permitted in this profile. Transport identities and
+ * diagnostics are not rewound. Owner runtime must outlive the scope token.
+ * Begin only at an idle policy boundary. Scopes nest to depth 64 and only the
+ * top token can rewind/accept/discard. Accept releases it; rewind retains it;
+ * discard restores then releases on success (on failure token remains owned).
+ * Reset/free release remaining tokens.
+ * Local event/numerical acceptances remain provisional while a scope exists.
+ * Committed-event accessors expose only the prefix preceding the outer scope.
+ * Periodic and conservative coordination snapshots are currently unsupported.
+ * This is enclosing trial restoration, not a Time Warp cancellation protocol. */
+typedef struct tempo_scope tempo_scope_t;
+TEMPO_API int tempo_scope_begin(tempo_runtime_t *, tempo_scope_t **);
+TEMPO_API int tempo_scope_rewind(tempo_scope_t *);
+TEMPO_API int tempo_scope_accept(tempo_scope_t *);
+TEMPO_API int tempo_scope_discard(tempo_scope_t *);
 #ifdef __cplusplus
 }
 #endif

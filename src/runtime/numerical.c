@@ -341,15 +341,15 @@ int tempo_trial_accept(tempo_trial_t *t)
     int reserved = TEMPO_RESERVE(&r->queue.items, &r->queue.cap,
                                  r->queue.n + r->n_effects, tempo_delivery_t);
     if (reserved < 0) return tempo__runtime_fail(r, reserved, "cannot reserve trial publication");
-    for (uint32_t i = 0; i < r->n_effects; i++) r->effects[i]->flags &= ~TEMPO_MESSAGE_PROVISIONAL;
+    if (!r->scope) for (uint32_t i = 0; i < r->n_effects; i++) r->effects[i]->flags &= ~TEMPO_MESSAGE_PROVISIONAL;
     int rc = tempo__runtime_publish_effects(r);
     if (rc < 0) return rc;
     for (uint32_t i = 0; i < t->saved; i++) {
-        r->parts[i].clocks.committed = r->parts[i].clocks.reached.reached;
+        if (!r->scope) r->parts[i].clocks.committed = r->parts[i].clocks.reached.reached;
         r->parts[i].commit_serial++;
     }
-    r->stats.accepted_steps++;
-    tempo_observation_t o = { .kind = TEMPO_OBS_ACCEPT, .participant = TEMPO_ID_ANY,
+    if (r->scope) r->stats.provisional_accepts++; else r->stats.accepted_steps++;
+    tempo_observation_t o = { .kind = r->scope ? TEMPO_OBS_PROVISIONAL_ACCEPT : TEMPO_OBS_ACCEPT, .participant = TEMPO_ID_ANY,
         .tag = tempo_tag(t->end, 0), .trial = t->id };
     tempo_runtime_observe(r, &o);
     release_trial(t);

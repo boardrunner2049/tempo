@@ -294,3 +294,35 @@ After adding outstanding-grant/trial assertions and replacing history scanning
 with the closure watermark, the six affected native suites passed again in
 both normal and address/undefined-behavior builds. Generated declarations and
 whitespace checks passed. No hierarchy-equivalence claim is made yet.
+
+## M4 state prerequisite: provisional runtime scopes
+
+After verified ceiling commit `d05a3b0`, this increment adds complete local
+runtime scopes rather than attempting to restore a composite through leaf-only
+snapshots. A scope owns child participant checkpoints, a director token, pending
+messages, completion/ceiling state and a retained semantic-record boundary.
+Public policy descriptors now have optional save/restore/release callbacks;
+event and numerical/hybrid policies implement them. The descriptor size, public
+headers and generated CFFI change together. Periodic/conservative scope creation
+is rejected until their additional state is covered.
+
+Local steps/events remain provisional inside a scope: committed clocks and
+public semantic records do not advance. Nested acceptance remains provisional;
+outermost acceptance exposes records once. Rewind cleans an interrupted numerical
+trial, restores director/model/queue state and retains the scope for replay.
+Transmission allocation and diagnostic history remain outside restoration.
+Boundary-discovery readiness is now explicitly included in participant snapshots.
+The initial profile permits no live external ingress, so restoring the private
+queue cannot discard newly received inputs. It is not yet a composite boundary
+ingress ledger or a Time Warp protocol.
+
+`test_scopes.c` verifies pending self-event replay, logical-key preservation with
+fresh transmission IDs, restored local FINISHED state, nested acceptance and
+rejection, private committed records, numerical/adaptive/hybrid state, interrupted
+adaptive trial cleanup, a 64-level scope limit, capability diagnostics, reset and
+destruction. The full 25-test Meson run passed including Python/CFFI; seven focused
+suites passed under address/undefined-behavior sanitizers. Expanded scope cleanup,
+depth and rejection cases also passed in normal and sanitizer builds. Generated
+CFFI and whitespace checks pass. Composite ownership/port mapping, live parent
+input preservation and flat/nested execution evidence still remain in M4; this
+increment does not claim that milestone complete or change M5–M8 scope.

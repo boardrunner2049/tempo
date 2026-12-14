@@ -218,3 +218,49 @@ promises or permission to discard history.
 suspension, exact endpoint deferral, resumption, reset and request/grant identity.
 This service is a prerequisite for child directors; it does not by itself supply
 composite boundary routing, child-state checkpoints or a semantic hierarchy.
+
+## Provisional child-runtime state
+
+The `tempo_scope_*` service in `tempo/state.h` lets an enclosing trial retain a
+complete local director checkpoint across locally accepted steps and event
+reactions. A scope saves each participant, its numerical input/output storage
+and provenance, boundary-discovery readiness, clocks and logical emission
+counters; it also owns a copy of the pending queue and a policy-state token.
+It saves the execution ceiling, completion state and semantic-record prefix.
+Optional public policy `save_state`, `restore_state`, and `release_state`
+callbacks must be supplied together. The descriptor size and CFFI declarations
+were updated together; this remains the development V2 ABI.
+
+Event and numerical/hybrid directors implement these callbacks. Numerical
+snapshots require an idle boundary and retain immutable configuration/order
+references for the policy lifetime. Rewinding a scope first discards active
+numerical trials, then restores director/model state and the saved pending work.
+This can undo a locally finished run. Scope nesting is bounded to 64; only the
+top scope can rewind, accept or discard. Rewind retains its token for another
+attempt, acceptance releases it, and successful discard restores and releases
+it. Failed discard retains the token for retry or reset/destruction cleanup.
+
+Local acceptances remain provisional under any enclosing scope: committed
+clocks remain fixed and committed-event accessors expose only the preceding
+prefix. An inner acceptance does not expose its records. Outermost acceptance
+publishes the retained records once and advances the committed clocks. A
+locally returned `COMPLETE` is therefore provisional until scope acceptance.
+Diagnostic events carry their scope trial ID; diagnostics and transport-instance
+allocation are never restored. Logical event counters are restored, so replay
+has the same semantic order but replacement sends get fresh transmission IDs.
+Scope storage contributes to retained/peak state bytes and is released on
+acceptance, discard, reset and destruction, including partial construction.
+
+This initial scope profile has closed external ingress. It cannot lose a newly
+received input during restore because injection after start is prohibited.
+It is not a live-ingress ledger or a Time Warp implementation. Conservative
+channel promises and periodic director state are not yet restorable through
+this service; scope creation rejects them with a policy diagnostic. A child
+missing complete restoration or staged effects is identified before execution.
+Composites must not advertise complete restoration beyond these actual services.
+
+`tests/test_scopes.c` checks event replay with pending self-events, nested
+acceptance/discard, private committed records, restored local completion,
+fixed/adaptive numerical and hybrid state, interrupted adaptive trials, fresh
+transmission identities, reset/destruction, capability rejection and the depth
+limit. Boundary port mapping and live parent ingress remain separate M4 work.
