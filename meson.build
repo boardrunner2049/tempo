@@ -27,6 +27,7 @@ add_project_arguments(cc.get_supported_arguments([
 tempo_inc = include_directories('include', 'src', 'adapters/mock')
 
 tempo_sources = files(
+  'adapters/reference/reference.c',
   'src/base.c',
   'src/transport/wire.c',
   'src/transport/records.c',
@@ -72,6 +73,7 @@ tempo_headers = files(
   'include/tempo/exchange.h',
   'include/tempo/coordination.h',
   'include/tempo/adapter.h',
+  'include/tempo/reference.h',
   'include/tempo/policy.h',
   'include/tempo/runtime.h',
   'include/tempo/results.h',

@@ -73,7 +73,7 @@ def main(argv: "list[str] | None" = None) -> int:
     with sim:
         try:
             plan = sim.compile()
-        except (CompileError, TempoError) as exc:
+        except (ConfigError, CompileError, TempoError) as exc:
             print(f"tempo-run: {args.config}: {exc}", file=sys.stderr)
             return 1
 

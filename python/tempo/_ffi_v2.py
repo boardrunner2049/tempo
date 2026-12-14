@@ -725,6 +725,22 @@ void tempo_fmi_free(tempo_fmi_t *);
 
 int tempo_fmi_add_ports(const tempo_fmi_t *,tempo_federation_spec_t *,uint32_t participant);
 
+typedef enum tempo_reference_kind {
+    TEMPO_REFERENCE_INTEGRATOR = 1, TEMPO_REFERENCE_ALGEBRAIC = 2,
+    TEMPO_REFERENCE_COUNTER = 3
+} tempo_reference_kind_t;
+typedef struct tempo_reference_config {
+    uint32_t abi_version, struct_size;
+    tempo_reference_kind_t kind;
+    uint32_t emit_events;
+    double initial, gain, bias;
+} tempo_reference_config_t;
+typedef struct tempo_reference tempo_reference_t;
+
+int tempo_reference_new(const tempo_reference_config_t *, tempo_reference_t **);
+const tempo_adapter_t *tempo_reference_adapter(const tempo_reference_t *);
+void tempo_reference_free(tempo_reference_t *);
+
 
 int tempo_spec_connect(tempo_federation_spec_t *, const char *, const char *,
                        const tempo_connection_config_t *, uint32_t *);

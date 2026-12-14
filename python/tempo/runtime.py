@@ -1,0 +1,375 @@
+"""V2 configuration/control plane. All simulation work runs in native policies."""
+from __future__ import annotations
+
+import copy
+import json
+import math
+from pathlib import Path
+
+from ._ffi import ffi, lib, parse_duration
+from .config import ConfigError, _reject_unknown
+from .errors import CompileError, TempoError, check
+from .types import Feature
+
+
+def _v2(name, **fields):
+    return ffi.new(name + " *", dict(abi_version=2, struct_size=ffi.sizeof(name), **fields))
+
+
+def _time(value, location):
+    try:
+        result = parse_duration(value) if isinstance(value, str) else int(value)
+        if isinstance(value, bool) or not isinstance(value, (int, str)):
+            raise ValueError("time must be integer nanoseconds or a duration string")
+        if result < 0 or result >= 2**64-1:
+            raise ValueError("time is outside the finite nanosecond range")
+        return result
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise ConfigError(str(exc), location) from None
+
+
+def _number(value, location):
+    try:
+        number = float(value)
+        if not math.isfinite(number):
+            raise ValueError("number must be finite")
+        return number
+    except (ValueError, TypeError) as exc:
+        raise ConfigError(str(exc), location) from None
+
+
+class RuntimeSimulation:
+    """Native V2 run constructed with the same dictionary accepted by TOML.
+
+    Configuration is copied. The context manager releases runtimes before plans;
+    no CFFI/Python callbacks are installed. A failed native run is terminal until
+    reset, and unsupported modes are errors rather than policy substitutions.
+    """
+    def __init__(self, configuration, source="<dict>"):
+        self.configuration = copy.deepcopy(configuration)
+        self.source = source
+        self._spec = self._plan = self._runtime = ffi.NULL
+        self._owned = []
+        self._finished = False
+        self._validate()
+
+    def _validate(self):
+        raw = self.configuration
+        _reject_unknown(raw, {"runtime", "regions", "coordination", "deployment", "participants", "connections", "events", "trace"}, self.source)
+        runtime = raw.get("runtime", {})
+        _reject_unknown(runtime, {"end_time", "start_time", "time_unit", "work_budget", "max_microsteps", "max_payload", "max_pending"}, "runtime")
+        if "end_time" not in runtime:
+            raise ConfigError("end_time is required", "runtime")
+        if runtime.get("time_unit", "ns") != "ns":
+            raise ConfigError("only integer nanoseconds are implemented", "runtime.time_unit")
+        self.end = _time(runtime["end_time"], "runtime.end_time")
+        self.start = _time(runtime.get("start_time", 0), "runtime.start_time")
+        if self.end <= self.start:
+            raise ConfigError("end_time must follow start_time", "runtime")
+        regions = raw.get("regions", [])
+        if len(regions) != 1:
+            raise ConfigError("this configuration profile requires one explicit root region; native composite API is separate", "regions")
+        self.region = regions[0]
+        _reject_unknown(self.region, {"name", "execution", "coupling", "iteration", "step_control", "step", "order", "max_iterations", "absolute_tolerance", "relative_tolerance", "algebraic", "min_step", "max_step", "max_retries", "error_absolute_tolerance", "error_relative_tolerance", "max_boundary_retries", "sample_phase"}, "regions[0]")
+        execution = self.region.get("execution")
+        if execution not in {"event", "time_stepped", "hybrid", "periodic"}:
+            raise ConfigError("execution must be event, time_stepped, hybrid or periodic", "regions[0].execution")
+        coord = raw.get("coordination", {})
+        _reject_unknown(coord, {"mode", "lookahead_provider", "window", "stall_limit", "max_records", "max_frames", "max_bytes", "max_lead", "forward_batch", "reverse_delivery", "duplicate_positive", "duplicate_negative", "delays"}, "coordination")
+        mode = coord.get("mode", "conservative")
+        if mode not in {"conservative", "optimistic", "registered_events"}:
+            raise ConfigError("mode must be conservative, optimistic or registered_events", "coordination.mode")
+        if coord.get("lookahead_provider", "declared_bounds") != "declared_bounds":
+            raise ConfigError("only declared_bounds is configured by this profile", "coordination.lookahead_provider")
+        allowed_coord = {"mode", "lookahead_provider"}
+        if mode == "optimistic":
+            allowed_coord |= {"max_records", "max_frames", "max_bytes", "max_lead", "forward_batch", "reverse_delivery", "duplicate_positive", "duplicate_negative", "delays"}
+        elif execution == "event" and mode == "conservative":
+            allowed_coord |= {"window", "stall_limit"}
+        extra = set(coord) - allowed_coord
+        if extra:
+            raise ConfigError("settings do not apply to selected execution/mode: " + ", ".join(sorted(extra)), "coordination")
+        deployment = raw.get("deployment", {})
+        _reject_unknown(deployment, {"transport"}, "deployment")
+        if deployment.get("transport", "in_process") != "in_process":
+            raise ConfigError(f"{mode} {execution}: this configuration profile supports in_process; native conservative worker/broker API is separate; distributed Time Warp is unsupported", "deployment.transport")
+        if mode == "registered_events" and execution != "event":
+            raise ConfigError("registered_events requires event execution", "coordination.mode")
+        if mode == "optimistic" and execution != "event":
+            raise ConfigError("optimistic execution requires registered event-only participants", "regions[0]")
+        self.policy = "time_warp" if mode == "optimistic" else {"event": "conservative", "time_stepped": "numerical", "hybrid": "hybrid", "periodic": "periodic"}[execution]
+        if mode == "registered_events": self.policy = "event"
+        if execution not in {"time_stepped", "hybrid"}:
+            forbidden = set(self.region) - {"name", "execution", "order", "sample_phase"}
+            if forbidden:
+                raise ConfigError("numerical settings require time_stepped or hybrid: " + ", ".join(sorted(forbidden)), "regions[0]")
+        if "sample_phase" in self.region and execution != "periodic":
+            raise ConfigError("sample_phase requires periodic execution", "regions[0].sample_phase")
+        if "order" in self.region and execution in {"event", "periodic"} and mode != "optimistic":
+            raise ConfigError("event/periodic semantic order is runtime-defined", "regions[0].order")
+        if self.region.get("sample_phase", "before_instant") != "before_instant":
+            raise ConfigError("only before_instant sampling is implemented", "regions[0].sample_phase")
+        participants = raw.get("participants", [])
+        if not participants:
+            raise ConfigError("participants are required", "participants")
+        self.ids = {}
+        self.models = []
+        for i, entry in enumerate(participants):
+            location = f"participants[{i}]"
+            _reject_unknown(entry, {"name", "type", "initial", "gain", "bias", "emit_events", "period", "phase"}, location)
+            name = entry.get("name")
+            if not isinstance(name, str) or not name or "." in name or name in self.ids:
+                raise ConfigError("name must be unique, nonempty and contain no dot", location)
+            kinds = {"integrator": 1, "algebraic": 2, "counter": 3}
+            if entry.get("type") not in kinds:
+                raise ConfigError("native reference type must be integrator, algebraic or counter", location)
+            config = _v2("tempo_reference_config_t", kind=kinds[entry["type"]],
+                         initial=_number(entry.get("initial", 0), location+".initial"),
+                         gain=_number(entry.get("gain", 1), location+".gain"),
+                         bias=_number(entry.get("bias", 0), location+".bias"),
+                         emit_events=int(entry.get("emit_events", False)))
+            if config.emit_events and config.kind != 3:
+                raise ConfigError("emit_events requires counter", location)
+            if ("period" in entry or "phase" in entry) and execution != "periodic":
+                raise ConfigError("period/phase requires periodic execution", location)
+            self.ids[name] = i
+            self.models.append(config)
+        trace = raw.get("trace", {})
+        _reject_unknown(trace, {"enabled", "capacity"}, "trace")
+        self._trace_request = int(trace.get("capacity", 4096)) if trace.get("enabled", False) else 0
+
+    def _native(self, result, operation):
+        if result < 0:
+            detail = ffi.string(lib.tempo_runtime_error(self._runtime)).decode() if self._runtime else operation
+            raise TempoError(f"{self.source}: {operation}: {detail}", result)
+        return result
+
+    def _order(self):
+        names = self.region.get("order", list(self.ids))
+        if len(names) != len(self.ids) or set(names) != set(self.ids):
+            raise ConfigError("order must name every participant exactly once", "regions[0].order")
+        order = ffi.new("uint32_t[]", [self.ids[name] for name in names])
+        self._owned.append(order)
+        return order
+
+    def _numerical(self):
+        r = self.region
+        coupling = r.get("coupling", "jacobi")
+        iteration = r.get("iteration", "none")
+        control = r.get("step_control", "fixed")
+        if coupling not in {"jacobi", "gauss_seidel"} or iteration not in {"none", "fixed_point"} or control not in {"fixed", "step_doubling"}:
+            raise ConfigError("unsupported coupling/iteration/step_control", "regions[0]")
+        step = _time(r.get("step", "1ms"), "regions[0].step")
+        return _v2("tempo_numerical_config_t", coupling=int(coupling=="gauss_seidel"),
+            iterative=int(iteration=="fixed_point"), algebraic=int(r.get("algebraic", False)),
+            max_iterations=int(r.get("max_iterations", 100)), step=step,
+            absolute_tolerance=_number(r.get("absolute_tolerance", 1e-8), "regions[0].absolute_tolerance"),
+            relative_tolerance=_number(r.get("relative_tolerance", 1e-6), "regions[0].relative_tolerance"),
+            order=self._order(), order_count=len(self.ids), step_control=int(control=="step_doubling"),
+            max_retries=int(r.get("max_retries", 16)), min_step=_time(r.get("min_step", 2), "regions[0].min_step"),
+            max_step=_time(r.get("max_step", step), "regions[0].max_step"),
+            error_absolute_tolerance=_number(r.get("error_absolute_tolerance", 1e-6), "regions[0].error_absolute_tolerance"),
+            error_relative_tolerance=_number(r.get("error_relative_tolerance", 0), "regions[0].error_relative_tolerance"))
+
+    def _policy_config(self):
+        coord = self.configuration.get("coordination", {})
+        if self.policy == "event": return ffi.NULL
+        if self.policy == "numerical":
+            return self._numerical()
+        if self.policy == "hybrid":
+            return _v2("tempo_hybrid_config_t", numerical=self._numerical()[0],
+                       max_boundary_retries=int(self.region.get("max_boundary_retries", 32)))
+        if self.policy == "conservative":
+            return _v2("tempo_conservative_config_t", window=_time(coord.get("window", "1ms"), "coordination.window"), stall_limit=int(coord.get("stall_limit", 100)))
+        if self.policy == "periodic":
+            activations = []
+            for i, entry in enumerate(self.configuration["participants"]):
+                if "period" not in entry:
+                    raise ConfigError("period is required for periodic participant", f"participants[{i}]")
+                activations.append(dict(participant=i, period=_time(entry["period"], f"participants[{i}].period"), phase=_time(entry.get("phase", 0), f"participants[{i}].phase")))
+            array = ffi.new("tempo_activation_t[]", activations)
+            self._owned.append(array)
+            return _v2("tempo_periodic_config_t", activations=array, count=len(activations), sample_phase=1)
+        delays = []
+        for i, rule in enumerate(coord.get("delays", [])):
+            location = f"coordination.delays[{i}]"
+            _reject_unknown(rule, {"source", "destination", "time", "microstep", "negative", "turns"}, location)
+            def ident(key):
+                name = rule.get(key, "*")
+                if name == "*": return 2**32-1
+                if name not in self.ids: raise ConfigError(f"unknown {key} {name!r}", location)
+                return self.ids[name]
+            delays.append(dict(source=ident("source"), destination=ident("destination"),
+                receive=dict(time=_time(rule["time"], location+".time") if "time" in rule else 2**64-1, microstep=int(rule.get("microstep", 0))),
+                negative=int(rule.get("negative", False)), delay_turns=int(rule.get("turns", 0))))
+        array = ffi.new("tempo_timewarp_delay_t[]", delays) if delays else ffi.NULL
+        self._owned.append(array)
+        return _v2("tempo_timewarp_config_t", max_records=int(coord.get("max_records", 4096)),
+            max_frames=int(coord.get("max_frames", 4096)), max_bytes=int(coord.get("max_bytes", 16*1024*1024)),
+            max_lead=_time(coord.get("max_lead", self.end-self.start), "coordination.max_lead"),
+            forward_batch=int(coord.get("forward_batch", 8)), reverse_delivery=int(coord.get("reverse_delivery", False)),
+            duplicate_positive=int(coord.get("duplicate_positive", False)), duplicate_negative=int(coord.get("duplicate_negative", False)),
+            order=self._order(), order_count=len(self.ids), delays=array, delay_count=len(delays))
+
+    def compile(self):
+        if self._runtime: return self
+        try:
+            self._spec = lib.tempo_spec_new()
+            if not self._spec: raise MemoryError("tempo spec")
+            check(lib.tempo_spec_set_policy(self._spec, self.policy.encode()), "select policy")
+            check(lib.tempo_spec_set_end_time(self._spec, self.end), "end time")
+            for name in self.ids:
+                pid = ffi.new("uint32_t *")
+                check(lib.tempo_spec_add_participant(self._spec, name.encode(), b"reference", pid), "participant "+name)
+                for port, direction in (("in", 0), ("command", 0), ("out", 1)):
+                    check(lib.tempo_spec_add_port(self._spec, pid[0], port.encode(), direction, lib.TEMPO_TYPE_FLOAT64, 0, ffi.NULL), "port "+name+"."+port)
+            for i, entry in enumerate(self.configuration.get("connections", [])):
+                location = f"connections[{i}]"
+                _reject_unknown(entry, {"from", "to", "kind", "delay", "sampling"}, location)
+                if not {"from", "to", "kind", "delay"} <= entry.keys():
+                    raise ConfigError("from, to, kind and explicit physical delay are required", location)
+                kind = entry["kind"]
+                if kind not in {"event", "sampled"} or entry.get("sampling") != ("constant" if kind=="sampled" else None):
+                    raise ConfigError("event forbids sampling; sampled requires sampling='constant'", location)
+                if entry["to"].rsplit(".", 1)[-1] != ("command" if kind=="event" else "in"):
+                    raise ConfigError("reference event input is command; sampled input is in", location)
+                config = _v2("tempo_connection_config_t", kind=1 if kind=="event" else 2, sampling=int(kind=="sampled"), delay=_time(entry["delay"], location+".delay"))
+                check(lib.tempo_spec_connect(self._spec, entry["from"].encode(), entry["to"].encode(), config, ffi.NULL), location)
+            diagnostic = ffi.new("tempo_diagnostics_t *")
+            self._plan = lib.tempo_compile(self._spec, diagnostic)
+            if not self._plan: raise CompileError(diagnostic[0])
+            settings = self.configuration["runtime"]
+            config = _v2("tempo_runtime_config_t", start=self.start, end=self.end,
+                work_budget=int(settings.get("work_budget", 32)), max_microsteps=int(settings.get("max_microsteps", 100)),
+                max_pending=int(settings.get("max_pending", 4096)), max_payload=int(settings.get("max_payload", 4096)), diagnostic_capacity=self._trace_request)
+            self._runtime = lib.tempo_runtime_new(self._plan, config)
+            if not self._runtime: raise TempoError("invalid runtime limits or allocation failure")
+            for i, model in enumerate(self.models):
+                pointer = ffi.new("tempo_reference_t **")
+                check(lib.tempo_reference_new(model, pointer), "reference participant "+str(i))
+                rc = lib.tempo_runtime_bind(self._runtime, i, lib.tempo_reference_adapter(pointer[0]), pointer[0])
+                if rc < 0: lib.tempo_reference_free(pointer[0])
+                self._native(rc, "bind participant "+str(i))
+            for i, entry in enumerate(self.configuration.get("events", [])):
+                location = f"events[{i}]"
+                _reject_unknown(entry, {"to", "time", "microstep", "value"}, location)
+                if not {"to", "time", "value"} <= entry.keys(): raise ConfigError("to, time and value required", location)
+                if entry["to"].rsplit(".", 1)[-1] != "command":
+                    raise ConfigError("reference exact input is command", location)
+                port = ffi.new("tempo_port_desc_t *")
+                check(lib.tempo_plan_find_port(self._plan, entry["to"].encode(), 0, port), location)
+                value = ffi.new("tempo_payload_t *", dict(type=lib.TEMPO_TYPE_FLOAT64, scalar=dict(f64=_number(entry["value"], location+".value"))))
+                tag = ffi.new("tempo_tag_t *", dict(time=_time(entry["time"], location+".time"), microstep=int(entry.get("microstep", 0))))
+                self._native(lib.tempo_runtime_inject(self._runtime, port.participant_id, port.local_index, tag[0], value), location)
+            self._owned.append(self._policy_config())
+            descriptor = getattr(lib, "tempo_"+("timewarp" if self.policy=="time_warp" else self.policy)+"_policy")()
+            self._native(lib.tempo_runtime_start(self._runtime, descriptor, self._owned[-1]), "start policy "+self.policy)
+            return self
+        except (TypeError, ValueError, OverflowError) as exc:
+            self.close()
+            if isinstance(exc, ConfigError): raise
+            raise ConfigError(str(exc), self.source) from None
+        except Exception:
+            self.close()
+            raise
+
+    def describe(self):
+        self.compile()
+        bounds = "declared_bounds" if self.policy=="conservative" else "complete_registered_work" if self.policy in {"event", "time_warp", "periodic"} else "restorable_numerical_trials"
+        result = [f"V2 region {self.region.get('name', 'root')}: policy={self.policy}, interval=[{self.start},{self.end}) ns",
+                  f"transport=in_process; bounds={bounds}; compatibility=none; physical delays explicit",
+                  "settings="+json.dumps(self.region, sort_keys=True)]
+        for name, pid in self.ids.items():
+            caps = ffi.new("tempo_capabilities_v2_t *")
+            self._native(lib.tempo_runtime_capabilities(self._runtime, pid, caps), "capabilities")
+            result.append(f"participant {name}: {self.configuration['participants'][pid]['type']}; capabilities={'|'.join(f.name for f in Feature if caps.features & int(f))} (0x{caps.features:x}); resolution={caps.resolution} ns")
+        for entry in self.configuration.get("connections", []):
+            result.append(f"{entry['from']} -> {entry['to']}: {entry['kind']}, delay={_time(entry['delay'], 'connection')} ns, sampling={entry.get('sampling', 'none')}, conversion=none")
+        return "\n".join(result)+"\n"
+
+    def run(self, until=None):
+        self.compile()
+        if until is not None:
+            self._native(lib.tempo_runtime_set_limit(self._runtime, _time(until, "until")), "execution limit")
+        result = self._native(lib.tempo_runtime_run(self._runtime), "run")
+        self._finished = result == 2
+        return self
+
+    def output(self, name):
+        self.compile()
+        value = ffi.new("tempo_payload_t *")
+        self._native(lib.tempo_runtime_value(self._runtime, self.ids[name], 1, 0, value), "output "+name)
+        return value.scalar.f64
+
+    @property
+    def now(self):
+        if not self._runtime: return self.start
+        if self._finished and not self.region.get("algebraic", False): return self.end
+        clocks = ffi.new("tempo_progress_state_t *")
+        times = []
+        for pid in self.ids.values():
+            self._native(lib.tempo_runtime_clocks(self._runtime, pid, clocks), "clocks")
+            times.append(clocks.reached.reached.time)
+        return min(times)
+
+    @property
+    def finished(self): return self._finished
+
+    @property
+    def stats(self):
+        if not self._runtime: return {}
+        value = lib.tempo_runtime_statistics(self._runtime)
+        return {name: int(getattr(value, name)) for name, _ in ffi.typeof(value).fields}
+
+    @property
+    def trace(self):
+        if not self._runtime or not self._trace_request: return None
+        count = ffi.new("size_t *")
+        records = lib.tempo_runtime_observations(self._runtime, count)
+        diagnostics = [dict(kind=int(r.kind), participant=int(r.participant),
+                            tag=[int(r.tag.time), int(r.tag.microstep)],
+                            instance=int(r.instance), trial=int(r.trial), value=float(r.value))
+                       for r in records[0:count[0]]]
+        return RuntimeTrace(diagnostics, self.committed_events, self.stats["diagnostic_dropped"])
+
+    @property
+    def committed_events(self):
+        if not self._runtime: return []
+        result = []
+        for i in range(lib.tempo_runtime_committed_count(self._runtime)):
+            r = lib.tempo_runtime_committed_event(self._runtime, i)
+            result.append(dict(source=int(r.source), destination=int(r.destination),
+                production=[int(r.production.time), int(r.production.microstep)],
+                receive=[int(r.receive.time), int(r.receive.microstep)],
+                order=[int(r.order.source), int(r.order.destination), int(r.order.emission), int(r.order.port)],
+                value=float(r.value.scalar.f64)))
+        return result
+
+    def reset(self):
+        self.compile()
+        self._native(lib.tempo_runtime_reset(self._runtime), "reset")
+        self._finished = False
+        return self
+
+    def close(self):
+        lib.tempo_runtime_free(self._runtime)
+        lib.tempo_plan_free(self._plan)
+        lib.tempo_spec_free(self._spec)
+        self._runtime = self._plan = self._spec = ffi.NULL
+        self._owned.clear()
+        self._finished = False
+
+    def __enter__(self): return self
+    def __exit__(self, *unused): self.close()
+
+
+class RuntimeTrace:
+    """Copied V2 diagnostics plus committed semantic records, exported as JSON."""
+    def __init__(self, diagnostics, committed, dropped):
+        self.records, self.committed, self.dropped = diagnostics, committed, dropped
+    def __len__(self): return len(self.records)
+    def dump(self, limit=50): return json.dumps(self.records[:limit], indent=2)
+    def save(self, path):
+        Path(path).write_text(json.dumps(dict(schema="tempo-runtime-v2", interval="half_open",
+            diagnostic_dropped=self.dropped, diagnostics=self.records,
+            committed_events=self.committed), indent=2)+"\n")

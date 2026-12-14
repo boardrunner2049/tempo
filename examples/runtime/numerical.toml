@@ -1,0 +1,38 @@
+[runtime]
+end_time = "0.5s"
+time_unit = "ns"
+[[regions]]
+name = "plant"
+execution = "time_stepped"
+coupling = "gauss_seidel"
+iteration = "fixed_point"
+step_control = "fixed"
+step = "0.5s"
+order = ["A", "B"]
+max_iterations = 100
+absolute_tolerance = 1e-10
+relative_tolerance = 0
+[coordination]
+mode = "conservative"
+[deployment]
+transport = "in_process"
+[[participants]]
+name = "A"
+type = "integrator"
+initial = 1
+[[participants]]
+name = "B"
+type = "integrator"
+initial = 2
+[[connections]]
+from = "A.out"
+to = "B.in"
+kind = "sampled"
+sampling = "constant"
+delay = "0ns"
+[[connections]]
+from = "B.out"
+to = "A.in"
+kind = "sampled"
+sampling = "constant"
+delay = "0ns"

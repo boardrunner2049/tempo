@@ -1,0 +1,15 @@
+[runtime]
+end_time = "1s"
+[[regions]]
+name = "plant"
+execution = "hybrid"
+step = "1s"
+[trace]
+enabled = true
+[[participants]]
+name = "x"
+type = "integrator"
+[[events]]
+to = "x.command"
+time = "0.3s"
+value = 1

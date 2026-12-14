@@ -1170,3 +1170,30 @@ a test-harness compiler-wrapper handling error (`ccache` was passed alone); the
 harness now forwards the full compiler command, and the installed test passes.
 No private include path or internal library is linked. Configuration parity and
 final acceptance/performance evidence remain open.
+
+### M8 increment: local V2 configuration and reusable native models
+
+Added public reference-model construction with complete model checkpoint ownership
+and no hidden work. Python dictionaries and `[runtime]` TOML select native event,
+conservative, numerical, algebraic, periodic, hybrid and local optimistic policies.
+Exact and sampled ports/delays are explicit; capability mismatches fail before
+forward work. Native callbacks, not Python, execute every reaction and interval.
+CLI explain reports actual capabilities; V2 JSON trace separates diagnostics from
+normalized committed records. Legacy configuration remains supported separately.
+
+End-to-end tests check both host orders and numerical tables, fixed-point/algebraic
+solutions, hybrid x=0.7, multiple rates, step-doubling refinement, identical/end
+boundary events, actual optimistic rollback with committed-reference equality,
+reset and tracing. The first test exposed a Python symbol spelling mismatch
+(time_warp vs timewarp); corrected the lookup without changing native behavior.
+The complete pre-increment suite passed 54/54. Final checks for this increment are
+recorded below. Nested/multiple-region, process and real-adapter TOML declarations
+remain outstanding and are explicitly rejected by this local profile. Final
+support matrix, audit and measurement delivery also remain active.
+
+Final validation for this increment: the normal Meson suite passed 54/54,
+including 109 Python tests. The 23 V2 configuration/CLI/example tests also passed
+with the address/undefined-instrumented library (Python host leak detection was
+disabled; address/undefined checks remained enabled). CFFI generated declaration
+and full-field ABI checks passed. `--explain` and optimistic `--stats` were run
+through the public CLI. No performance claim is made from these correctness runs.

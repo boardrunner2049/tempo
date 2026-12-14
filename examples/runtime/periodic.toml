@@ -1,0 +1,16 @@
+[runtime]
+end_time = "8ms"
+[[regions]]
+name = "rates"
+execution = "periodic"
+sample_phase = "before_instant"
+[[participants]]
+name = "A"
+type = "counter"
+period = "1ms"
+phase = "0ns"
+[[participants]]
+name = "B"
+type = "counter"
+period = "4ms"
+phase = "0ns"

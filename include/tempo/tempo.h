@@ -5,6 +5,7 @@
 #include "tempo/analysis.h"
 #include "tempo/fmi.h"
 #include "tempo/runtime.h"
+#include "tempo/reference.h"
 #include "tempo/results.h"
 #include "tempo/state.h"
 #include "tempo/speculation.h"

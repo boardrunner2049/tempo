@@ -1,0 +1,27 @@
+[runtime]
+end_time = "8ms"
+[[regions]]
+name = "events"
+execution = "event"
+[coordination]
+mode = "registered_events"
+[[participants]]
+name = "source"
+type = "counter"
+emit_events = true
+[[participants]]
+name = "sink"
+type = "counter"
+[[connections]]
+from = "source.out"
+to = "sink.command"
+kind = "event"
+delay = "0ns"
+[[events]]
+to = "source.command"
+time = "1ms"
+value = 1
+[[events]]
+to = "source.command"
+time = "1ms"
+value = 0

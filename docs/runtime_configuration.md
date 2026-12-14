@@ -1,0 +1,117 @@
+# V2 native configuration profile
+
+A file with `[runtime]` selects V2. Existing `[simulation]` files retain the
+legacy API and its compatibility behavior. `tempo.config.from_dict(mapping)`
+and `tempo.config.load_toml(path)` construct the same `RuntimeSimulation`; no
+Python callbacks execute in the run. Use a context manager to free runtimes,
+then compiled plans. Configuration is copied. Compilation binds actual native
+capabilities and validates the selected policy before advancing anything.
+
+```python
+from tempo.config import load_toml
+with load_toml("examples/runtime/numerical.toml") as simulation:
+    print(simulation.compile().describe())
+    simulation.run()
+    print(simulation.output("A"), simulation.output("B"))
+```
+
+```sh
+tempo-run examples/runtime/numerical.toml --explain
+tempo-run examples/runtime/hybrid.toml --stats --trace hybrid.json
+tempo-run examples/runtime/optimistic.toml --stats
+```
+
+The numerical example converges to `(8/3,10/3)`; the hybrid example reaches
+`x=0.7` at 1 s after one event at 0.3 s. Periodic A/B count 8/2 activations over
+`[0,8ms)`. The event example preserves two equal emitted values at `(1ms,1)`.
+The optimistic example holds earlier input while provisional work executes,
+then rolls back; its committed records match conservative execution. These
+examples exercise the same native reference participants under compatible
+policies. The exact B/C/D assignment cascade remains in `test_timewarp.c`.
+
+## Settings and supported combinations
+
+One root `[[regions]]` is currently accepted by this configuration profile.
+`execution` is `event`, `time_stepped`, `hybrid` or `periodic`. Numerical regions
+select `coupling = "jacobi" | "gauss_seidel"`, `iteration = "none" | "fixed_point"`,
+and `step_control = "fixed" | "step_doubling"` independently. `order` must be an
+explicit permutation when supplied; the default is declaration order. `step`,
+`min_step`, `max_step`, `max_retries`, fixed-point iteration/tolerance and separate
+error-estimate tolerance fields map directly to the native director. `algebraic`
+uses the distinct same-time evaluation interface and requires fixed-point iteration.
+
+`[coordination].mode` selects `registered_events` (complete-registration event
+reference), `conservative` (default), or `optimistic` (local Time Warp). The latter
+two event modes use native bounds/grants or state/history services respectively.
+Numerical/hybrid execution requires conservative mode and complete restoration;
+no mixed optimistic numerical boundary is implied. Conservative event settings
+are `window` and `stall_limit`. Optimistic settings include `max_records`,
+`max_frames`, `max_bytes`, `max_lead`, `forward_batch`, `order` in the region,
+and deterministic transport delay/duplicate options shown in the example.
+Delay `turns` counts host dispatch operations, never simulated time.
+
+`[deployment].transport` is explicitly `in_process`. Native conservative workers,
+broker hierarchies and composites have separate public APIs/tests; their TOML
+configuration is not yet connected by this profile. Multiple regions, process
+transport and real adapter declarations are rejected here rather than flattened
+or replaced. Distributed Time Warp remains unsupported. This is an incremental
+configuration surface, not a claim that M8 parity is complete.
+
+`[runtime]` defines `start_time`, required `end_time`, `time_unit="ns"`, work,
+microstep, pending-message and payload limits. Durations are strings or integer
+nanoseconds. Exact events and ticks use `[start,end)`; continuous state can reach
+end. `run(until=...)` uses a temporary public runtime ceiling and can return
+unfinished. Reset reproduces initial registered input; it retains a configured
+execution ceiling as the native API specifies. Algebraic runs retain their
+physical start time even when the solve finishes.
+
+## Native reference participants and ports
+
+`type` is `integrator`, `algebraic` or `counter`. Every model has Float64 inputs
+`in` (sampled) and `command` (exact event), and Float64 output `out`. Ports are
+part of the fixed model profile; a configuration cannot redefine their types.
+Model settings are finite `initial` (default 0), `gain` (1) and `bias` (0).
+
+| Model | Native behavior |
+|---|---|
+| integrator | `x += seconds * (gain*(in + held_command) + bias)`; command events replace the held command at the exact boundary |
+| algebraic | `out = bias + gain*in`; reevaluation changes only the candidate output |
+| counter | An event adds `gain*payload+bias`; a periodic tick adds `gain*(1+in)+bias` |
+
+Counter `emit_events=true` emits one occurrence per event/tick. Normal sampled
+output publication never synthesizes events. The integrator has no hidden state
+events. Counter autonomous work is fully registered by runtime inputs/activations.
+Snapshots contain only `x`, held command and model time; the runtime separately
+restores values and logical emission counters and retains inbound knowledge.
+No nondeterminism, host I/O, opaque snapshot pointers or hidden timers exist.
+State tokens are freed by release callbacks; successful bind transfers instance
+destruction to the runtime. Public construction is in `tempo/reference.h`.
+
+Every `[[connections]]` requires `from`, `to`, `kind` and explicit physical
+`delay`. Sampled routes require `sampling="constant"` and target `in`; exact
+routes forbid a sampling rule and target `command`. No conversion is inferred.
+Delayed sampled signals are rejected by the native numerical/periodic profile
+until signal-history resolution is implemented. Exact input records in
+`[[events]]` supply `to`, `time`, optional `microstep` and `value` before start.
+Every occurrence is retained, including equal values.
+
+For periodic execution each participant supplies `period` and optional `phase`;
+simultaneous inputs sample before the instant (`sample_phase="before_instant"`).
+Initialization is separate from the first activation. Cross-rate sampled routes
+must explicitly request constant holding.
+
+## Results and diagnostics
+
+`output(name)`, `stats`, `finished` and `now` inspect native results. `--explain`
+shows policy, interval, capabilities, bounds, topology and physical delays.
+Unknown or inapplicable settings fail with their configuration location.
+`committed_events` copies normalized accepted event records; it excludes canceled
+attempts and does not expose transport-instance IDs as semantic identities.
+
+`[trace] enabled=true` enables diagnostic storage with optional bounded `capacity`.
+V2 `--trace` writes JSON schema `tempo-runtime-v2`, with separate diagnostics,
+committed events, half-open interval metadata and explicit dropped diagnostic
+count. It is not the legacy binary trace format. `--dump-trace` prints diagnostic
+records. Trial/instance fields identify provisional work; dropped diagnostics
+never drop simulation messages. Trace-on/off and reset/repeat equivalence are
+checked by the normal Python suite.

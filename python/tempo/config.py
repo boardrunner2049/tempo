@@ -87,6 +87,14 @@ def load_toml(path: "str | Path") -> "Simulation":  # noqa: F821
 def from_dict(raw: dict, source: str = "<dict>") -> "Simulation":  # noqa: F821
     from .simulation import Simulation
 
+    if "runtime" in raw:
+        from .runtime import RuntimeSimulation
+        try:
+            return RuntimeSimulation(raw, source)
+        except (TypeError, ValueError, OverflowError) as exc:
+            if isinstance(exc, ConfigError): raise
+            raise ConfigError(str(exc), source) from None
+
     _reject_unknown(
         raw,
         {"simulation", "scheduler", "trace", "participants", "connections", "subscriptions"},
