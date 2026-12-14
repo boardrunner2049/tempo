@@ -15,7 +15,7 @@ static int payload_valid(tempo_runtime_t *r, const tempo_port_desc_t *d, const t
     return TEMPO_OK;
 }
 
-static tempo_message_t *copy_message(const tempo_message_t *m)
+tempo_message_t *tempo__message_copy(const tempo_message_t *m)
 {
     tempo_message_t *copy = malloc(sizeof(*copy) + m->value.size);
     if (!copy) return NULL;
@@ -66,7 +66,7 @@ static int stage(tempo_runtime_t *r, const tempo_message_t *message)
     if (r->n_effects >= r->cfg.max_pending || r->queue.n > r->cfg.max_pending - r->n_effects - 1)
         return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "pending effects exceed event limit");
     int rc = TEMPO_RESERVE(&r->effects, &r->cap_effects, r->n_effects + 1, tempo_message_t *);
-    if (rc < 0 || !(m = copy_message(message))) return tempo__runtime_fail(r, TEMPO_ERR_NO_MEMORY, "cannot copy staged event");
+    if (rc < 0 || !(m = tempo__message_copy(message))) return tempo__runtime_fail(r, TEMPO_ERR_NO_MEMORY, "cannot copy staged event");
     r->effects[r->n_effects++] = m;
     return TEMPO_OK;
 }
@@ -155,8 +155,8 @@ int tempo_emit(const tempo_adapter_context_t *ctx, uint32_t output,
     }
     return TEMPO_OK;
 }
-int tempo_schedule(const tempo_adapter_context_t *ctx, uint32_t input,
-                   tempo_tag_t receive, const tempo_payload_t *value)
+int tempo_schedule_at(const tempo_adapter_context_t *ctx, uint32_t input,
+                       tempo_tag_t production, tempo_tag_t receive, const tempo_payload_t *value)
 {
     tempo_runtime_t *r = callback_runtime(ctx);
     tempo_port_desc_t port;
@@ -165,16 +165,27 @@ int tempo_schedule(const tempo_adapter_context_t *ctx, uint32_t input,
     if (r->evaluating) return tempo__runtime_fail(r, TEMPO_ERR_PARTICIPANT, "algebraic evaluation cannot emit events or timers");
     if (tempo_plan_local_port(r->plan, r->active, TEMPO_PORT_INPUT, input, &port) < 0)
         return tempo__runtime_fail(r, TEMPO_ERR_INVALID_ARG, "participant '%s': invalid timer input %u", ctx->name, input);
-    if (receive.time == TEMPO_TIME_NEVER || tempo_tag_cmp(receive, r->callback_tag) < (r->initializing ? 0 : 1))
-        return tempo__runtime_fail(r, TEMPO_ERR_TIME_REGRESSION, "participant '%s': timer must follow its cause tag", ctx->name);
+    if ((!r->advancing && tempo_tag_cmp(production, r->callback_tag)) ||
+        (r->advancing && (tempo_tag_cmp(production, r->callback_tag) < 0 ||
+                         tempo_tag_cmp(production, r->parts[r->active].clocks.granted.allowed) > 0)))
+        return tempo__runtime_fail(r, TEMPO_ERR_PARTICIPANT, "participant '%s': timer production outside authorized callback interval", ctx->name);
+    if (receive.time == TEMPO_TIME_NEVER || tempo_tag_cmp(receive, production) < (r->initializing ? 0 : 1))
+        return tempo__runtime_fail(r, TEMPO_ERR_TIME_REGRESSION, "participant '%s': timer must follow its production tag", ctx->name);
     int rc = payload_valid(r, &port, value);
     if (rc < 0) return rc;
     tempo_message_t m = { .source_port = TEMPO_ID_ANY, .destination = r->active,
-        .destination_port = input, .connection = TEMPO_ID_ANY, .production = r->callback_tag,
+        .destination_port = input, .connection = TEMPO_ID_ANY, .production = production,
         .receive = receive, .value = *value, .flags = TEMPO_MESSAGE_TIMER };
     if ((rc = identity(r, &m, r->active)) < 0) return rc;
     m.order.tag = receive; m.order.port = input; m.order.destination = r->parts[r->active].stable_id;
     return stage(r, &m);
+}
+int tempo_schedule(const tempo_adapter_context_t *ctx, uint32_t input,
+                   tempo_tag_t receive, const tempo_payload_t *value)
+{
+    tempo_runtime_t *r = callback_runtime(ctx);
+    if (!r) return TEMPO_ERR_STATE;
+    return tempo_schedule_at(ctx, input, r->callback_tag, receive, value);
 }
 int tempo_runtime_inject(tempo_runtime_t *r, uint32_t destination, uint32_t input,
                          tempo_tag_t receive, const tempo_payload_t *value)
@@ -197,7 +208,7 @@ int tempo_runtime_inject(tempo_runtime_t *r, uint32_t destination, uint32_t inpu
     m.origin_sequence = m.order.emission + 1;
     rc = TEMPO_RESERVE(&r->seeds, &r->cap_seeds, r->n_seeds + 1, tempo_message_t *);
     if (rc < 0) return tempo__runtime_fail(r, rc, "cannot retain external ingress");
-    tempo_message_t *seed = copy_message(&m), *pending = copy_message(&m);
+    tempo_message_t *seed = tempo__message_copy(&m), *pending = tempo__message_copy(&m);
     if (!seed || !pending) { free(seed); free(pending); return tempo__runtime_fail(r, TEMPO_ERR_NO_MEMORY, "cannot copy ingress"); }
     if ((rc = tempo__runtime_enqueue(r, pending)) < 0) { free(seed); free(pending); return rc; }
     r->seeds[r->n_seeds++] = seed;
@@ -216,7 +227,7 @@ int tempo__runtime_enqueue_activation(tempo_runtime_t *r, uint32_t id, tempo_tim
     message.origin_sequence = ++r->parts[id].origin_sequence;
     message.order.tag = message.receive; message.order.port = TEMPO_ID_ANY;
     message.order.destination = r->parts[id].stable_id;
-    tempo_message_t *copy = copy_message(&message);
+    tempo_message_t *copy = tempo__message_copy(&message);
     if (!copy) return tempo__runtime_fail(r, TEMPO_ERR_NO_MEMORY, "cannot allocate activation");
     rc = tempo__runtime_enqueue(r, copy);
     if (rc < 0) free(copy);
@@ -236,7 +247,7 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
     if (!r) return TEMPO_ERR_INVALID_ARG;
     if (r->failure) return r->failure;
     if (!r->started || r->in_callback || r->trial) return TEMPO_ERR_STATE;
-    if (!r->coordinated) {
+    if (!r->coordinated && !r->hybrid) {
         for (uint32_t i = 0; i < r->plan->n_parts; i++)
             if (!(r->parts[i].caps.features & TEMPO_FEATURE_REGISTERED_WORK))
                 return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED,
@@ -250,6 +261,7 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
         int ready = tempo__runtime_event_ready(r, peek);
         if (ready != TEMPO_OK) return ready;
     }
+    if (r->hybrid && (rc = tempo__hybrid_event_ready(r, peek)) != TEMPO_OK) return rc;
     if ((rc = tempo__periodic_before(r, peek)) < 0)
         return tempo__runtime_fail(r, rc, "periodic sample/activation preparation failed");
     tempo_runtime_part_t *p = &r->parts[peek->destination];
@@ -303,6 +315,7 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
     p->clocks.reached.reason = TEMPO_EVENT;
     r->committed[r->n_committed++] = m;
     p->commit_serial++;
+    if (r->hybrid) for (uint32_t i=0; i<r->plan->n_parts; i++) r->parts[i].boundary_ready = TEMPO_TIME_NEVER;
     if (activation) r->stats.activations++; else r->stats.events++;
     r->stats.committed++;
     tempo_observation_t o = { .kind = activation ? TEMPO_OBS_ACTIVATION : TEMPO_OBS_EVENT, .participant = m->destination, .tag = m->receive, .instance = m->instance };
@@ -332,6 +345,7 @@ int tempo_runtime_reset(tempo_runtime_t *r)
     for (uint32_t i = 0; i < r->plan->n_parts; i++) {
         tempo_runtime_part_t *p = &r->parts[i];
         p->emission = p->commit_serial = p->origin_sequence = 0;
+        p->boundary_ready = TEMPO_TIME_NEVER;
         p->permanent_finished = p->request_pending = p->grant_pending = false; memset(&p->clocks, 0, sizeof(p->clocks));
         p->clocks.reached.reached = p->clocks.speculative = p->clocks.committed = tempo_tag(r->cfg.start, 0);
         for (uint32_t j = 0; j < p->ctx.n_inputs; j++) {
@@ -352,7 +366,7 @@ int tempo_runtime_reset(tempo_runtime_t *r)
     r->initializing = false; r->active = TEMPO_ID_ANY;
     for (uint32_t i = 0; i < r->n_seeds; i++) {
         if (r->next_instance == UINT64_MAX) return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "transmission instance space exhausted");
-        tempo_message_t *m = copy_message(r->seeds[i]);
+        tempo_message_t *m = tempo__message_copy(r->seeds[i]);
         if (!m) return tempo__runtime_fail(r, TEMPO_ERR_NO_MEMORY, "cannot replay ingress");
         m->instance = r->next_instance++; m->epoch = r->epoch;
         int rc = tempo__runtime_enqueue(r, m);

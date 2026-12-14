@@ -182,3 +182,13 @@ reactions and advertise the actual `PERIODIC` capability. The public-only
 periodic policy supports explicit constant holding between rates and immediate
 exact-event reactions between ticks. See [periodic execution](periodic.md) for
 its before-instant sampling convention, ownership and validation boundaries.
+
+## Hybrid extension
+
+`tempo/hybrid.h` combines complete region restoration with numerical exchange
+and exact event dispatch. Advancing adapters must implement the separately
+declared `BOUNDARY_EVENTS` discovery contract. `tempo_schedule_at` preserves
+the production time of an internally discovered boundary; it does not change
+the grant or conceal an overrun. Owned effect views compare semantic histories
+across numerical trials without confusing replacement transmission IDs. See
+[hybrid execution](hybrid.md) for lifecycle, restrictions and tested commands.

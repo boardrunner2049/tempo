@@ -67,6 +67,7 @@ static int check_caps(tempo_runtime_t *r, uint32_t id, const tempo_capabilities_
     const char *missing = NULL;
     if (!version(caps->abi_version, caps->struct_size, sizeof(*caps)))
         return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s': capability ABI mismatch", r->plan->parts[id].name);
+    if ((f & TEMPO_FEATURE_BOUNDARY_EVENTS) && !a->boundary) missing = "boundary";
     if ((f & TEMPO_FEATURE_PERIODIC) && !a->activate) missing = "activate";
     if ((f & TEMPO_FEATURE_EVENT) && !a->event) missing = "event";
     if ((f & TEMPO_FEATURE_VARIABLE_STEP) && !a->advance) missing = "advance";
@@ -78,7 +79,7 @@ static int check_caps(tempo_runtime_t *r, uint32_t id, const tempo_capabilities_
         (!a->save_state || !a->restore_state || !a->release_state)) missing = "save/restore/release_state";
     if (missing)
         return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s': claimed capability requires %s callback", r->plan->parts[id].name, missing);
-    if ((f & ~((UINT64_C(1) << 15) - 1)) || (f & TEMPO_FEATURE_SERIALIZE_STATE))
+    if ((f & ~((UINT64_C(1) << 16) - 1)) || (f & TEMPO_FEATURE_SERIALIZE_STATE))
         return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s': unknown capability or unavailable state serialization profile", r->plan->parts[id].name);
     if (a->advance && !(f & TEMPO_FEATURE_VARIABLE_STEP) && !caps->fixed_step)
         return tempo__runtime_fail(r, TEMPO_ERR_CONFIG, "participant '%s': advance callback needs a declared step contract", r->plan->parts[id].name);
@@ -113,6 +114,7 @@ tempo_runtime_t *tempo_runtime_new(const tempo_plan_t *plan, const tempo_runtime
     for (uint32_t i = 0; i < plan->n_parts; i++) {
         tempo_runtime_part_t *p = &r->parts[i];
         const plan_participant_t *pp = &plan->parts[i];
+        p->boundary_ready = TEMPO_TIME_NEVER;
         p->ctx = (tempo_adapter_context_t){ TEMPO_V2_INIT(tempo_adapter_context_t),
             .participant_id = i, .n_inputs = pp->n_inputs, .n_outputs = pp->n_outputs,
             .name = pp->name, .host = r, .start = tempo_tag(cfg->start, 0),
@@ -213,12 +215,12 @@ static int requirements(tempo_runtime_t *r, const void *configuration)
             static const char *const names[] = { "EVENT", "REGISTERED_WORK", "PRE_EVENT",
                 "VARIABLE_STEP", "CONSTANT_INPUT", "EARLY_RETURN", "EVALUATE",
                 "RESTORE_COMPLETE", "SERIALIZE_STATE", "REPLAYABLE", "STAGED_EFFECTS",
-                "RESET", "OUTPUT_BOUND", "KNOWN_ACTIVITY", "PERIODIC" };
+                "RESET", "OUTPUT_BOUND", "KNOWN_ACTIVITY", "PERIODIC", "BOUNDARY_EVENTS" };
             uint32_t first = 0;
-            while (first < 15 && !(missing & (UINT64_C(1) << first))) first++;
+            while (first < 16 && !(missing & (UINT64_C(1) << first))) first++;
             return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED,
                 "policy '%s': participant '%s' lacks required %s capability (missing mask 0x%llx)",
-                r->policy.name, r->plan->parts[i].name, first < 15 ? names[first] : "unknown",
+                r->policy.name, r->plan->parts[i].name, first < 16 ? names[first] : "unknown",
                 (unsigned long long)missing);
         }
     }

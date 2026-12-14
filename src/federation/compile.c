@@ -448,9 +448,9 @@ tempo_plan_t *tempo_compile(const tempo_federation_spec_t *spec, tempo_diagnosti
         return NULL;
     }
     if (strcmp(spec->policy, "conservative") != 0 &&
-        strcmp(spec->policy, "event") != 0 && strcmp(spec->policy, "periodic") != 0 && strcmp(spec->policy, "numerical") != 0 && strcmp(spec->policy, "external") != 0) {
+        strcmp(spec->policy, "event") != 0 && strcmp(spec->policy, "hybrid") != 0 && strcmp(spec->policy, "periodic") != 0 && strcmp(spec->policy, "numerical") != 0 && strcmp(spec->policy, "external") != 0) {
         diag_set(diag, TEMPO_ERR_CONFIG, "scheduler.policy",
-                 "unknown policy '%s' (available: conservative, event, numerical, periodic, external)",
+                 "unknown policy '%s' (available: conservative, event, numerical, periodic, hybrid, external)",
                  spec->policy);
         return NULL;
     }

@@ -78,3 +78,14 @@ with Meson. The adapter code remains unchanged.
 native adapter with different period configuration. Sampled connections freeze
 before each physical instant's reactions and hold between destination ticks.
 See [periodic execution](../docs/periodic.md) for phase and exact-event behavior.
+
+## Native hybrid execution
+
+```sh
+build/examples/native_hybrid
+build/examples/native_hybrid --adaptive
+```
+
+Both run a restorable integrator with an exact input at `0.3 s` and assert
+`x(1 s)=0.7`, one event reaction and the actual reached time. See
+[the hybrid contract](../docs/hybrid.md) for hidden-boundary recovery tests.

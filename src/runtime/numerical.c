@@ -88,12 +88,12 @@ int tempo__sample_view_hold(tempo_runtime_t *r, const tempo_sample_view_t *v,
     if (!r || !v || v->owner != r || id >= r->plan->n_parts || start > end || end > r->cfg.end)
         return TEMPO_ERR_INVALID_ARG;
     tempo_runtime_part_t *p = &r->parts[id];
-    if (!(p->caps.features & TEMPO_FEATURE_CONSTANT_INPUT))
-        return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s': constant input approximation unavailable", p->ctx.name);
     for (uint32_t local = 0; local < p->ctx.n_inputs; local++) {
         uint32_t i = r->plan->input_writer[r->plan->parts[id].input_base + local];
         if (i == TEMPO_ID_ANY || r->plan->exchange[i].kind != TEMPO_COMM_SAMPLED) continue;
         const tempo_route_t *route = &r->plan->routes[i];
+        if (!(p->caps.features & TEMPO_FEATURE_CONSTANT_INPUT))
+            return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s': constant input approximation unavailable", p->ctx.name);
         if (route->delay)
             return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "sampled connection %u: delayed signal history resolver unavailable", i);
         tempo_slot_t *dst = &p->inputs[local];
@@ -135,6 +135,10 @@ int tempo_trial_begin(tempo_runtime_t *r, tempo_time_t end, tempo_trial_t **out)
         tempo_runtime_part_t *p = &r->parts[i];
         if (p->clocks.reached.reached.time != start || p->grant_pending || p->request_pending)
             return tempo__runtime_fail(r, TEMPO_ERR_STATE, "numerical region: participant '%s' is not at a common idle boundary", p->ctx.name);
+        if (p->adapter.advance && (end - start) % p->caps.resolution)
+            return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED,
+                "numerical boundary %llu: participant '%s' cannot honor required resolution %llu",
+                (unsigned long long)end, p->ctx.name, (unsigned long long)p->caps.resolution);
         uint64_t required = TEMPO_FEATURE_RESTORE_COMPLETE | TEMPO_FEATURE_STAGED_EFFECTS;
         if ((p->caps.features & required) != required)
             return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "numerical trial: participant '%s' requires complete restoration and staged effects", p->ctx.name);
@@ -229,6 +233,8 @@ int tempo_trial_advance(tempo_trial_t *t, uint32_t id, tempo_step_result_t *out)
         .phase = TEMPO_PRE_EVENT, .provisional = 1 };
     p->clocks.requested = (tempo_time_request_t){ .request_id = grant.request_id, .desired = grant.allowed };
     p->clocks.granted = grant;
+    tempo_observation_t request = {.kind=TEMPO_OBS_REQUEST,.participant=id,.tag=grant.allowed,.instance=grant.request_id,.trial=t->id};
+    tempo_runtime_observe(r,&request); request.kind=TEMPO_OBS_GRANT; tempo_runtime_observe(r,&request);
     r->active = id; r->callback_tag = p->clocks.reached.reached; r->cause = 0;
     r->in_callback = r->advancing = true;
     *out = (tempo_step_result_t){0};
@@ -251,7 +257,8 @@ int tempo_trial_advance(tempo_trial_t *t, uint32_t id, tempo_step_result_t *out)
     rc = tempo__runtime_validate_outputs(r, id);
     if (rc < 0) return rc;
     p->clocks.reached = *out; p->clocks.speculative = out->reached;
-    t->completed[id] = out->reason == TEMPO_TARGET_REACHED && out->reached.time == t->end ? 1 : 2;
+    t->completed[id] = (out->reason == TEMPO_TARGET_REACHED || (r->hybrid && out->reason == TEMPO_EVENT)) && out->reached.time == t->end ? 1 : 2;
+    p->boundary_ready = TEMPO_TIME_NEVER;
     for (uint32_t i = 0; i < p->ctx.n_outputs; i++) {
         if (p->outputs[i].generation == UINT64_MAX) return TEMPO_ERR_OVERFLOW;
         p->outputs[i].generation++;
@@ -259,6 +266,20 @@ int tempo_trial_advance(tempo_trial_t *t, uint32_t id, tempo_step_result_t *out)
     tempo_observation_t o = { .kind = TEMPO_OBS_REACHED, .participant = id,
         .tag = out->reached, .trial = t->id };
     tempo_runtime_observe(r, &o);
+    return TEMPO_OK;
+}
+int tempo_trial_idle(tempo_trial_t *t, uint32_t id)
+{
+    if (!t || id >= t->saved) return TEMPO_ERR_INVALID_ARG;
+    tempo_runtime_t *r = t->owner;
+    if (r->failure) return r->failure;
+    if (r->trial != t || r->in_callback || t->completed[id]) return TEMPO_ERR_STATE;
+    tempo_runtime_part_t *p = &r->parts[id];
+    if (p->adapter.advance || !(p->caps.features & TEMPO_FEATURE_REGISTERED_WORK))
+        return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s': idle readiness requires complete registered event work and no opaque advance", p->ctx.name);
+    p->clocks.reached = (tempo_step_result_t){.request_id=t->id,.reached=tempo_tag(t->end,0),.phase=TEMPO_PRE_EVENT,.reason=TEMPO_TARGET_REACHED};
+    p->clocks.speculative = p->clocks.reached.reached;
+    t->completed[id] = 1;
     return TEMPO_OK;
 }
 int tempo_trial_evaluate(tempo_trial_t *t, uint32_t id)
@@ -333,4 +354,68 @@ int tempo_trial_accept(tempo_trial_t *t)
     tempo_runtime_observe(r, &o);
     release_trial(t);
     return TEMPO_OK;
+}
+
+struct tempo_effect_view { tempo_message_t **messages; uint32_t count; };
+bool tempo__payload_equal(const tempo_payload_t *a, const tempo_payload_t *b)
+{
+    if (a->type != b->type || a->size != b->size) return false;
+    switch (a->type) {
+    case TEMPO_TYPE_BOOL: return a->scalar.b == b->scalar.b;
+    case TEMPO_TYPE_INT64: return a->scalar.i64 == b->scalar.i64;
+    case TEMPO_TYPE_FLOAT32: return !memcmp(&a->scalar.f32,&b->scalar.f32,sizeof(float));
+    case TEMPO_TYPE_FLOAT64: return !memcmp(&a->scalar.f64,&b->scalar.f64,sizeof(double));
+    case TEMPO_TYPE_BYTES: return !a->size || !memcmp(a->bytes,b->bytes,a->size);
+    default: return false;
+    }
+}
+static int effect_compare(const void *a, const void *b)
+{
+    const tempo_message_t *x=*(tempo_message_t *const *)a,*y=*(tempo_message_t *const *)b;
+    return tempo_semantic_key_compare(&x->order,&y->order);
+}
+const tempo_message_t *tempo_trial_pending_effect(const tempo_trial_t *t)
+{
+    if (!t || t->owner->trial != t) return NULL;
+    const tempo_message_t *least=NULL;
+    for (uint32_t i=t->effect_base;i<t->owner->n_effects;i++) {
+        const tempo_message_t *m=t->owner->effects[i];
+        if (!least || tempo_semantic_key_compare(&m->order,&least->order)<0) least=m;
+    }
+    return least;
+}
+void tempo_effect_view_free(tempo_effect_view_t *v)
+{
+    if (!v) return;
+    for (uint32_t i=0;i<v->count;i++) free(v->messages[i]);
+    free(v->messages); free(v);
+}
+int tempo_trial_effects_capture(const tempo_trial_t *t, tempo_effect_view_t **out)
+{
+    if (!t || !out || t->owner->trial != t) return TEMPO_ERR_STATE;
+    *out=NULL;
+    tempo_effect_view_t *v=calloc(1,sizeof(*v));
+    if (!v) return TEMPO_ERR_NO_MEMORY;
+    uint32_t count=t->owner->n_effects-t->effect_base;
+    v->messages=calloc(count ? count : 1,sizeof(*v->messages));
+    if (!v->messages) { free(v); return TEMPO_ERR_NO_MEMORY; }
+    for (uint32_t i=0;i<count;i++) {
+        v->messages[i]=tempo__message_copy(t->owner->effects[t->effect_base+i]);
+        if (!v->messages[i]) { tempo_effect_view_free(v); return TEMPO_ERR_NO_MEMORY; }
+        v->count++;
+    }
+    if (count>1) qsort(v->messages,count,sizeof(*v->messages),effect_compare);
+    *out=v; return TEMPO_OK;
+}
+bool tempo_effect_view_equal(const tempo_effect_view_t *a, const tempo_effect_view_t *b)
+{
+    if (!a || !b || a->count!=b->count) return false;
+    for (uint32_t i=0;i<a->count;i++) {
+        const tempo_message_t *x=a->messages[i],*y=b->messages[i];
+        if (tempo_semantic_key_compare(&x->order,&y->order) || tempo_tag_cmp(x->production,y->production) ||
+            tempo_tag_cmp(x->receive,y->receive) || x->source!=y->source || x->destination!=y->destination ||
+            x->source_port!=y->source_port || x->destination_port!=y->destination_port || x->connection!=y->connection ||
+            x->cause!=y->cause || ((x->flags^y->flags)&~TEMPO_MESSAGE_PROVISIONAL) || !tempo__payload_equal(&x->value,&y->value)) return false;
+    }
+    return true;
 }

@@ -143,6 +143,8 @@ typedef struct tempo_adapter {
     int (*advance)(void *, const tempo_time_grant_t *, tempo_step_result_t *);
     int (*evaluate)(void *);
 
+    int (*boundary)(void *, tempo_tag_t);
+
     int (*output_bound)(void *, tempo_bound_t *);
 
     int (*next_activity)(void *, tempo_tag_t *);
@@ -156,6 +158,8 @@ typedef struct tempo_adapter {
 int tempo_emit(const tempo_adapter_context_t *, uint32_t output,
                         tempo_tag_t production, const tempo_payload_t *);
 
+int tempo_schedule_at(const tempo_adapter_context_t *, uint32_t input,
+                               tempo_tag_t production, tempo_tag_t receive, const tempo_payload_t *);
 int tempo_schedule(const tempo_adapter_context_t *, uint32_t input,
                             tempo_tag_t receive, const tempo_payload_t *);
 
@@ -204,7 +208,7 @@ typedef enum tempo_observation_kind {
     TEMPO_OBS_CHECKPOINT, TEMPO_OBS_RESTORE, TEMPO_OBS_RELEASE,
     TEMPO_OBS_TRIAL, TEMPO_OBS_ACCEPT, TEMPO_OBS_REJECT, TEMPO_OBS_COMMIT,
     TEMPO_OBS_ROLLBACK, TEMPO_OBS_CANCEL, TEMPO_OBS_GVT, TEMPO_OBS_FAILURE,
-    TEMPO_OBS_ERROR_ESTIMATE, TEMPO_OBS_PROVISIONAL_ACCEPT, TEMPO_OBS_ACTIVATION
+    TEMPO_OBS_ERROR_ESTIMATE, TEMPO_OBS_PROVISIONAL_ACCEPT, TEMPO_OBS_ACTIVATION, TEMPO_OBS_BOUNDARY
 } tempo_observation_kind_t;
 typedef struct tempo_observation {
     tempo_observation_kind_t kind;
@@ -288,12 +292,21 @@ void tempo_sample_view_free(tempo_sample_view_t *);
 int tempo_trial_begin(tempo_runtime_t *, tempo_time_t end, tempo_trial_t **);
 
 tempo_trial_t *tempo_runtime_trial(tempo_runtime_t *);
+typedef struct tempo_effect_view tempo_effect_view_t;
+
+int tempo_trial_effects_capture(const tempo_trial_t *, tempo_effect_view_t **);
+bool tempo_effect_view_equal(const tempo_effect_view_t *, const tempo_effect_view_t *);
+void tempo_effect_view_free(tempo_effect_view_t *);
+
+const tempo_message_t *tempo_trial_pending_effect(const tempo_trial_t *);
 size_t tempo_trial_effect_count(const tempo_trial_t *);
 
 int tempo_trial_error_estimate(tempo_trial_t *, double residual);
 int tempo_trial_residual(tempo_trial_t *, uint32_t iteration, double residual);
 int tempo_trial_rewind(tempo_trial_t *);
 int tempo_trial_advance(tempo_trial_t *, uint32_t, tempo_step_result_t *);
+
+int tempo_trial_idle(tempo_trial_t *, uint32_t);
 int tempo_trial_evaluate(tempo_trial_t *, uint32_t);
 int tempo_trial_accept(tempo_trial_t *);
 int tempo_trial_discard(tempo_trial_t *);
@@ -339,6 +352,17 @@ int tempo_activation_time(tempo_time_t period, tempo_time_t phase,
 
 int tempo_runtime_enable_periodic(tempo_runtime_t *, const tempo_periodic_config_t *);
 const tempo_policy_t *tempo_periodic_policy(void);
+
+typedef struct tempo_hybrid_config {
+    uint32_t abi_version, struct_size;
+    tempo_numerical_config_t numerical;
+    uint32_t max_boundary_retries, _reserved;
+} tempo_hybrid_config_t;
+
+int tempo_runtime_enable_hybrid(tempo_runtime_t *);
+
+int tempo_runtime_probe_boundary(tempo_runtime_t *, uint32_t participant);
+const tempo_policy_t *tempo_hybrid_policy(void);
 
 
 int tempo_spec_connect(tempo_federation_spec_t *, const char *, const char *,

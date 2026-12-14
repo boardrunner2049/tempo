@@ -175,6 +175,7 @@ class Feature(IntFlag):
     OUTPUT_BOUND = 1 << 12
     KNOWN_ACTIVITY = 1 << 13
     PERIODIC = 1 << 14
+    BOUNDARY_EVENTS = 1 << 15
 
 
 class CoordinationResult(IntEnum):

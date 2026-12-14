@@ -17,3 +17,8 @@ test('native_adaptive_iterative_example', native_numerical, args: ['--adaptive',
 native_periodic = executable('native_periodic', 'native_periodic.c',
   include_directories: include_directories('../include'), link_with: libtempo)
 test('native_periodic_example', native_periodic)
+
+native_hybrid = executable('native_hybrid', 'native_hybrid.c',
+  include_directories: include_directories('../include'), link_with: libtempo)
+test('native_hybrid_example', native_hybrid)
+test('native_adaptive_hybrid_example', native_hybrid, args: ['--adaptive'])

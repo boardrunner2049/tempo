@@ -117,7 +117,10 @@ The V2 numerical director uses public sample-view and trial services in
 `tempo/numerical.h`. Runtime code owns private effects and complete participant
 snapshots; policy code owns its iteration guesses and execution permutation.
 [The numerical profile](numerical.md) documents the implemented smooth-interval
-methods and the remaining hybrid/adaptive boundary work.
+methods and adaptive step doubling. The [hybrid director](hybrid.md) shares
+those trial services and adds exact boundary discovery, restoration and ordered
+discrete reactions. Adapter boundary discovery is distinct from numerical
+reevaluation and from consuming an event.
 
 The periodic director uses the same event queue and semantic record service.
 The runtime owns lazy activation registration and copied/frozen sampled views;

@@ -18,6 +18,7 @@ extern "C" {
 #define TEMPO_FEATURE_STAGED_EFFECTS    (UINT64_C(1) << 10)
 #define TEMPO_FEATURE_RESET             (UINT64_C(1) << 11)
 #define TEMPO_FEATURE_OUTPUT_BOUND      (UINT64_C(1) << 12)
+#define TEMPO_FEATURE_BOUNDARY_EVENTS   (UINT64_C(1) << 15)
 #define TEMPO_FEATURE_PERIODIC          (UINT64_C(1) << 14)
 #define TEMPO_FEATURE_KNOWN_ACTIVITY    (UINT64_C(1) << 13)
 
@@ -59,6 +60,13 @@ typedef struct tempo_adapter {
     int (*activate)(void *, tempo_tag_t);
     int (*advance)(void *, const tempo_time_grant_t *, tempo_step_result_t *);
     int (*evaluate)(void *);
+    /* Discover ALL autonomous activity due at this physical boundary. Do not
+     * integrate, consume events, change discrete modes, or change outputs.
+     * May register timestamped effects and update restorable registration
+     * bookkeeping. Repeated calls must not duplicate unconsumed occurrences.
+     * Input-triggered transitions occur through event, whose effects must also
+     * be completely reported. The runtime rebinds sampled inputs before probing. */
+    int (*boundary)(void *, tempo_tag_t);
     /* Intrinsic/autonomous production bound: earlier input-triggered effects
      * are accounted for separately by the runtime dependency graph. Include
      * delivered but unfinished local work. Unknown is known=0, not infinity.
@@ -75,7 +83,7 @@ typedef struct tempo_adapter {
     void (*destroy)(void *);
 } tempo_adapter_t;
 
-/* Valid only during this participant's initialize/event/activate/advance callback.
+/* Valid only during this participant's initialize/event/activate/advance/boundary callback.
  * Inputs must have the declared port type. Bytes are copied before return.
  * A failure must be returned by the callback; it also poisons the runtime so
  * an adapter cannot ignore an emission error and report a successful run. */
@@ -83,6 +91,12 @@ TEMPO_API int tempo_emit(const tempo_adapter_context_t *, uint32_t output,
                         tempo_tag_t production, const tempo_payload_t *);
 /* Register autonomous work at a local input port. At initialization tag may
  * equal start; in a callback it must strictly follow the current cause tag. */
+/* Explicit production tag for an event detected inside an advance. Production
+ * must be inside the granted interval; receive must follow production (except
+ * an initial autonomous event may equal the starting tag). No retimestamping
+ * on restore: a detector must report the same logical occurrence on retry. */
+TEMPO_API int tempo_schedule_at(const tempo_adapter_context_t *, uint32_t input,
+                               tempo_tag_t production, tempo_tag_t receive, const tempo_payload_t *);
 TEMPO_API int tempo_schedule(const tempo_adapter_context_t *, uint32_t input,
                             tempo_tag_t receive, const tempo_payload_t *);
 #ifdef __cplusplus

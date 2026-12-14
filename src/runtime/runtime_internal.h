@@ -5,6 +5,7 @@
 #include "tempo/state.h"
 #include "tempo/numerical.h"
 #include "tempo/periodic.h"
+#include "tempo/hybrid.h"
 typedef struct tempo_periodic_state tempo_periodic_state_t;
 
 typedef struct tempo_runtime_part {
@@ -15,6 +16,7 @@ typedef struct tempo_runtime_part {
     bool bound, initialized, permanent_finished, request_pending, grant_pending;
     uint32_t stable_id;
     uint64_t emission, commit_serial, origin_sequence;
+    tempo_time_t boundary_ready;
     tempo_stream_t *stream;
     tempo_progress_state_t clocks;
     tempo_slot_t *inputs, *outputs;
@@ -46,10 +48,13 @@ struct tempo_runtime {
     tempo_checkpoint_t *checkpoints;
     tempo_trial_t *trial;
     tempo_periodic_state_t *periodic;
-    bool evaluating;
+    bool evaluating, hybrid;
     uint64_t next_trial;
 };
 
+tempo_message_t *tempo__message_copy(const tempo_message_t *);
+bool tempo__payload_equal(const tempo_payload_t *, const tempo_payload_t *);
+int tempo__hybrid_event_ready(tempo_runtime_t *, const tempo_message_t *);
 int tempo__sample_view_hold(tempo_runtime_t *, const tempo_sample_view_t *, uint32_t, tempo_time_t, tempo_time_t);
 int tempo__runtime_enqueue_activation(tempo_runtime_t *, uint32_t, tempo_time_t);
 int tempo__periodic_before(tempo_runtime_t *, const tempo_message_t *);

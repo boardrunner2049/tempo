@@ -5,8 +5,8 @@ It uses only installed public headers and the public shared-library services
 in `tempo/numerical.h`. The same adapter runs with Jacobi, Gauss–Seidel,
 iterative Jacobi and iterative Gauss–Seidel, with fixed or adaptive steps. This initial profile supports
 zero-delay floating sampled connections with constant interval inputs. Exact
-boundaries require the forthcoming hybrid director; delayed samples require a
-signal-history resolver. Neither is silently approximated by this profile.
+boundaries use the separate [hybrid director](hybrid.md); delayed samples require
+a signal-history resolver and remain rejected. Neither is silently approximated.
 
 Select `tempo_numerical_policy()` with a versioned
 `tempo_numerical_config_t`. Gauss–Seidel requires an explicit permutation of
@@ -118,8 +118,8 @@ and its transmission identity never reused.
 The same test prints endpoint errors for all four methods at 4, 8 and 16 steps
 over one second against the analytic hyperbolic-function solution. Errors must
 decrease under refinement. This accuracy check is distinct from the coupling
-residual and is not a performance benchmark. The complete M3 milestone still requires periodic and hybrid evidence; those
-are not claimed here.
+residual and is not a performance benchmark. Separate [periodic](periodic.md) and [hybrid](hybrid.md) profiles provide
+the multirate and exact-boundary evidence.
 
 
 ## Step doubling
@@ -154,8 +154,9 @@ No zero-duration step or floating-point accumulated clock is used.
 
 This controller is an error indicator, not a proof of accuracy. Its initial
 smooth-interval profile rejects generated exact effects and early event
-boundaries after restoring the attempt: hybrid event-history isolation is
-still required before those paths can be accepted. It never treats matching
+boundaries after restoring the attempt. The separate hybrid profile supports
+restoration/localization and compares owned semantic effect histories before
+accepting adaptive or iterative trials. It never treats matching
 numeric endpoints as proof that different discrete-event histories agree.
 
 The runtime reports `error_estimates`, `error_rejections`, and

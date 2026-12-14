@@ -239,3 +239,34 @@ ABI layout checks and the periodic example. A separate address/undefined-behavio
 build passed `periodic`, `native_periodic_example`, `runtime`, `numerical` and
 `coordination`. Generated CFFI and whitespace checks pass. The example prints
 `A ticks=8; B ticks=2; B samples=1,5` and asserts every activation timestamp.
+
+## Hybrid execution increment
+
+Starting from periodic commit `8aa90b0`, this M3 increment adds the native
+hybrid director and a separate complete boundary-discovery adapter contract.
+It reuses public numerical trial and event services, restores an entire region
+after an earlier boundary, redetects private effects at their original tags,
+and processes exact reactions before resuming continuous evolution. Registered
+event-only participants share the region without fake continuous callbacks.
+Owned semantic effect views survive restoration and prevent numeric residuals
+from concealing changed discrete histories in iteration or step doubling.
+V2 descriptor sizes, CFFI declarations, capability enums and layout tests change
+together; legacy layouts remain unchanged. See `docs/hybrid.md` for ownership
+and the complete-discovery promise adapters must actually implement.
+
+Evidence includes T13's exact integral and same-time mode change, the original
+three delays in both registrations through actual trial restoration, private
+effect rejection, reset/replay, zero-time discovery, request/grant/early-result
+separation, adaptive and iterative paths, and bounded malformed-contract
+failures. Both native hybrid examples print `x=0.700000000`, input time
+`300000000 ns` and reached time `1000000000 ns`. All 23 registered Meson tests
+passed, including Python/CFFI checks. Address/undefined-behavior builds passed
+`hybrid`, `numerical`, `runtime`, `coordination`, `periodic` and both hybrid
+examples. Generated-declaration and whitespace checks passed.
+
+This profile requires all external ingress registered before execution, complete
+restoration, and explicit boundary discovery. It rejects required periodic
+rates and unsupported sampled delay/resolution combinations. High-level
+Python/TOML policy configuration remains unfinished. M4–M8 still require actual
+composites, process brokers/workers, Time Warp, real FMI/FastDyn evidence,
+installed external-policy proof and final performance/delivery artifacts.

@@ -56,3 +56,6 @@ test('numerical', numerical_test, timeout: 60)
 periodic_test = executable('test_periodic', 'test_periodic.c',
   include_directories: include_directories('../include'), link_with: libtempo)
 test('periodic', periodic_test, timeout: 60)
+hybrid_test = executable('test_hybrid', 'test_hybrid.c',
+  include_directories: include_directories('../include'), link_with: libtempo)
+test('hybrid', hybrid_test, timeout: 60)

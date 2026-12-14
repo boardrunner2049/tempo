@@ -7,6 +7,7 @@
 #include "tempo/state.h"
 #include "tempo/numerical.h"
 #include "tempo/periodic.h"
+#include "tempo/hybrid.h"
 #include "tempo/base.h"
 #include "tempo/event.h"
 #include "tempo/federation.h"

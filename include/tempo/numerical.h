@@ -37,12 +37,24 @@ TEMPO_API int tempo_trial_begin(tempo_runtime_t *, tempo_time_t end, tempo_trial
 /* Borrowed current token, or NULL; reset invalidates owned trial tokens even
  * when a later adapter reset fails. Useful for policy cleanup after failure. */
 TEMPO_API tempo_trial_t *tempo_runtime_trial(tempo_runtime_t *);
+typedef struct tempo_effect_view tempo_effect_view_t;
+/* Owned semantic effect copies survive restoration. Identity/trial/transport
+ * instance fields are ignored by equality; logical keys, tags and bytes are
+ * compared in deterministic semantic order. Release even on rejected trials. */
+TEMPO_API int tempo_trial_effects_capture(const tempo_trial_t *, tempo_effect_view_t **);
+TEMPO_API bool tempo_effect_view_equal(const tempo_effect_view_t *, const tempo_effect_view_t *);
+TEMPO_API void tempo_effect_view_free(tempo_effect_view_t *);
+/* Borrowed least staged effect of the active trial; NULL if empty. */
+TEMPO_API const tempo_message_t *tempo_trial_pending_effect(const tempo_trial_t *);
 TEMPO_API size_t tempo_trial_effect_count(const tempo_trial_t *);
 /* Error-estimate records are independent of fixed-point iteration residuals. */
 TEMPO_API int tempo_trial_error_estimate(tempo_trial_t *, double residual);
 TEMPO_API int tempo_trial_residual(tempo_trial_t *, uint32_t iteration, double residual);
 TEMPO_API int tempo_trial_rewind(tempo_trial_t *);
 TEMPO_API int tempo_trial_advance(tempo_trial_t *, uint32_t, tempo_step_result_t *);
+/* Advance only the logical readiness of a complete-registration event model
+ * with no advance callback. No simulator time is invented for an opaque model. */
+TEMPO_API int tempo_trial_idle(tempo_trial_t *, uint32_t);
 TEMPO_API int tempo_trial_evaluate(tempo_trial_t *, uint32_t);
 TEMPO_API int tempo_trial_accept(tempo_trial_t *);
 TEMPO_API int tempo_trial_discard(tempo_trial_t *);
