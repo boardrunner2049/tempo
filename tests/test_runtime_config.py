@@ -172,7 +172,7 @@ def test_config_optimistic_replay_matches_reference():
         assert [optimistic.output(name) for name in ["A", "B", "C"]] == values
 
 
-@pytest.mark.parametrize("example", ["numerical", "hybrid", "periodic", "events", "optimistic"])
+@pytest.mark.parametrize("example", ["numerical", "hybrid", "periodic", "events", "optimistic", "nested"])
 def test_runnable_v2_examples(example):
     path = Path(__file__).resolve().parents[1] / "examples/runtime" / (example+".toml")
     with load_toml(path) as sim:
@@ -195,3 +195,70 @@ def test_v2_cli_trace_and_setup_error(tmp_path):
     assert result.returncode == 1
     assert "connections[0]" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+def wrap(child, execution, *, step=None, inputs=None, outputs=None, conservative=False):
+    region = {"name": "outer", "execution": execution}
+    if step: region["step"] = step
+    return {"runtime": dict(child["runtime"]), "regions": [region],
+            "coordination": {"mode": "conservative" if conservative or execution!="event" else "registered_events"},
+            "participants": [{"name": "group", "type": "composite", "composition": child,
+                              "inputs": inputs or {}, "outputs": outputs or {}}]}
+
+
+def test_config_nested_event_depth_and_reset():
+    raw = {"runtime": {"end_time": "8ms"}, "regions": [{"execution": "event"}],
+           "coordination": {"mode": "registered_events"},
+           "participants": [{"name": "leaf", "type": "counter"}],
+           "events": [{"to": "leaf.command", "time": "3ms", "value": 1}]*2}
+    with from_dict(raw) as flat:
+        flat.run()
+        expected = flat.committed_events
+    for level in range(10):
+        raw = wrap(raw, "event", outputs={"out": ("leaf" if level==0 else "group")+".out"})
+    raw["coordination"]["mode"] = "conservative"
+    with from_dict(raw) as nested:
+        assert "child director group" in nested.compile().describe()
+        nested.run()
+        assert nested.output("group") == 2
+        assert nested.committed_events == expected
+        nested.reset().run()
+        assert nested.committed_events == expected
+
+
+def test_config_nested_numerical_local_director():
+    child = numerical()
+    child["regions"][0]["step"] = "0.25s"
+    raw = wrap(child, "time_stepped", step="0.5s", outputs={"A": "A.out", "B": "B.out"})
+    raw["regions"][0]["coupling"] = "gauss_seidel"
+    with from_dict(raw) as sim:
+        sim.run()
+        assert (sim.output("group", "A"), sim.output("group", "B")) == (2.0625, 2.625)
+        sim.reset().run()
+        assert sim.output("group", "B") == 2.625
+
+
+def test_config_nested_hybrid_preserves_event_time():
+    child = {"runtime": {"end_time": "1s"}, "regions": [{"execution": "hybrid", "step": "0.1s"}],
+             "participants": [{"name": "x", "type": "integrator"}]}
+    raw = wrap(child, "hybrid", step="1s", inputs={"command": {"child": "x.command", "kind": "event"}}, outputs={"out": "x.out"})
+    raw["participants"].append({"name": "z", "type": "integrator"})
+    raw["events"] = [{"to": "group.command", "time": "0.3s", "value": 1},
+                     {"to": "z.command", "time": "0.4s", "value": 2}]
+    with from_dict(raw) as sim:
+        sim.run()
+        assert sim.output("group") == pytest.approx(.7)
+        assert sim.output("z") == pytest.approx(1.2)
+        assert sim.committed_events[0]["receive"] == [300000000, 0]
+        sim.reset().run()
+        assert sim.output("group") == pytest.approx(.7)
+
+
+def test_config_rejects_incompatible_composite():
+    child = numerical()
+    raw = wrap(child, "event", outputs={"out": "A.out"})
+    with from_dict(raw) as sim, pytest.raises(TempoError):
+        sim.compile()
+    raw = wrap(child, "time_stepped", step="0.5s", inputs={"bad": {"child": "A.in", "kind": "event"}})
+    with pytest.raises(ConfigError, match="boundary kind"):
+        from_dict(raw)

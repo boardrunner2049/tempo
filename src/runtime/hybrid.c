@@ -27,9 +27,7 @@ int tempo_runtime_enable_hybrid(tempo_runtime_t *r)
         const tempo_message_t *m=r->queue.items[i].record;
         if (m->receive.time>=r->cfg.end) continue;
         tempo_runtime_part_t *p=&r->parts[m->destination];
-        uint32_t director; tempo__select_event(r,&director);
-    if (director!=TEMPO_ID_ANY) return TEMPO_OK;
-    uint32_t writer=r->plan->input_writer[r->plan->parts[m->destination].input_base+m->destination_port];
+        uint32_t writer=r->plan->input_writer[r->plan->parts[m->destination].input_base+m->destination_port];
         if (!(p->caps.features&TEMPO_FEATURE_EVENT) ||
             (writer!=TEMPO_ID_ANY && r->plan->exchange[writer].kind==TEMPO_COMM_SAMPLED))
             return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"hybrid participant '%s': exact ingress requires EVENT and an explicit event port, not an implicit sample conversion",p->ctx.name);
@@ -40,7 +38,7 @@ int tempo_runtime_enable_hybrid(tempo_runtime_t *r)
     r->hybrid=true;
     return TEMPO_OK;
 }
-int tempo__hybrid_event_ready(tempo_runtime_t *r, const tempo_message_t *m)
+int tempo__hybrid_event_ready(tempo_runtime_t *r, const tempo_message_t *m, bool local)
 {
     for (uint32_t i=0;i<r->plan->n_parts;i++) {
         tempo_runtime_part_t *p=&r->parts[i];
@@ -48,6 +46,10 @@ int tempo__hybrid_event_ready(tempo_runtime_t *r, const tempo_message_t *m)
             return tempo__runtime_fail(r,TEMPO_ERR_TIME_REGRESSION,"hybrid participant '%s' overran exact boundary %llu",p->ctx.name,(unsigned long long)m->receive.time);
         if (p->clocks.reached.reached.time<m->receive.time || p->boundary_ready!=m->receive.time) return TEMPO_WAITING;
     }
+    /* A director exposes its leaf record unchanged. Its destination/port IDs
+     * belong to the child plan, not this enclosing runtime. The child validates
+     * its local input when the parent delegates the closed reaction. */
+    if (!local) return TEMPO_OK;
     uint32_t writer=r->plan->input_writer[r->plan->parts[m->destination].input_base+m->destination_port];
     if (writer!=TEMPO_ID_ANY && r->plan->exchange[writer].kind==TEMPO_COMM_SAMPLED)
         return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"hybrid exact event cannot overwrite sampled connection %u without an explicit conversion",writer);

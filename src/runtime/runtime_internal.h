@@ -106,7 +106,7 @@ void tempo__speculation_free(tempo_runtime_t *);
 void tempo__runtime_host_init(tempo_runtime_t *);
 tempo_message_t *tempo__message_copy(const tempo_message_t *);
 bool tempo__payload_equal(const tempo_payload_t *, const tempo_payload_t *);
-int tempo__hybrid_event_ready(tempo_runtime_t *, const tempo_message_t *);
+int tempo__hybrid_event_ready(tempo_runtime_t *, const tempo_message_t *, bool local);
 int tempo__sample_view_hold(tempo_runtime_t *, const tempo_sample_view_t *, uint32_t, tempo_time_t, tempo_time_t);
 int tempo__runtime_enqueue_activation(tempo_runtime_t *, uint32_t, tempo_time_t);
 int tempo__periodic_before(tempo_runtime_t *, const tempo_message_t *);

@@ -45,7 +45,12 @@ class RuntimeSimulation:
     no CFFI/Python callbacks are installed. A failed native run is terminal until
     reset, and unsupported modes are errors rather than policy substitutions.
     """
-    def __init__(self, configuration, source="<dict>"):
+    def __init__(self, configuration, source="<dict>", _depth=0):
+        if _depth >= 64: raise ConfigError("director depth exceeds 64", source)
+        self._depth = _depth
+        self._children = {}
+        self._borrowed = False
+        self._ports = []
         self.configuration = copy.deepcopy(configuration)
         self.source = source
         self._spec = self._plan = self._runtime = ffi.NULL
@@ -116,10 +121,33 @@ class RuntimeSimulation:
         self.models = []
         for i, entry in enumerate(participants):
             location = f"participants[{i}]"
-            _reject_unknown(entry, {"name", "type", "initial", "gain", "bias", "emit_events", "period", "phase"}, location)
+            _reject_unknown(entry, {"name", "type", "initial", "gain", "bias", "emit_events", "period", "phase", "composition", "inputs", "outputs", "max_progress_calls"}, location)
             name = entry.get("name")
             if not isinstance(name, str) or not name or "." in name or name in self.ids:
                 raise ConfigError("name must be unique, nonempty and contain no dot", location)
+            if entry.get("type") == "composite":
+                _reject_unknown(entry, {"name", "type", "composition", "inputs", "outputs", "max_progress_calls"}, location)
+                if "composition" not in entry: raise ConfigError("composition is required", location)
+                child = RuntimeSimulation(entry["composition"], location+".composition", self._depth+1)
+                if (child.start, child.end) != (self.start, self.end):
+                    raise ConfigError("child time interval must match parent", location)
+                inputs, outputs = entry.get("inputs", {}), entry.get("outputs", {})
+                for port, mapping in inputs.items():
+                    _reject_unknown(mapping, {"child", "kind"}, location+".inputs."+port)
+                    if mapping.get("kind") not in {"event", "sampled"} or not isinstance(mapping.get("child"), str):
+                        raise ConfigError("input mapping needs child endpoint and event/sampled kind", location+".inputs."+port)
+                    if child._input_kind(mapping["child"], location) != mapping["kind"]:
+                        raise ConfigError("boundary kind differs from child port", location+".inputs."+port)
+                for port, target in outputs.items():
+                    if not isinstance(target, str): raise ConfigError("output mapping needs child endpoint", location+".outputs."+port)
+                for port in [*inputs, *outputs]:
+                    if not port or "." in port: raise ConfigError("boundary port name must be nonempty without dots", location)
+                self.ids[name] = i
+                self.models.append(None)
+                self._children[name] = child
+                self._ports.append((list(inputs), list(outputs)))
+                continue
+            _reject_unknown(entry, {"name", "type", "initial", "gain", "bias", "emit_events", "period", "phase"}, location)
             kinds = {"integrator": 1, "algebraic": 2, "counter": 3}
             if entry.get("type") not in kinds:
                 raise ConfigError("native reference type must be integrator, algebraic or counter", location)
@@ -134,9 +162,53 @@ class RuntimeSimulation:
                 raise ConfigError("period/phase requires periodic execution", location)
             self.ids[name] = i
             self.models.append(config)
+            self._ports.append((["in", "command"], ["out"]))
         trace = raw.get("trace", {})
         _reject_unknown(trace, {"enabled", "capacity"}, "trace")
         self._trace_request = int(trace.get("capacity", 4096)) if trace.get("enabled", False) else 0
+
+    def _input_kind(self, endpoint, location):
+        try:
+            name, port = endpoint.split(".")
+            pid = self.ids[name]
+            if port not in self._ports[pid][0]: raise KeyError(port)
+            if name in self._children:
+                return self.configuration["participants"][pid]["inputs"][port]["kind"]
+            return "event" if port == "command" else "sampled"
+        except (ValueError, KeyError, AttributeError):
+            raise ConfigError("unknown input endpoint "+repr(endpoint), location) from None
+
+    def _bind_composite(self, name, pid):
+        child = self._children[name]
+        child.compile()
+        entry = self.configuration["participants"][pid]
+        maps = []
+        for direction, key in enumerate(("inputs", "outputs")):
+            records = []
+            for parent_port, target in enumerate(entry.get(key, {}).values()):
+                endpoint = target["child"] if direction == 0 else target
+                port = ffi.new("tempo_port_desc_t *")
+                check(lib.tempo_plan_find_port(child._plan, endpoint.encode(), direction, port), "composite "+name+" "+endpoint)
+                records.append(dict(parent_port=parent_port, child_participant=port.participant_id, child_port=port.local_index))
+            maps.append(ffi.new("tempo_boundary_map_t[]", records) if records else ffi.NULL)
+        config = _v2("tempo_composite_config_t", inputs=maps[0], outputs=maps[1],
+                     n_inputs=len(entry.get("inputs", {})), n_outputs=len(entry.get("outputs", {})),
+                     max_progress_calls=int(entry.get("max_progress_calls", 10000)))
+        kinds = [1 if mapping["kind"]=="event" else 2 for mapping in entry.get("inputs", {}).values()]
+        execution = child.region["execution"]
+        if execution == "event":
+            if any(kind!=1 for kind in kinds): raise ConfigError("event composite requires exact boundary ports", name)
+            rc = lib.tempo_event_composite_bind(self._runtime, pid, child._runtime, config)
+        elif execution == "hybrid":
+            array = ffi.new("tempo_communication_kind_t[]", kinds) if kinds else ffi.NULL
+            rc = lib.tempo_hybrid_composite_bind_mixed(self._runtime, pid, child._runtime, config, array)
+        elif execution == "time_stepped":
+            if any(kind!=2 for kind in kinds): raise ConfigError("numerical composite requires sampled boundary ports", name)
+            rc = lib.tempo_composite_bind(self._runtime, pid, child._runtime, config)
+        else:
+            raise ConfigError("periodic composite boundary is not implemented", name)
+        self._native(rc, "bind composite "+name)
+        child._borrowed = True
 
     def _native(self, result, operation):
         if result < 0:
@@ -221,8 +293,9 @@ class RuntimeSimulation:
             for name in self.ids:
                 pid = ffi.new("uint32_t *")
                 check(lib.tempo_spec_add_participant(self._spec, name.encode(), b"reference", pid), "participant "+name)
-                for port, direction in (("in", 0), ("command", 0), ("out", 1)):
-                    check(lib.tempo_spec_add_port(self._spec, pid[0], port.encode(), direction, lib.TEMPO_TYPE_FLOAT64, 0, ffi.NULL), "port "+name+"."+port)
+                for direction, ports in enumerate(self._ports[pid[0]]):
+                    for port in ports:
+                        check(lib.tempo_spec_add_port(self._spec, pid[0], port.encode(), direction, lib.TEMPO_TYPE_FLOAT64, 0, ffi.NULL), "port "+name+"."+port)
             for i, entry in enumerate(self.configuration.get("connections", [])):
                 location = f"connections[{i}]"
                 _reject_unknown(entry, {"from", "to", "kind", "delay", "sampling"}, location)
@@ -231,7 +304,7 @@ class RuntimeSimulation:
                 kind = entry["kind"]
                 if kind not in {"event", "sampled"} or entry.get("sampling") != ("constant" if kind=="sampled" else None):
                     raise ConfigError("event forbids sampling; sampled requires sampling='constant'", location)
-                if entry["to"].rsplit(".", 1)[-1] != ("command" if kind=="event" else "in"):
+                if self._input_kind(entry["to"], location) != kind:
                     raise ConfigError("reference event input is command; sampled input is in", location)
                 config = _v2("tempo_connection_config_t", kind=1 if kind=="event" else 2, sampling=int(kind=="sampled"), delay=_time(entry["delay"], location+".delay"))
                 check(lib.tempo_spec_connect(self._spec, entry["from"].encode(), entry["to"].encode(), config, ffi.NULL), location)
@@ -245,6 +318,9 @@ class RuntimeSimulation:
             self._runtime = lib.tempo_runtime_new(self._plan, config)
             if not self._runtime: raise TempoError("invalid runtime limits or allocation failure")
             for i, model in enumerate(self.models):
+                if model is None:
+                    self._bind_composite(self.configuration["participants"][i]["name"], i)
+                    continue
                 pointer = ffi.new("tempo_reference_t **")
                 check(lib.tempo_reference_new(model, pointer), "reference participant "+str(i))
                 rc = lib.tempo_runtime_bind(self._runtime, i, lib.tempo_reference_adapter(pointer[0]), pointer[0])
@@ -254,7 +330,7 @@ class RuntimeSimulation:
                 location = f"events[{i}]"
                 _reject_unknown(entry, {"to", "time", "microstep", "value"}, location)
                 if not {"to", "time", "value"} <= entry.keys(): raise ConfigError("to, time and value required", location)
-                if entry["to"].rsplit(".", 1)[-1] != "command":
+                if self._input_kind(entry["to"], location) != "event":
                     raise ConfigError("reference exact input is command", location)
                 port = ffi.new("tempo_port_desc_t *")
                 check(lib.tempo_plan_find_port(self._plan, entry["to"].encode(), 0, port), location)
@@ -282,6 +358,8 @@ class RuntimeSimulation:
         for name, pid in self.ids.items():
             caps = ffi.new("tempo_capabilities_v2_t *")
             self._native(lib.tempo_runtime_capabilities(self._runtime, pid, caps), "capabilities")
+            if name in self._children:
+                result.append("child director "+name+":\n"+"\n".join("  "+line for line in self._children[name].describe().splitlines()))
             result.append(f"participant {name}: {self.configuration['participants'][pid]['type']}; capabilities={'|'.join(f.name for f in Feature if caps.features & int(f))} (0x{caps.features:x}); resolution={caps.resolution} ns")
         for entry in self.configuration.get("connections", []):
             result.append(f"{entry['from']} -> {entry['to']}: {entry['kind']}, delay={_time(entry['delay'], 'connection')} ns, sampling={entry.get('sampling', 'none')}, conversion=none")
@@ -295,10 +373,10 @@ class RuntimeSimulation:
         self._finished = result == 2
         return self
 
-    def output(self, name):
+    def output(self, name, port="out"):
         self.compile()
         value = ffi.new("tempo_payload_t *")
-        self._native(lib.tempo_runtime_value(self._runtime, self.ids[name], 1, 0, value), "output "+name)
+        self._native(lib.tempo_runtime_value(self._runtime, self.ids[name], 1, self._ports[self.ids[name]][1].index(port), value), "output "+name)
         return value.scalar.f64
 
     @property
@@ -338,7 +416,7 @@ class RuntimeSimulation:
         result = []
         for i in range(lib.tempo_runtime_committed_count(self._runtime)):
             r = lib.tempo_runtime_committed_event(self._runtime, i)
-            result.append(dict(source=int(r.source), destination=int(r.destination),
+            result.append(dict(source=int(r.order.source), destination=int(r.order.destination),
                 production=[int(r.production.time), int(r.production.microstep)],
                 receive=[int(r.receive.time), int(r.receive.microstep)],
                 order=[int(r.order.source), int(r.order.destination), int(r.order.emission), int(r.order.port)],
@@ -352,7 +430,10 @@ class RuntimeSimulation:
         return self
 
     def close(self):
-        lib.tempo_runtime_free(self._runtime)
+        if not self._borrowed: lib.tempo_runtime_free(self._runtime)
+        for child in self._children.values():
+            child.close()
+        self._borrowed = False
         lib.tempo_plan_free(self._plan)
         lib.tempo_spec_free(self._spec)
         self._runtime = self._plan = self._spec = ffi.NULL

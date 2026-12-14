@@ -1,0 +1,32 @@
+[runtime]
+end_time = "1s"
+[[regions]]
+name = "vehicle"
+execution = "hybrid"
+step = "1s"
+[[participants]]
+name = "plant"
+type = "composite"
+inputs = { command = { child = "x.command", kind = "event" } }
+outputs = { out = "x.out" }
+max_progress_calls = 10000
+[participants.composition.runtime]
+end_time = "1s"
+[[participants.composition.regions]]
+name = "local_plant"
+execution = "hybrid"
+step = "0.1s"
+[[participants.composition.participants]]
+name = "x"
+type = "integrator"
+[[participants]]
+name = "z"
+type = "integrator"
+[[events]]
+to = "plant.command"
+time = "0.3s"
+value = 1
+[[events]]
+to = "z.command"
+time = "0.4s"
+value = 2

@@ -1197,3 +1197,38 @@ with the address/undefined-instrumented library (Python host leak detection was
 disabled; address/undefined checks remained enabled). CFFI generated declaration
 and full-field ABI checks passed. `--explain` and optimistic `--stats` were run
 through the public CLI. No performance claim is made from these correctness runs.
+
+
+### M8 increment: recursive director configuration and hybrid port ownership
+
+Composite declarations now compile nested local directors through the public
+sampled/event/hybrid bind APIs, retaining child plan/configuration lifetimes after
+runtime ownership transfers. Explicit boundary maps/kinds preserve tags and
+identity; no flattening occurs. Ten-level registered-event nesting matches flat
+committed records and reset; a child Jacobi director with 0.25 s steps runs inside
+a Gauss–Seidel parent using 0.5 s grants. The nested hybrid example preserves its
+0.3 s input and final x=0.7 while an independent root event produces z=1.2.
+
+The unequal-port hybrid case exposed a native heap-buffer overread: readiness
+looked up a child leaf's destination port in the enclosing plan. It now checks
+parent boundary readiness without interpreting descendant-local IDs, then lets
+the child validate its local input on delegated dispatch. Also removed a misplaced
+descendant-selection early return from local queue validation that could skip
+enabling hybrid mode when earlier child work coexisted with queued parent work.
+The new test exercises both conditions. The first incompatible-composite test
+incorrectly expected an independent numerical child under conservative grants to
+be rejected; changed it to the actual unsupported registered-event parent. No
+valid combination was disabled to satisfy that test.
+
+Process deployment and real-adapter configuration, final acceptance audit/support
+matrix and performance delivery remain active. Periodic/optimistic composite
+boundaries remain explicitly rejected where the native profile cannot support them.
+
+Validation: the 27 configuration tests then present passed against the
+address/undefined-instrumented library; after adding the runnable nested TOML
+case, all 28 configuration tests passed normally. Existing hybrid/composition
+native tests passed 5/5. Full Meson suite passed 54/54, including the expanded
+Python suite. The original failing unequal-port case produced an ASan heap-buffer
+overread at hybrid.c:51 before the ownership fix; it now passes with the same
+mapped ports and timestamps. CFFI/ABI and external installed-policy tests remain
+in the full suite.

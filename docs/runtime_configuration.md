@@ -31,7 +31,8 @@ policies. The exact B/C/D assignment cascade remains in `test_timewarp.c`.
 
 ## Settings and supported combinations
 
-One root `[[regions]]` is currently accepted by this configuration profile.
+One root `[[regions]]` is accepted per director. Composite participants recursively
+contain their own composition and local root region; the graph is not flattened.
 `execution` is `event`, `time_stepped`, `hybrid` or `periodic`. Numerical regions
 select `coupling = "jacobi" | "gauss_seidel"`, `iteration = "none" | "fixed_point"`,
 and `step_control = "fixed" | "step_doubling"` independently. `order` must be an
@@ -50,11 +51,9 @@ are `window` and `stall_limit`. Optimistic settings include `max_records`,
 and deterministic transport delay/duplicate options shown in the example.
 Delay `turns` counts host dispatch operations, never simulated time.
 
-`[deployment].transport` is explicitly `in_process`. Native conservative workers,
-broker hierarchies and composites have separate public APIs/tests; their TOML
-configuration is not yet connected by this profile. Multiple regions, process
-transport and real adapter declarations are rejected here rather than flattened
-or replaced. Distributed Time Warp remains unsupported. This is an incremental
+`[deployment].transport` is explicitly `in_process`. Native conservative workers and broker hierarchies have separate public APIs/tests;
+their TOML deployment configuration is not yet connected by this profile. Multiple root regions in one director, process transport and real adapter
+declarations are rejected here rather than flattened or replaced. Distributed Time Warp remains unsupported. This is an incremental
 configuration surface, not a claim that M8 parity is complete.
 
 `[runtime]` defines `start_time`, required `end_time`, `time_unit="ns"`, work,
@@ -115,3 +114,35 @@ count. It is not the legacy binary trace format. `--dump-trace` prints diagnosti
 records. Trial/instance fields identify provisional work; dropped diagnostics
 never drop simulation messages. Trace-on/off and reset/repeat equivalence are
 checked by the normal Python suite.
+
+
+## Nested directors
+
+`examples/runtime/nested.toml` configures a hybrid parent with a local hybrid
+plant director using 0.1 s steps, plus an independent integrator. A parent input
+at 0.3 s maps to the plant's child input unchanged; results at 1 s are plant=0.7,
+z=1.2. Native runtime delegation and scope restoration execute the hierarchy.
+
+A `type="composite"` participant declares `composition` (a nested configuration),
+`inputs` (parent name to `{child="participant.port", kind="event"|"sampled"}`),
+and `outputs` (parent name to `"participant.port"`). Boundary ports are Float64
+in this initial surface. Every declared boundary maps explicitly. Child start/end
+must match its parent; steps, coupling and local policy remain independently
+configured. Depth is limited to 64 directors, matching native resource limits.
+`max_progress_calls` bounds a child's work while satisfying one enclosing grant.
+
+Registered-event child directors use the event-composite profile; numerical
+children use sampled composition; hybrid children use the declared mixed
+boundary profile. Native validation rejects incompatible boundaries, missing
+restoration and speculative child commitment. Periodic child composition remains
+unsupported by the current native boundary profile. An event child must select
+`coordination.mode="registered_events"`; a forwarding broker is not a director.
+Native input-kind checks apply at every mapped boundary. Unconnected sampled
+hybrid boundary inputs still require explicit held-input binding through the
+native API; this surface does not invent initial signal history.
+
+Children transfer runtime ownership to the native composite only on successful
+binding. Python retains their immutable plans and policy configuration through
+parent destruction, then releases plans recursively. Reset delegates through the
+native tree. Ten-level event equivalence/reset and unequal input port index
+mapping are tested, including child port 1 mapped to parent port 0.

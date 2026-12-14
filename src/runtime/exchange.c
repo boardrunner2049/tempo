@@ -405,7 +405,7 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
         return r->execution_limit < r->cfg.end ? TEMPO_WAITING : TEMPO_COMPLETE;
     if (director!=TEMPO_ID_ANY) {
         if (r->coordinated && (rc=tempo__runtime_event_ready(r,peek))!=TEMPO_OK) return rc;
-        if (r->hybrid && (rc=tempo__hybrid_event_ready(r,peek))!=TEMPO_OK) return rc;
+        if (r->hybrid && (rc=tempo__hybrid_event_ready(r,peek,false))!=TEMPO_OK) return rc;
         if (peek->receive.microstep>r->cfg.max_microsteps)
             return tempo__runtime_fail(r,TEMPO_ERR_NON_CONVERGENT,"event director '%s' cycle at %llu:%u exceeds parent microstep limit %u",
                 r->parts[director].ctx.name,(unsigned long long)peek->receive.time,peek->receive.microstep,r->cfg.max_microsteps);
@@ -417,7 +417,7 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
         int ready = tempo__runtime_event_ready(r, peek);
         if (ready != TEMPO_OK) return ready;
     }
-    if (r->hybrid && (rc = tempo__hybrid_event_ready(r, peek)) != TEMPO_OK) return rc;
+    if (r->hybrid && (rc = tempo__hybrid_event_ready(r, peek,true)) != TEMPO_OK) return rc;
     if ((rc = tempo__periodic_before(r, peek)) < 0)
         return tempo__runtime_fail(r, rc, "periodic sample/activation preparation failed");
     tempo__dq_pop(&r->queue, &d);
