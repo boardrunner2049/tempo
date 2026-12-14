@@ -127,3 +127,9 @@ The runtime owns lazy activation registration and copied/frozen sampled views;
 the native adapter owns its atomic activation and optional exact-event reaction.
 The [periodic profile](periodic.md) specifies sampling before an instant's
 reactions and separate event handling between ticks.
+
+The sampled [composite adapter](composition.md) owns a child runtime with its
+own local director. It delegates execution through public ceilings, sample
+binding and state-scope services. Registry ownership forms a separate tree;
+child plans are retained rather than flattened into the parent. Exact boundary
+mapping and broker topology remain separate work.

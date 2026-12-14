@@ -9,7 +9,7 @@ import re
 import sys
 
 root = Path(__file__).resolve().parents[1]
-headers = ["exchange", "coordination", "adapter", "policy", "runtime", "state", "numerical", "periodic", "hybrid"]
+headers = ["exchange", "coordination", "adapter", "policy", "runtime", "state", "numerical", "periodic", "hybrid", "composition"]
 parts = []
 for header in headers:
     source = (root / "include" / "tempo" / f"{header}.h").read_text()

@@ -1,0 +1,39 @@
+#ifndef TEMPO_COMPOSITION_H
+#define TEMPO_COMPOSITION_H
+#include "tempo/state.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+/* Parent-local port -> child participant/local port. Maps are copied. */
+typedef struct tempo_boundary_map {
+    uint32_t parent_port, child_participant, child_port;
+} tempo_boundary_map_t;
+typedef struct tempo_composite_config {
+    uint32_t abi_version, struct_size;
+    const tempo_boundary_map_t *inputs, *outputs;
+    uint32_t n_inputs, n_outputs;
+    uint32_t max_progress_calls, _reserved;
+} tempo_composite_config_t;
+/* Bind a sampled numerical composite, owning an already started child runtime
+ * on success only. Both runtime plans remain caller-owned and must outlive all
+ * runtimes. Child is initially at start and unattached; parent is not started.
+ * Every parent port must map; outputs map once, inputs may fan out to unique
+ * unconnected child inputs. Types/capacities and common time base are checked.
+ * The child director actually executes; no graph flattening or direct leaf
+ * calls. Maximum configured director depth is 64. The finite call budget
+ * diagnoses a child that cannot reach a grant. Exact boundary event mapping
+ * is not supplied by this profile; it must not be used as an event adapter.
+ * Child runtime access after transfer is borrowed inspection only. */
+TEMPO_API int tempo_composite_bind(tempo_runtime_t *parent,uint32_t participant,
+                                  tempo_runtime_t *child,const tempo_composite_config_t *);
+/* Bind an unconnected sampled input at an idle boundary. Payload is copied.
+ * Explicit provenance describes the constant estimate's source and interval;
+ * its sample tag may be an endpoint estimate. Never use for exact events.
+ * Rejects compiled writers, wrong types/limits and nonconstant approximations. */
+TEMPO_API int tempo_runtime_bind_sample(tempo_runtime_t *,uint32_t participant,
+                                       uint32_t input,const tempo_payload_t *,
+                                       const tempo_sample_provenance_t *);
+#ifdef __cplusplus
+}
+#endif
+#endif

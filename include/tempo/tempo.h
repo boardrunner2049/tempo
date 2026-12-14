@@ -8,6 +8,7 @@
 #include "tempo/numerical.h"
 #include "tempo/periodic.h"
 #include "tempo/hybrid.h"
+#include "tempo/composition.h"
 #include "tempo/base.h"
 #include "tempo/event.h"
 #include "tempo/federation.h"

@@ -326,3 +326,41 @@ depth and rejection cases also passed in normal and sanitizer builds. Generated
 CFFI and whitespace checks pass. Composite ownership/port mapping, live parent
 input preservation and flat/nested execution evidence still remain in M4; this
 increment does not claim that milestone complete or change M5–M8 scope.
+
+## M4 sampled composite increment
+
+Building on committed runtime scopes (`60322f3`), this increment adds actual
+owned child runtimes and directors through `tempo_composite_bind`. Boundary
+maps are indexed and validated; runtime execution uses public advance ceilings,
+sampled input binding, value inspection and scope services. Parent and child
+plans remain distinct. Restoration recurses through director/model state and
+locally accepted steps. Capabilities are intersected with actual child/director
+support, and ownership transfers only after successful binding.
+
+Numerical evidence now includes flat/nested endpoint equivalence, different
+parent/child exchange policies, iterative Jacobi/GS across several director
+levels, preserved sample provenance, reset and one destruction per leaf. A
+64-level tree executes; a 65th level, double adoption and ambiguous maps are
+rejected. A child lacking restoration prevents a false composite capability.
+A bounded-child-execution failure restores the leaf's starting state. The native
+composition example switches the two-model child's director while keeping the
+parent and leaf implementations unchanged, returning the expected `(2,2.5)` or
+`(2,3)` at `0.5 s`.
+
+The complete 26-test run passed before registering two additional composition
+examples; both examples and expanded composition tests passed separately. Six
+focused suites passed with address/undefined-behavior sanitizers. The final
+expanded composition/example sanitizer result is recorded below. Public headers,
+installed lists, generated CFFI and layout tests were updated together.
+
+M4 is still incomplete: this binding profile explicitly rejects exact boundary
+mapping and hybrid/event/conservative child modes. Event identity-preserving
+routing, early external interactions, valid derived output bounds, live parent
+input retention and flat/nested committed event equivalence are still required.
+M5–M8 and final control-plane/measurement delivery remain unchanged in scope.
+
+Final focused verification: the expanded composition test and both native
+composition examples pass in the address/undefined-behavior build as well as
+the normal build. Initial-child validation also rejects already accepted work
+and required periodic/fixed-step contracts that the sampled wrapper cannot
+represent. Generated-declaration and whitespace checks pass.

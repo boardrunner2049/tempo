@@ -1,5 +1,6 @@
 #include "runtime_internal.h"
 #include <math.h>
+#include "tempo/composition.h"
 
 struct tempo_sample_view {
     tempo_runtime_t *owner;
@@ -418,4 +419,32 @@ bool tempo_effect_view_equal(const tempo_effect_view_t *a, const tempo_effect_vi
             x->cause!=y->cause || ((x->flags^y->flags)&~TEMPO_MESSAGE_PROVISIONAL) || !tempo__payload_equal(&x->value,&y->value)) return false;
     }
     return true;
+}
+
+int tempo_runtime_bind_sample(tempo_runtime_t *r,uint32_t id,uint32_t input,
+                              const tempo_payload_t *v,const tempo_sample_provenance_t *provenance)
+{
+    if (!r || !v || !provenance || id>=r->plan->n_parts) return TEMPO_ERR_INVALID_ARG;
+    if (r->failure) return r->failure;
+    if (!r->started || r->in_callback || r->trial) return TEMPO_ERR_STATE;
+    tempo_runtime_part_t *p=&r->parts[id];
+    if (input>=p->ctx.n_inputs) return TEMPO_ERR_INVALID_ARG;
+    const tempo_port_desc_t *d=&p->ctx.input_desc[input];
+    if (!(p->caps.features&TEMPO_FEATURE_CONSTANT_INPUT) || !provenance->valid ||
+        provenance->rule!=TEMPO_SAMPLE_CONSTANT) return TEMPO_ERR_UNSUPPORTED;
+    if (r->plan->input_writer[d->global_index]!=TEMPO_ID_ANY)
+        return tempo__runtime_fail(r,TEMPO_ERR_CONFIG,"boundary input '%s.%s' already has a compiled writer",p->ctx.name,d->name);
+    if (provenance->interval_start!=p->clocks.reached.reached.time ||
+        provenance->interval_end<provenance->interval_start || provenance->interval_end>r->execution_limit ||
+        provenance->sample.time==TEMPO_TIME_NEVER) return TEMPO_ERR_INVALID_ARG;
+    if (v->type!=d->type) return TEMPO_ERR_TYPE_MISMATCH;
+    if (v->type==TEMPO_TYPE_BYTES) {
+        if (v->size>d->max_bytes || v->size>r->cfg.max_payload || (v->size && !v->bytes)) return TEMPO_ERR_OVERFLOW;
+    } else if (v->size || v->bytes || (v->type==TEMPO_TYPE_FLOAT64 && !isfinite(v->scalar.f64)) ||
+        (v->type==TEMPO_TYPE_FLOAT32 && !isfinite(v->scalar.f32))) return TEMPO_ERR_PARTICIPANT;
+    tempo_slot_t *slot=&p->inputs[input];
+    if (slot->generation==UINT64_MAX) return TEMPO_ERR_OVERFLOW;
+    slot->generation++; slot->len=v->size; memcpy(&slot->scalar,&v->scalar,sizeof(slot->scalar));
+    if (v->size) memcpy(slot->bytes,v->bytes,v->size);
+    p->provenance[input]=*provenance; return TEMPO_OK;
 }

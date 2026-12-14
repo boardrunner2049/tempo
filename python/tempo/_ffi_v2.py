@@ -379,6 +379,23 @@ int tempo_runtime_enable_hybrid(tempo_runtime_t *);
 int tempo_runtime_probe_boundary(tempo_runtime_t *, uint32_t participant);
 const tempo_policy_t *tempo_hybrid_policy(void);
 
+typedef struct tempo_boundary_map {
+    uint32_t parent_port, child_participant, child_port;
+} tempo_boundary_map_t;
+typedef struct tempo_composite_config {
+    uint32_t abi_version, struct_size;
+    const tempo_boundary_map_t *inputs, *outputs;
+    uint32_t n_inputs, n_outputs;
+    uint32_t max_progress_calls, _reserved;
+} tempo_composite_config_t;
+
+int tempo_composite_bind(tempo_runtime_t *parent,uint32_t participant,
+                                  tempo_runtime_t *child,const tempo_composite_config_t *);
+
+int tempo_runtime_bind_sample(tempo_runtime_t *,uint32_t participant,
+                                       uint32_t input,const tempo_payload_t *,
+                                       const tempo_sample_provenance_t *);
+
 
 int tempo_spec_connect(tempo_federation_spec_t *, const char *, const char *,
                        const tempo_connection_config_t *, uint32_t *);
