@@ -162,4 +162,5 @@ owned emitted effects, restore an LP suffix and publish records below a proven
 frontier. Receipt/cancellation knowledge belongs outside snapshots. The native
 [Time Warp policy](timewarp.md) now uses this service for automatic local LP
 dispatch, queued cancellation, held-message GVT and commitment. Distributed
-optimism and provisional model-assertion results remain unsupported.
+optimism remains unsupported. [Model results](results.md) now distinguish
+provisional assertions/FINISHED from immediate callback failures.

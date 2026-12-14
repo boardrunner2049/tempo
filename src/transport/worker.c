@@ -36,6 +36,9 @@ static int fail(tempo_worker_t *w,int code,const char *message)
     }
     return w->failure;
 }
+static int unsupported_result(const tempo_adapter_context_t *ctx,tempo_model_result_kind_t kind,int32_t code,const char *message,uint32_t size)
+{ return fail(ctx->host,TEMPO_ERR_UNSUPPORTED,"worker profile does not support MODEL_RESULTS"); }
+
 static int payload(tempo_worker_t *w,const tempo_port_desc_t *d,const tempo_payload_t *v)
 {
     if (!v || v->type!=d->type) return fail(w,TEMPO_ERR_TYPE_MISMATCH,"port payload type mismatch");
@@ -81,6 +84,7 @@ static int schedule(const tempo_adapter_context_t *ctx,uint32_t port,const tempo
 static int caps_valid(tempo_worker_t *w,const tempo_capabilities_v2_t *c)
 {
     uint64_t f=c->features;
+    if(f&TEMPO_FEATURE_MODEL_RESULTS) return fail(w,TEMPO_ERR_UNSUPPORTED,"worker profile does not implement MODEL_RESULTS transport");
     if (c->abi_version!=TEMPO_ABI_V2 || c->struct_size!=sizeof(*c) ||
         f&~((UINT64_C(1)<<17)-1) || (f&TEMPO_FEATURE_EVENT_DIRECTOR))
         return fail(w,TEMPO_ERR_UNSUPPORTED,"worker supports leaf adapters with known capability ABI only");
@@ -102,7 +106,7 @@ tempo_worker_t *tempo_worker_new(const tempo_plan_t *plan,const tempo_worker_con
         cfg->participant>=tempo_plan_n_participants(plan) || cfg->start>=tempo_plan_end_time(plan) ||
         !cfg->max_effects || cfg->max_effects>1048576 || !cfg->max_payload || !cfg->max_effect_bytes || cfg->_reserved) return NULL;
     tempo_worker_t *w=calloc(1,sizeof(*w)); if (!w) return NULL;
-    w->host=(tempo_adapter_host_t){.emit=emit,.schedule=schedule}; w->plan=plan; w->cfg=*cfg; w->adapter=*a; w->self=self;
+    w->host=(tempo_adapter_host_t){.emit=emit,.schedule=schedule,.result=unsupported_result}; w->plan=plan; w->cfg=*cfg; w->adapter=*a; w->self=self;
     w->ctx=(tempo_adapter_context_t){TEMPO_V2_INIT(tempo_adapter_context_t),.participant_id=cfg->participant,
         .name=tempo_plan_participant_name(plan,cfg->participant),.n_inputs=tempo_plan_n_inputs(plan,cfg->participant),
         .n_outputs=tempo_plan_n_outputs(plan,cfg->participant),.host=w,.start={cfg->start,0}};

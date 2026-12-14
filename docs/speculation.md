@@ -66,9 +66,9 @@ its saved local clock precedes GVT. Rollback validates the target event against
 the frontier, then uses that base state while preserving committed progress.
 This is why deleting all snapshots whose *saved clock* precedes GVT would be
 incorrect. Retained history limits fail explicitly; they never force GVT forward
-or discard replay state. The current callback API treats callback failures as
-terminal; a future optimistic model-assertion result must be distinguished from
-infrastructure errors before claiming provisional assertion support.
+or discard replay state. Negative callback returns remain terminal infrastructure/contract failures.
+The explicit [model result service](results.md) retains assertions and FINISHED
+reports with execution tokens until rollback or commitment.
 
 Run:
 

@@ -1031,3 +1031,42 @@ passed all five targeted policy/service/example tests in both normal and
 address/undefined sanitizer builds. All seven Python runtime-layout checks passed
 after regenerating CFFI. `git diff --check` passed. Test timings are not final
 performance measurements.
+
+### M6 increment: provisional model outcomes
+
+Inspected clean `c349989`. Added explicit `MODEL_RESULTS`, native reporting and
+owned result records. Model assertions are no longer forced to masquerade as
+infrastructure callback errors. The event policy commits reports at its safe
+reaction boundary; Time Warp stores them with the event checkpoint, suspends
+that LP and discards reports on rollback. A committed assertion terminates the
+semantic prefix at its full event key, without exposing later speculative work.
+FINISHED closes an LP only at commitment; earlier input/cancellation can undo its
+provisional terminal state. Relevant post-finish input is diagnosed, not dropped.
+
+`results` tests use the same native adapter under event and Time Warp policies.
+They demonstrate false-assertion recovery, provisional FINISHED replay, a genuine
+assertion under both policies, exclusion of future committed output, fatal IO
+failure despite an earlier report, ignored report errors, duplicate/oversize
+reports, emission after reporting, copied text lifetime, reset, trace parity and
+unsupported-policy rejection. Negative callback returns remain immediate errors.
+
+The additive API is installed in `tempo/results.h` with reporting in adapter.h;
+context/adapter layouts are unchanged. New capability bit, record, report kinds
+and diagnostic observation kinds are mirrored in CFFI/Python and layout/enum
+checks. Worker transport explicitly rejects MODEL_RESULTS instead of sending
+unversioned result bytes or silently dropping reports. Other director/result
+combinations remain rejected. A first compile exposed a missing public include
+in the event policy; it was corrected before final validation.
+
+M6 timer/frontier acceptance review, M7 real FMI/FastDyn evidence, M8 complete
+configuration/external policy/measurement delivery, and all original assignment
+requirements remain active. See `docs/results.md` for the exact report, terminal
+input, publication, ownership and failure contracts.
+
+Validation: the full normal suite passed 49/49, followed by seven focused
+address/undefined sanitizer tests. The final copied-text, size-overflow and
+unsupported-policy checks passed in both builds. After adding explicit rejection
+of speculative/model-result composite children, all four affected tests
+(`results`, `timewarp`, `event_composition`, `composition`) passed in both builds.
+This rejects the unsupported commitment boundary during binding, before child
+execution. CFFI generation and whitespace checks passed.

@@ -141,8 +141,9 @@ lead pauses, bounded memory/receipt errors, half-open termination, tracing parit
 and reset/repeat. They compare committed semantic records with the ordinary event
 reference. `speculation` separately tests the execution/state service.
 
-M6 is not yet declared complete: provisional model-assertion results still need a
-contract distinct from fatal callback errors, and further acceptance review is
-required for canceled autonomous timers and all frontier violation paths.
+Provisional assertions and FINISHED reports now use the explicit
+[model result contract](results.md), distinct from fatal callback errors. M6 is
+not yet declared complete: acceptance review is still required for canceled
+autonomous timers and all frontier violation paths.
 Distributed optimism remains explicitly unsupported. M7 real adapters and M8
 configuration, external-policy demonstration and measurements remain required.

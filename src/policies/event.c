@@ -1,5 +1,6 @@
 /* Reference policy deliberately includes installed public headers only. */
 #include "tempo/runtime.h"
+#include "tempo/results.h"
 #include <stdlib.h>
 
 typedef struct { tempo_runtime_t *runtime; } event_policy_state;
@@ -13,7 +14,7 @@ static int describe(const void *configuration, tempo_policy_requirements_t *out)
 }
 static int validate(tempo_runtime_t *r, const void *configuration)
 {
-    (void)r; (void)configuration; return TEMPO_OK;
+    (void)configuration; return tempo_runtime_enable_results(r);
 }
 static int create(tempo_runtime_t *r, const void *configuration, void **out)
 {

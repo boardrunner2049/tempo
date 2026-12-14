@@ -104,3 +104,6 @@ test('speculation', speculation_test, timeout: 60)
 timewarp_test = executable('test_timewarp', 'test_timewarp.c',
   include_directories: include_directories('../include'), link_with: libtempo)
 test('timewarp', timewarp_test, timeout: 60)
+results_test = executable('test_results', 'test_results.c',
+  include_directories: include_directories('../include'), link_with: libtempo)
+test('results', results_test, timeout: 60)

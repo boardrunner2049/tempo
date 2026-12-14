@@ -1,6 +1,7 @@
 #ifndef TEMPO_SPECULATION_H
 #define TEMPO_SPECULATION_H
 #include "tempo/state.h"
+#include "tempo/results.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -39,6 +40,8 @@ TEMPO_API void tempo_message_release(tempo_message_t *);
  * Bounds include checkpoint, record and effect bytes. Exhaustion is an explicit
  * resource error; it never forces commitment. Callback/contract failure is fatal. */
 TEMPO_API int tempo_speculation_execute(tempo_runtime_t *,const tempo_message_t *,tempo_execution_t **out);
+/* Borrowed provisional model result, or NULL. Released with the execution. */
+TEMPO_API const tempo_model_result_t *tempo_execution_result(const tempo_execution_t *);
 TEMPO_API const tempo_message_t *tempo_execution_input(const tempo_execution_t *);
 TEMPO_API size_t tempo_execution_effect_count(const tempo_execution_t *);
 TEMPO_API const tempo_message_t *tempo_execution_effect(const tempo_execution_t *,size_t);

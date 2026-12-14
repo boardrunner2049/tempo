@@ -158,6 +158,13 @@ typedef struct tempo_adapter {
     int (*progress_event)(void *, const tempo_message_t **completed);
 } tempo_adapter_t;
 
+typedef enum tempo_model_result_kind {
+    TEMPO_MODEL_ASSERTION = 1, TEMPO_MODEL_FINISHED = 2
+} tempo_model_result_kind_t;
+
+int tempo_report_result(const tempo_adapter_context_t *,tempo_model_result_kind_t,
+                                 int32_t code,const char *message,uint32_t size);
+
 int tempo_emit(const tempo_adapter_context_t *, uint32_t output,
                         tempo_tag_t production, const tempo_payload_t *);
 
@@ -215,7 +222,8 @@ typedef enum tempo_observation_kind {
     TEMPO_OBS_CHECKPOINT, TEMPO_OBS_RESTORE, TEMPO_OBS_RELEASE,
     TEMPO_OBS_TRIAL, TEMPO_OBS_ACCEPT, TEMPO_OBS_REJECT, TEMPO_OBS_COMMIT,
     TEMPO_OBS_ROLLBACK, TEMPO_OBS_CANCEL, TEMPO_OBS_GVT, TEMPO_OBS_FAILURE,
-    TEMPO_OBS_ERROR_ESTIMATE, TEMPO_OBS_PROVISIONAL_ACCEPT, TEMPO_OBS_ACTIVATION, TEMPO_OBS_BOUNDARY
+    TEMPO_OBS_ERROR_ESTIMATE, TEMPO_OBS_PROVISIONAL_ACCEPT, TEMPO_OBS_ACTIVATION, TEMPO_OBS_BOUNDARY,
+    TEMPO_OBS_MODEL_ASSERTION, TEMPO_OBS_MODEL_FINISHED
 } tempo_observation_kind_t;
 typedef struct tempo_observation {
     tempo_observation_kind_t kind;
@@ -292,6 +300,20 @@ size_t tempo_runtime_committed_count(const tempo_runtime_t *);
 
 const tempo_message_t *tempo_runtime_last_execution_event(const tempo_runtime_t *);
 
+typedef struct tempo_model_result {
+    uint32_t abi_version,struct_size;
+    tempo_model_result_kind_t kind;
+    int32_t code;
+    uint32_t participant,size;
+    tempo_semantic_key_t order;
+    uint64_t cause,trial;
+    const char *message;
+} tempo_model_result_t;
+
+int tempo_runtime_enable_results(tempo_runtime_t *);
+size_t tempo_runtime_result_count(const tempo_runtime_t *);
+const tempo_model_result_t *tempo_runtime_result(const tempo_runtime_t *,size_t);
+
 typedef struct tempo_checkpoint tempo_checkpoint_t;
 
 int tempo_participant_save(tempo_runtime_t *, uint32_t, tempo_checkpoint_t **);
@@ -323,6 +345,8 @@ int tempo_speculation_take_initial(tempo_runtime_t *,tempo_message_t **out);
 void tempo_message_release(tempo_message_t *);
 
 int tempo_speculation_execute(tempo_runtime_t *,const tempo_message_t *,tempo_execution_t **out);
+
+const tempo_model_result_t *tempo_execution_result(const tempo_execution_t *);
 const tempo_message_t *tempo_execution_input(const tempo_execution_t *);
 size_t tempo_execution_effect_count(const tempo_execution_t *);
 const tempo_message_t *tempo_execution_effect(const tempo_execution_t *,size_t);

@@ -166,7 +166,7 @@ int tempo_scope_begin(tempo_runtime_t *r,tempo_scope_t **out)
     *out=NULL;
     if (r->failure) return r->failure;
     if (!r->started || r->in_callback || r->trial || r->n_effects || r->ingress_dirty) return TEMPO_ERR_STATE;
-    if (r->speculation || r->coordinated || r->periodic || !r->policy.save_state)
+    if (r->results_enabled || r->speculation || r->coordinated || r->periodic || !r->policy.save_state)
         return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,
             "enclosing scope: policy '%s' lacks complete director/coordination restoration",r->policy.name);
     if ((r->scope && r->scope->depth==64) || r->next_trial==UINT64_MAX) return TEMPO_ERR_OVERFLOW;

@@ -80,7 +80,7 @@ static int check_caps(tempo_runtime_t *r, uint32_t id, const tempo_capabilities_
         (!a->save_state || !a->restore_state || !a->release_state)) missing = "save/restore/release_state";
     if (missing)
         return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s': claimed capability requires %s callback", r->plan->parts[id].name, missing);
-    if ((f & ~((UINT64_C(1) << 17) - 1)) || (f & TEMPO_FEATURE_SERIALIZE_STATE))
+    if ((f & ~((UINT64_C(1) << 18) - 1)) || (f & TEMPO_FEATURE_SERIALIZE_STATE))
         return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s': unknown capability or unavailable state serialization profile", r->plan->parts[id].name);
     if (a->advance && !(f & TEMPO_FEATURE_VARIABLE_STEP) && !caps->fixed_step)
         return tempo__runtime_fail(r, TEMPO_ERR_CONFIG, "participant '%s': advance callback needs a declared step contract", r->plan->parts[id].name);
@@ -155,6 +155,7 @@ void tempo_runtime_free(tempo_runtime_t *r)
     while (r->trial) tempo_trial_discard(r->trial);
     tempo__scope_release_all(r);
     tempo__ingress_clear(r);
+    tempo__results_clear(r);
     if ((r->policy_created || r->policy_state) && r->policy.destroy) r->policy.destroy(r->policy_state);
     while (r->trial) tempo_trial_discard(r->trial);
     tempo__speculation_free(r);
@@ -224,12 +225,12 @@ static int requirements(tempo_runtime_t *r, const void *configuration)
             static const char *const names[] = { "EVENT", "REGISTERED_WORK", "PRE_EVENT",
                 "VARIABLE_STEP", "CONSTANT_INPUT", "EARLY_RETURN", "EVALUATE",
                 "RESTORE_COMPLETE", "SERIALIZE_STATE", "REPLAYABLE", "STAGED_EFFECTS",
-                "RESET", "OUTPUT_BOUND", "KNOWN_ACTIVITY", "PERIODIC", "BOUNDARY_EVENTS", "EVENT_DIRECTOR" };
+                "RESET", "OUTPUT_BOUND", "KNOWN_ACTIVITY", "PERIODIC", "BOUNDARY_EVENTS", "EVENT_DIRECTOR", "MODEL_RESULTS" };
             uint32_t first = 0;
-            while (first < 17 && !(missing & (UINT64_C(1) << first))) first++;
+            while (first < 18 && !(missing & (UINT64_C(1) << first))) first++;
             return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED,
                 "policy '%s': participant '%s' lacks required %s capability (missing mask 0x%llx)",
-                r->policy.name, r->plan->parts[i].name, first < 17 ? names[first] : "unknown",
+                r->policy.name, r->plan->parts[i].name, first < 18 ? names[first] : "unknown",
                 (unsigned long long)missing);
         }
     }
@@ -283,6 +284,9 @@ int tempo_runtime_start(tempo_runtime_t *r, const tempo_policy_t *policy, const 
     if ((rc = r->policy.create(r, configuration, &r->policy_state)) != TEMPO_OK)
         return tempo__runtime_fail(r, rc, "policy '%s': creation failed", r->policy.name);
     r->policy_created = true;
+    for(uint32_t i=0;i<r->plan->n_parts;i++)
+        if((r->parts[i].caps.features&TEMPO_FEATURE_MODEL_RESULTS) && !r->results_enabled)
+            return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"policy '%s': participant '%s' requires MODEL_RESULTS publication support",r->policy.name,r->parts[i].ctx.name);
     r->started = true;
     return TEMPO_OK;
 }

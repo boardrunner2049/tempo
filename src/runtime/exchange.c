@@ -92,6 +92,7 @@ int tempo__runtime_enqueue(tempo_runtime_t *r, tempo_message_t *m)
 static int stage_to(tempo_runtime_t *r, const tempo_message_t *message, tempo_runtime_t *target, tempo_runtime_t *connection_owner)
 {
     tempo_message_t *m;
+    if(r->callback_result) return tempo__runtime_fail(r,TEMPO_ERR_STATE,"participant '%s': effect after terminal model report",r->parts[r->active].ctx.name);
     int transaction=tempo__trial_route(r,target);
     if (transaction<0) return tempo__runtime_fail(r,transaction,
         "interval export from '%s' to '%s' lacks a common restorable director",
@@ -186,6 +187,7 @@ static int runtime_emit(const tempo_adapter_context_t *ctx, uint32_t output,
         if (r->n_event_directors) return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,
             "event hierarchy initialization must register autonomous events instead of emitting outputs");
     }
+    if (r->callback_result) return tempo__runtime_fail(r,TEMPO_ERR_STATE,"participant '%s': emission after terminal model report",ctx->name);
     if (r->evaluating) return tempo__runtime_fail(r, TEMPO_ERR_PARTICIPANT, "algebraic evaluation cannot emit events or timers");
     if (tempo_plan_local_port(r->plan, r->active, TEMPO_PORT_OUTPUT, output, &port) < 0)
         return tempo__runtime_fail(r, TEMPO_ERR_INVALID_ARG, "participant '%s': invalid emission output %u", ctx->name, output);
@@ -240,6 +242,7 @@ static int runtime_schedule_at(const tempo_adapter_context_t *ctx, uint32_t inpu
     tempo_port_desc_t port;
     if (!r) return TEMPO_ERR_STATE;
     if (r->failure) return r->failure;
+    if (r->callback_result) return tempo__runtime_fail(r,TEMPO_ERR_STATE,"participant '%s': emission after terminal model report",ctx->name);
     if (r->evaluating) return tempo__runtime_fail(r, TEMPO_ERR_PARTICIPANT, "algebraic evaluation cannot emit events or timers");
     if (tempo_plan_local_port(r->plan, r->active, TEMPO_PORT_INPUT, input, &port) < 0)
         return tempo__runtime_fail(r, TEMPO_ERR_INVALID_ARG, "participant '%s': invalid timer input %u", ctx->name, input);
@@ -267,7 +270,7 @@ static int runtime_schedule(const tempo_adapter_context_t *ctx,uint32_t input,
 }
 void tempo__runtime_host_init(tempo_runtime_t *r)
 {
-    r->host=(tempo_adapter_host_t){.emit=runtime_emit,.schedule=runtime_schedule};
+    r->host=(tempo_adapter_host_t){.emit=runtime_emit,.schedule=runtime_schedule,.result=tempo__result_report};
 }
 int tempo_runtime_inject(tempo_runtime_t *r, uint32_t destination, uint32_t input,
                          tempo_tag_t receive, const tempo_payload_t *value)
@@ -426,6 +429,7 @@ int tempo__runtime_react(tempo_runtime_t *r,tempo_message_t *m)
     tempo_runtime_part_t *p = &r->parts[m->destination];
     bool activation = (m->flags & TEMPO_MESSAGE_ACTIVATION) != 0;
     int rc=TEMPO_OK;
+    if(p->permanent_finished) { free(m); return tempo__runtime_fail(r,TEMPO_ERR_PARTICIPANT,"participant '%s': input after terminal model outcome",p->ctx.name); }
     if ((activation && (!r->periodic || !(p->caps.features & TEMPO_FEATURE_PERIODIC))) ||
         (!activation && !(p->caps.features & TEMPO_FEATURE_EVENT))) {
         free(m); return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"participant '%s': unsupported reaction capability",p->ctx.name);
@@ -451,9 +455,9 @@ int tempo__runtime_react(tempo_runtime_t *r,tempo_message_t *m)
         if (input->len) memcpy(input->bytes, m->value.bytes, input->len);
     }
     r->active = m->destination; r->callback_tag = m->receive; r->cause = m->instance;
-    r->in_callback = true;
+    r->in_callback = true; r->reacting=!activation; r->callback_order=m->order;
     rc = activation ? p->adapter.activate(p->self, m->receive) : p->adapter.event(p->self, m);
-    r->in_callback = false;
+    r->in_callback = false; r->reacting=false;
     if (rc == TEMPO_OK && !r->failure) rc = tempo__runtime_validate_outputs(r, m->destination);
     if (rc != TEMPO_OK || r->failure) {
         tempo__runtime_clear_effects(r); free(m);
@@ -466,6 +470,8 @@ int tempo__runtime_react(tempo_runtime_t *r,tempo_message_t *m)
         }
         p->outputs[i].generation++;
     }
+    bool terminal=r->callback_result!=NULL;
+    if(terminal && !r->executing && (rc=tempo__results_reserve(r,1))<0) { free(m); return tempo__runtime_fail(r,rc,"cannot reserve committed model result"); }
     if ((rc = tempo__runtime_publish_effects(r)) < 0) { free(m); return rc; }
     if ((rc = tempo__periodic_after(r, m)) < 0) {
         free(m); return tempo__runtime_fail(r, rc, "periodic activation rescheduling failed");
@@ -478,7 +484,8 @@ int tempo__runtime_react(tempo_runtime_t *r,tempo_message_t *m)
         if (pending->destination == m->destination && tempo_tag_cmp(pending->receive, m->receive) == 0)
             p->clocks.reached.phase = TEMPO_PRE_EVENT;
     }
-    p->clocks.reached.reason = TEMPO_EVENT;
+    p->clocks.reached.reason = terminal?TEMPO_FINISHED:TEMPO_EVENT;
+    if(terminal) p->permanent_finished=true;
     if (!r->executing) r->committed[r->n_committed++] = m;
     if (!r->has_semantic_key || tempo_semantic_key_compare(&m->order,&r->latest_semantic_key)>0)
         r->latest_semantic_key=m->order;
@@ -492,6 +499,10 @@ int tempo__runtime_react(tempo_runtime_t *r,tempo_message_t *m)
     tempo_runtime_observe(r, &o);
     r->active = TEMPO_ID_ANY; r->cause = 0;
     if (r->executing) free(m);
+    else if(r->callback_result) {
+        tempo_model_result_t *result=r->callback_result; r->callback_result=NULL;
+        rc=tempo__result_publish(r,result); if(rc<0) return rc;
+    }
     return TEMPO_PROGRESSED;
 }
 
@@ -505,6 +516,7 @@ int tempo_runtime_reset(tempo_runtime_t *r)
     while (r->trial) tempo_trial_discard(r->trial);
     tempo__scope_release_all(r);
     tempo__speculation_free(r);
+    tempo__results_clear(r);
     tempo__ingress_clear(r);
     tempo__runtime_release_checkpoints(r);
     tempo__runtime_clear_queue(r); tempo__runtime_clear_effects(r);

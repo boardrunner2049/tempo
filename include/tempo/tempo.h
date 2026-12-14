@@ -4,6 +4,7 @@
 
 #include "tempo/analysis.h"
 #include "tempo/runtime.h"
+#include "tempo/results.h"
 #include "tempo/state.h"
 #include "tempo/speculation.h"
 #include "tempo/timewarp.h"

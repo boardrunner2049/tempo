@@ -8,6 +8,7 @@ from tempo._ffi import ffi, lib
 
 ROOT = Path(__file__).resolve().parents[1]
 STRUCTS = [
+    "tempo_model_result_t",
     "tempo_timewarp_config_t", "tempo_timewarp_delay_t", "tempo_timewarp_stats_t",
     "tempo_speculation_config_t",
     "tempo_process_config_t",
@@ -132,3 +133,11 @@ def test_worker_effect_enum():
     from tempo.types import WorkerEffectKind
     for kind in WorkerEffectKind:
         assert getattr(lib, "TEMPO_WORKER_" + kind.name) == int(kind)
+
+
+def test_model_result_enums():
+    from tempo.types import ModelResultKind, ObservationKind
+    assert ModelResultKind.ASSERTION == lib.TEMPO_MODEL_ASSERTION
+    assert ModelResultKind.FINISHED == lib.TEMPO_MODEL_FINISHED
+    for kind in ObservationKind:
+        assert kind == getattr(lib, "TEMPO_OBS_" + kind.name)

@@ -77,6 +77,10 @@ struct tempo_runtime {
     tempo_scope_t *scope;
     tempo_speculation_t *speculation;
     tempo_execution_t *executing;
+    tempo_model_result_t *callback_result, **results;
+    uint32_t n_results,cap_results;
+    bool results_enabled, reacting;
+    tempo_semantic_key_t callback_order;
     const tempo_checkpoint_t *speculation_restore;
     tempo_message_t **ingress;
     uint32_t n_ingress, cap_ingress;
@@ -89,6 +93,12 @@ struct tempo_runtime {
     uint64_t next_trial;
 };
 
+int tempo__result_report(const tempo_adapter_context_t *,tempo_model_result_kind_t,int32_t,const char *,uint32_t);
+size_t tempo__result_bytes(const tempo_model_result_t *);
+tempo_model_result_t *tempo__result_copy(const tempo_model_result_t *);
+int tempo__results_reserve(tempo_runtime_t *,uint32_t);
+int tempo__result_publish(tempo_runtime_t *,tempo_model_result_t *);
+void tempo__results_clear(tempo_runtime_t *);
 uint64_t tempo__execution_serial(const tempo_execution_t *);
 int tempo__runtime_react(tempo_runtime_t *,tempo_message_t *);
 int tempo__speculation_capture(tempo_runtime_t *);

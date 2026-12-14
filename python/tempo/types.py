@@ -177,6 +177,7 @@ class Feature(IntFlag):
     PERIODIC = 1 << 14
     BOUNDARY_EVENTS = 1 << 15
     EVENT_DIRECTOR = 1 << 16
+    MODEL_RESULTS = 1 << 17
 
 
 class CoordinationResult(IntEnum):
@@ -233,3 +234,32 @@ class ExecutionState(IntEnum):
     PROVISIONAL = 0
     UNDONE = 1
     COMMITTED = 2
+
+
+class ModelResultKind(IntEnum):
+    ASSERTION = 1
+    FINISHED = 2
+
+
+class ObservationKind(IntEnum):
+    EVENT = 1
+    REQUEST = 2
+    GRANT = 3
+    REACHED = 4
+    CHECKPOINT = 5
+    RESTORE = 6
+    RELEASE = 7
+    TRIAL = 8
+    ACCEPT = 9
+    REJECT = 10
+    COMMIT = 11
+    ROLLBACK = 12
+    CANCEL = 13
+    GVT = 14
+    FAILURE = 15
+    ERROR_ESTIMATE = 16
+    PROVISIONAL_ACCEPT = 17
+    ACTIVATION = 18
+    BOUNDARY = 19
+    MODEL_ASSERTION = 20
+    MODEL_FINISHED = 21

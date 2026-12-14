@@ -7,7 +7,8 @@ mechanisms and local composite profiles are exercised by the current suite;
 remaining combinations. M5 native conservative process coordination now has
 loopback multi-worker and broker-hierarchy evidence; deployment configuration
 and multi-host measurements remain pending. The local Time Warp event profile
-now demonstrates rollback/cancellation/GVT; remaining M6 result contracts,
+now demonstrates rollback/cancellation/GVT and provisional model outcomes;
+remaining M6 acceptance review,
 real native adapter evidence, complete configuration parity and final delivery
 measurements remain required; they are not excluded from scope.
 

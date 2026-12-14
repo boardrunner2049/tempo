@@ -19,3 +19,9 @@ int tempo_schedule(const tempo_adapter_context_t *ctx,uint32_t port,tempo_tag_t 
     tempo_adapter_host_t *h=host(ctx);
     return h && h->schedule ? h->schedule(ctx,port,NULL,receive,value):TEMPO_ERR_STATE;
 }
+
+int tempo_report_result(const tempo_adapter_context_t *ctx,tempo_model_result_kind_t kind,int32_t code,const char *message,uint32_t size)
+{
+    tempo_adapter_host_t *h=host(ctx);
+    return h && h->result?h->result(ctx,kind,code,message,size):TEMPO_ERR_UNSUPPORTED;
+}

@@ -5,6 +5,7 @@ struct tempo_execution {
     tempo_execution_t *next;
     tempo_checkpoint_t *checkpoint;
     tempo_message_t *input, **effects;
+    tempo_model_result_t *result;
     size_t count, bytes;
     uint64_t serial;
     tempo_execution_state_t state;
@@ -39,7 +40,7 @@ static void release(tempo_execution_t *e)
     tempo_checkpoint_release(e->checkpoint);
     for(size_t i=0;i<e->count;i++) free(e->effects[i]);
     r->stats.state_bytes-=e->bytes;
-    free(e->effects); free(e->input); free(e);
+    free(e->effects); free(e->input); free(e->result); free(e);
 }
 void tempo__speculation_free(tempo_runtime_t *r)
 {
@@ -64,6 +65,7 @@ int tempo_speculation_enable(tempo_runtime_t *r,const tempo_speculation_config_t
     for(uint32_t i=0;i<r->plan->n_routes;i++) if(r->plan->exchange[i].kind!=TEMPO_COMM_EVENT)
         return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"speculation connection %u is not exact event communication",i);
     if(r->stats.state_bytes>cfg->max_bytes-sizeof(tempo_speculation_t)) return TEMPO_ERR_OVERFLOW;
+    int enabled=tempo_runtime_enable_results(r); if(enabled<0) return enabled;
     tempo_speculation_t *s=calloc(1,sizeof(*s)); if(!s) return TEMPO_ERR_NO_MEMORY;
     s->cfg=*cfg; s->frontier=tempo_tag(r->cfg.start,0); r->speculation=s; account(r,sizeof(*s)); return TEMPO_OK;
 }
@@ -126,7 +128,7 @@ int tempo_speculation_execute(tempo_runtime_t *r,const tempo_message_t *m,tempo_
 }
 int tempo__speculation_capture(tempo_runtime_t *r)
 {
-    tempo_execution_t *e=r->executing; size_t bytes=(size_t)r->n_effects*sizeof(*e->effects);
+    tempo_execution_t *e=r->executing; size_t bytes=(size_t)r->n_effects*sizeof(*e->effects)+tempo__result_bytes(r->callback_result);
     for(uint32_t i=0;i<r->n_effects;i++) {
         size_t n=sizeof(tempo_message_t)+(size_t)r->effects[i]->value.size;
         if(n>SIZE_MAX-bytes) return TEMPO_ERR_OVERFLOW;
@@ -141,8 +143,9 @@ int tempo__speculation_capture(tempo_runtime_t *r)
         m->origin_sequence=++p->origin_sequence; m->flags|=TEMPO_MESSAGE_PROVISIONAL;
         e->effects[e->count++]=m; r->effects[i]=NULL;
     }
-    r->n_effects=0; e->bytes+=bytes; account(r,bytes); return TEMPO_OK;
+    r->n_effects=0; e->result=r->callback_result; r->callback_result=NULL; e->bytes+=bytes; account(r,bytes); return TEMPO_OK;
 }
+const tempo_model_result_t *tempo_execution_result(const tempo_execution_t *e) { return e?e->result:NULL; }
 const tempo_message_t *tempo_execution_input(const tempo_execution_t *e) { return e?e->input:NULL; }
 size_t tempo_execution_effect_count(const tempo_execution_t *e) { return e?e->count:0; }
 const tempo_message_t *tempo_execution_effect(const tempo_execution_t *e,size_t i) { return e && i<e->count?e->effects[i]:NULL; }
@@ -188,14 +191,26 @@ int tempo_speculation_commit(tempo_runtime_t *r,tempo_tag_t frontier)
     for(tempo_execution_t *e=s->records;e;e=e->next)
         if(e->state==TEMPO_EXECUTION_PROVISIONAL && tempo_tag_cmp(e->input->receive,frontier)<0) sorted[i++]=e;
     if(count) qsort(sorted,count,sizeof(*sorted),order);
+    /* A committed assertion terminates the semantic prefix. Never expose later
+     * speculative reactions/results merely because the numeric GVT is higher. */
+    for(uint32_t j=0;j<count;j++) if(sorted[j]->result && sorted[j]->result->kind==TEMPO_MODEL_ASSERTION) { count=j+1; break; }
+    tempo_model_result_t **results=count?calloc(count,sizeof(*results)):NULL;
+    if(count && !results) { free(sorted); return TEMPO_ERR_NO_MEMORY; }
+    int prepared=tempo__results_reserve(r,count);
+    if(prepared<0) { free(results); free(sorted); return prepared; }
+    for(uint32_t j=0;j<count;j++) if(sorted[j]->result) {
+        results[j]=tempo__result_copy(sorted[j]->result);
+        if(!results[j]) { for(uint32_t k=0;k<j;k++) free(results[k]); free(results); free(sorted); return TEMPO_ERR_NO_MEMORY; }
+    }
     int rc=TEMPO_RESERVE(&r->committed,&r->cap_committed,r->n_committed+count,tempo_message_t *);
-    if(rc<0) { free(sorted); return rc; }
+    if(rc<0) { for(uint32_t j=0;j<count;j++) free(results[j]); free(results); free(sorted); return rc; }
     /* Allocate all publication copies before committing any record. */
     for(i=0;i<count;i++) {
         r->committed[r->n_committed+i]=tempo__message_copy(sorted[i]->input);
         if(!r->committed[r->n_committed+i]) {
             while(i) free(r->committed[r->n_committed+--i]);
-            free(sorted); return TEMPO_ERR_NO_MEMORY;
+            for(uint32_t j=0;j<count;j++) free(results[j]);
+            free(results); free(sorted); return TEMPO_ERR_NO_MEMORY;
         }
     }
     for(i=0;i<count;i++) {
@@ -206,10 +221,11 @@ int tempo_speculation_commit(tempo_runtime_t *r,tempo_tag_t frontier)
         p->clocks.committed=e->input->receive; p->commit_serial++;
         tempo_observation_t o={.kind=TEMPO_OBS_COMMIT,.participant=e->input->destination,.tag=e->input->receive,.instance=e->input->instance};
         tempo_runtime_observe(r,&o);
+        if(results[i]) rc=tempo__result_publish(r,results[i]);
     }
-    free(sorted); r->stats.committed+=count; s->frontier=frontier;
+    free(results); free(sorted); r->stats.committed+=count; s->frontier=frontier;
     tempo_observation_t o={.kind=TEMPO_OBS_GVT,.participant=TEMPO_ID_ANY,.tag=frontier}; tempo_runtime_observe(r,&o);
-    return TEMPO_OK;
+    return rc;
 }
 tempo_tag_t tempo_speculation_frontier(const tempo_runtime_t *r) { return r && r->speculation?r->speculation->frontier:tempo_tag(0,0); }
 int tempo_execution_release(tempo_execution_t *e)

@@ -18,6 +18,7 @@ typedef struct {
     tempo_timewarp_config_t cfg;
     tempo_timewarp_stats_t stats;
     uint32_t *order;
+    bool *closed;
     tempo_timewarp_delay_t *delays;
     receipt *receipts;
     frame *frames;
@@ -104,6 +105,15 @@ static int rollback(timewarp *s,receipt *target)
     }
     return TEMPO_OK;
 }
+static int finished_input(timewarp *s,const tempo_message_t *m)
+{
+    char error[320]; tempo_progress_state_t clock;
+    int rc=tempo_runtime_clocks(s->runtime,m->destination,&clock); if(rc<0) return rc;
+    snprintf(error,sizeof(error),"Time Warp LP '%s': input %llu at %llu:%u after committed FINISHED at %llu:%u",
+        tempo_plan_participant_name(tempo_runtime_plan(s->runtime),m->destination),(unsigned long long)m->instance,
+        (unsigned long long)m->receive.time,m->receive.microstep,(unsigned long long)clock.committed.time,clock.committed.microstep);
+    return fail(s,TEMPO_ERR_PARTICIPANT,error);
+}
 static int receive(timewarp *s,frame *f)
 {
     receipt *e=f->entry; const tempo_message_t *m=e->message;
@@ -124,6 +134,8 @@ static int receive(timewarp *s,frame *f)
     s->stats.positive_frames++;
     if(e->received) { s->stats.duplicates++; return TEMPO_OK; }
     e->received=true;
+    if(s->closed[m->destination] && !e->canceled && m->receive.time<tempo_runtime_limit(s->runtime))
+        return finished_input(s,m);
     if(e->canceled) return TEMPO_OK;
     if(tempo_tag_cmp(m->receive,tempo_speculation_frontier(s->runtime))<0)
         return fail(s,TEMPO_ERR_TIME_REGRESSION,"Time Warp positive arrived below committed frontier");
@@ -160,6 +172,8 @@ static int commit(timewarp *s)
     int rc=tempo_speculation_commit(s->runtime,gvt); if(rc!=TEMPO_OK) return rc;
     for(receipt *e=s->receipts;e;e=e->next)
         if(e->execution && tempo_execution_status(e->execution)==TEMPO_EXECUTION_COMMITTED) {
+            const tempo_model_result_t *result=tempo_execution_result(e->execution);
+            if(result && result->kind==TEMPO_MODEL_FINISHED) s->closed[e->message->destination]=true;
             rc=tempo_execution_release(e->execution); if(rc<0) return rc;
             e->execution=NULL; e->committed=true; s->n_history--;
         }
@@ -174,6 +188,10 @@ static int commit(timewarp *s)
             free(e->message); free(e); s->stats.retired++;
         } else link=&e->next;
     }
+    for(receipt *e=s->receipts;e;e=e->next)
+        if(s->closed[e->message->destination] && e->received && !e->canceled && !e->committed && !e->execution &&
+            e->message->receive.time<tempo_runtime_limit(s->runtime))
+            return finished_input(s,e->message);
     statistics(s); return TEMPO_OK;
 }
 static bool ambiguous(timewarp *s,receipt *e)
@@ -186,6 +204,10 @@ static receipt *next_input(timewarp *s)
 {
     for(uint32_t n=0;n<s->n_parts;n++) {
         uint32_t index=(s->cursor+n)%s->n_parts,id=s->order[index]; receipt *best=NULL;
+        bool terminal=s->closed[id];
+        for(receipt *e=s->receipts;e;e=e->next)
+            if(e->message->destination==id && e->execution && tempo_execution_result(e->execution)) terminal=true;
+        if(terminal) continue;
         for(receipt *e=s->receipts;e;e=e->next)
             if(e->message->destination==id && e->received && !e->canceled && !e->committed && !e->execution &&
                 e->message->receive.time<tempo_runtime_limit(s->runtime) &&
@@ -283,7 +305,7 @@ static void clear(timewarp *s)
     /* Runtime reset/free owns remaining execution tokens. Never restore here. */
     while(s->receipts) { receipt *e=s->receipts; s->receipts=e->next; free(e->message); free(e); }
     s->n_frames=s->n_receipts=s->n_history=s->cursor=0; s->imported=false;
-    s->bytes=sizeof(*s)+(size_t)s->n_parts*sizeof(*s->order)+(size_t)s->cfg.delay_count*sizeof(*s->delays);
+    s->bytes=sizeof(*s)+(size_t)s->n_parts*(sizeof(*s->order)+sizeof(*s->closed))+(size_t)s->cfg.delay_count*sizeof(*s->delays);
 }
 static int enable(timewarp *s)
 {
@@ -295,19 +317,20 @@ static int create(tempo_runtime_t *r,const void *opaque,void **out)
 {
     const tempo_timewarp_config_t *c=opaque; timewarp *s=calloc(1,sizeof(*s)); if(!s) return TEMPO_ERR_NO_MEMORY;
     *out=s; s->runtime=r; s->cfg=*c; s->n_parts=tempo_plan_n_participants(tempo_runtime_plan(r));
-    uint64_t setup=sizeof(*s)+(uint64_t)s->n_parts*sizeof(*s->order)+(uint64_t)c->delay_count*sizeof(*s->delays);
+    uint64_t setup=sizeof(*s)+(uint64_t)s->n_parts*(sizeof(*s->order)+sizeof(*s->closed))+(uint64_t)c->delay_count*sizeof(*s->delays);
     if(setup>=c->max_bytes) return tempo_runtime_fail(r,TEMPO_ERR_OVERFLOW,"Time Warp configuration exceeds memory budget");
     s->order=s->n_parts?malloc((size_t)s->n_parts*sizeof(*s->order)):NULL;
+    s->closed=s->n_parts?calloc(s->n_parts,sizeof(*s->closed)):NULL;
     s->delays=c->delay_count?malloc((size_t)c->delay_count*sizeof(*s->delays)):NULL;
-    if((s->n_parts && !s->order) || (c->delay_count && !s->delays)) return TEMPO_ERR_NO_MEMORY;
+    if((s->n_parts && (!s->order || !s->closed)) || (c->delay_count && !s->delays)) return TEMPO_ERR_NO_MEMORY;
     for(uint32_t i=0;i<s->n_parts;i++) s->order[i]=c->order_count?c->order[i]:i;
     if(c->delay_count) memcpy(s->delays,c->delays,(size_t)c->delay_count*sizeof(*s->delays));
     clear(s); return enable(s);
 }
 static int reset(void *opaque)
-{ timewarp *s=opaque; clear(s); memset(&s->stats,0,sizeof(s->stats)); return enable(s); }
+{ timewarp *s=opaque; clear(s); if(s->n_parts) memset(s->closed,0,s->n_parts*sizeof(*s->closed)); memset(&s->stats,0,sizeof(s->stats)); return enable(s); }
 static void destroy(void *opaque)
-{ timewarp *s=opaque; if(!s) return; clear(s); free(s->order); free(s->delays); free(s); }
+{ timewarp *s=opaque; if(!s) return; clear(s); free(s->order); free(s->closed); free(s->delays); free(s); }
 const tempo_policy_t *tempo_timewarp_policy(void)
 {
     static const tempo_policy_t p={TEMPO_V2_INIT(tempo_policy_t),.name="time_warp",.describe_requirements=describe,.validate=validate,

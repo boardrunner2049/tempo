@@ -5,6 +5,7 @@
 extern "C" {
 #endif
 
+#define TEMPO_FEATURE_MODEL_RESULTS     (UINT64_C(1) << 17)
 #define TEMPO_FEATURE_EVENT_DIRECTOR    (UINT64_C(1) << 16)
 #define TEMPO_FEATURE_EVENT             (UINT64_C(1) << 0)
 #define TEMPO_FEATURE_REGISTERED_WORK   (UINT64_C(1) << 1)
@@ -89,6 +90,21 @@ typedef struct tempo_adapter {
     const tempo_message_t *(*peek_event)(void *);
     int (*progress_event)(void *, const tempo_message_t **completed);
 } tempo_adapter_t;
+
+typedef enum tempo_model_result_kind {
+    TEMPO_MODEL_ASSERTION = 1, TEMPO_MODEL_FINISHED = 2
+} tempo_model_result_kind_t;
+/* One terminal model outcome per native event callback, with MODEL_RESULTS.
+ * ASSERTION code must be positive; FINISHED code must be zero. Copy size bytes
+ * (at most runtime max_payload); missing bytes/embedded NUL/oversize fail.
+ * Report last, then return TEMPO_OK. Emission or a second report afterward is a
+ * contract error. Negative callback returns remain immediate runtime failures.
+ * Speculative reports suspend this LP until rollback or commitment. FINISHED
+ * means no further relevant input is permitted after commitment; earlier input
+ * may undo it before commitment. An assertion aborts only when committed.
+ * The function's OK means staged, never committed or successful simulation. */
+TEMPO_API int tempo_report_result(const tempo_adapter_context_t *,tempo_model_result_kind_t,
+                                 int32_t code,const char *message,uint32_t size);
 
 /* Valid only during this participant's initialize/event/activate/advance/boundary callback.
  * Inputs must have the declared port type. Bytes are copied before return.

@@ -166,6 +166,8 @@ static int bind_profile(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *chi
     if (parent->started || child->composition_parent || !child->started || child->scope || child->trial || child->failure ||
         parent->parts[id].bound || parent==child) return TEMPO_ERR_STATE;
     if (parent->cfg.start!=child->cfg.start || parent->cfg.end!=child->cfg.end) return TEMPO_ERR_CONFIG;
+    if(child->speculation || child->results_enabled)
+        return tempo__runtime_fail(parent,TEMPO_ERR_UNSUPPORTED,"composite '%s': speculative/model-result child requires an unsupported commitment boundary",parent->parts[id].ctx.name);
     uint32_t depth=1;
     for (tempo_runtime_t *p=parent;p;p=p->composition_parent) { if (p==child) return TEMPO_ERR_CONFIG; if (p!=parent) depth++; }
     if (depth+child->composition_height>64) return TEMPO_ERR_OVERFLOW;
