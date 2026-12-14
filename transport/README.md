@@ -246,3 +246,45 @@ grant. These tests prove the routing/transport layer, not yet a distributed
 Tempo participant run. The worker and authority bodies are native protocol
 fixtures, not the reusable adapter execution and coordinator state machines
 required for the remainder of M5. Multi-host deployment is still untested.
+
+### Request completion ledger
+
+`tempo/request_ledger.h` provides authority-side correlation for one admitted
+worker's request/effect/completion stream. It uses the common receive-prefix
+service. It does not choose grants, advance clocks, infer bounds, or route model
+effects. The coordinator must obtain a valid grant from runtime coordination
+before recording it with `authorize`, and validate/apply a ready result before
+calling `accept`.
+
+The current operation-stream profile starts its sequence at 1 and accepts
+TIME_REQUEST, EVENT and REACHED. Registration, initialization and other control
+state machines are not yet integrated with this ledger. One request is active
+at a time; IDs increase after acceptance. A pending request cannot authorize
+work until its preceding frame prefix is registered. An effect must follow its
+request and precede the completion in original stream order. Reached tags must
+lie within the issued grant and cannot precede any reported production tag.
+
+Effect receipt is two-phase: `prepare_effect` validates and owns a frame copy;
+its returned payload borrows that copy. The caller registers the occurrence
+with runtime routing, then calls `registered`. Only the latter advances receipt
+coverage. REACHED may arrive first through a different path, but remains pending
+until every covered frame is registered. This prevents a completion from hiding
+an earlier input. The tests preserve desired 10 ms, granted 8 ms and actually
+reached 7.3 ms as separate records.
+
+Exact frame copies detect conflicting duplicates. Limits bound both record
+count and retained serialized bytes (the separately bounded record array is
+allocated at creation). Exhaustion fails explicitly rather than dropping
+receipts. `retire` requires independently established transport retirement,
+not merely a request completion; correlation and the latest effect tag/sequence
+survive reclamation. Old epochs and requests cannot complete current work.
+Reset requires a strictly larger epoch and does not reset model state itself.
+`free` releases all retained frames. Callback/routing failure must abort the
+session or leave the prepared receipt unregistered; it must never acknowledge
+an effect that the runtime did not accept.
+
+`meson test -C build request_ledger --print-errorlogs` checks delayed covered
+data, duplicate registration, overshoot, conflicting completion, effects outside
+completion coverage, stale requests/epochs, explicit retirement and resource
+failure. This is additional M5 protocol evidence, not yet a distributed simulator
+run or a finished authoritative worker coordinator.

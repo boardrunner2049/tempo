@@ -753,3 +753,35 @@ Final verification: all 38 Meson suites pass (Python ABI/binding suite 40.77 s).
 Broker and both wire suites pass with address/undefined-behavior sanitizers;
 generated declaration and whitespace checks pass. The test waits/reaps each
 forked broker/worker; a post-run process check finds no remaining test brokers.
+
+### M5 increment: request completion and effect receipt ledger
+
+Inspected revision `b0b0c7c`; preserved the existing broker implementation.
+Added public `request_ledger.h` and `src/transport/request_ledger.c`, installed
+header/library exports and generated CFFI declarations/layout coverage. The
+per-worker authority ledger records desired/granted/reached boundaries and
+checks request IDs, epochs, original stream order and actual production tags.
+It reuses `tempo_stream_t` for receipt coverage rather than maintaining another
+simulation clock. Effects are prepared/copied before routing and acknowledged
+only after registration. A completion arriving ahead of its covered data stays
+pending. Exact duplicate receipts are idempotent; conflicting duplicates,
+overshoot and completion preceding an effect fail with worker/request context.
+
+The public-library test exercises requested 10 ms / granted 8 ms / reached
+7.3 ms, two delayed effects, duplicate registration, stale completion after a
+new request, epoch reset, explicit transport retirement, premature request
+prefixes and bounded receipt exhaustion. The latter never discards required
+receipts or advances the prefix to escape a resource limit. Retired frame copies
+are freed only on an explicit caller retirement proof; current correlation and
+production/sequence limits remain outside reclaimed frame storage.
+
+This ledger is an operation-stream protocol service, not a completed worker or
+safe-grant scheduler. Its initial accepted categories are TIME_REQUEST, EVENT
+and REACHED with an admitted stream starting at sequence 1. Full session
+admission/control integration, native participant execution and authoritative
+conservative grant selection across workers remain M5 work. M6–M8 remain active.
+
+Verification: all 39 Meson suites pass (Python suite 41.21 s). The ledger,
+wire, typed-record and broker suites also pass in the address/undefined-behavior
+sanitizer build. Generated CFFI declarations and whitespace checks pass. No test
+broker or worker remains after the process tests.

@@ -12,6 +12,7 @@
 #include "tempo/wire.h"
 #include "tempo/wire_records.h"
 #include "tempo/broker.h"
+#include "tempo/request_ledger.h"
 #include "tempo/base.h"
 #include "tempo/event.h"
 #include "tempo/federation.h"
