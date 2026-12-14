@@ -1,0 +1,1474 @@
+From b7122d812a6740278b88c79855a85f3994df2b2f Mon Sep 17 00:00:00 2001
+From: Arslan8 <arslankhan52@gmail.com>
+Date: Mon, 14 Dec 2026 03:15:02 -0500
+Subject: [PATCH 2/2] Add native Tempo participant with observed QMP grants and
+ early-stop retargeting
+
+---
+ README.md                       |   3 +
+ adapters/tempo/budget_client.c  | 417 ++++++++++++++++++++++++++++++++
+ adapters/tempo/guest.toml.in    |  36 +++
+ adapters/tempo/meson.build      |  16 ++
+ adapters/tempo/probe.c          | 191 +++++++++++++++
+ adapters/tempo/smoke.py         |  76 ++++++
+ adapters/tempo/tempo.c          | 155 ++++++++++++
+ docs/CoSimulationSlave.md       |   8 +
+ docs/TempoNative.md             | 185 ++++++++++++++
+ include/fastdyn/budget_client.h |  46 ++++
+ include/fastdyn/tempo.h         |  26 ++
+ meson.build                     |   2 +
+ tests/integration/README.md     |  10 +
+ tests/unit/test_tempo_native.py | 172 +++++++++++++
+ 14 files changed, 1343 insertions(+)
+ create mode 100644 adapters/tempo/budget_client.c
+ create mode 100644 adapters/tempo/guest.toml.in
+ create mode 100644 adapters/tempo/meson.build
+ create mode 100644 adapters/tempo/probe.c
+ create mode 100644 adapters/tempo/smoke.py
+ create mode 100644 adapters/tempo/tempo.c
+ create mode 100644 docs/TempoNative.md
+ create mode 100644 include/fastdyn/budget_client.h
+ create mode 100644 include/fastdyn/tempo.h
+ create mode 100644 tests/unit/test_tempo_native.py
+
+diff --git a/README.md b/README.md
+index 4f2b81e..b2497d8 100644
+--- a/README.md
++++ b/README.md
+@@ -147,6 +147,9 @@ contract are documented in [Running FastDyn](docs/RunningFastDyn.md#compile-once
+ 
+ ## Documentation Map
+ 
++- [docs/TempoNative.md](docs/TempoNative.md): native Tempo participant, absolute
++  deadlines, live stopping/replay limits, and integration commands.
++
+ - `docs/Building.md`: `setup.sh` options, building by hand, `make` flags,
+   LibVIO, installing for model builds elsewhere.
+ - `docs/RunningFastDyn.md`: running a configuration, its outputs, logging, and
+diff --git a/adapters/tempo/budget_client.c b/adapters/tempo/budget_client.c
+new file mode 100644
+index 0000000..cedaa86
+--- /dev/null
++++ b/adapters/tempo/budget_client.c
+@@ -0,0 +1,417 @@
++#define _POSIX_C_SOURCE 200809L
++#include "fastdyn/budget_client.h"
++
++#include <errno.h>
++#include <limits.h>
++#include <stdarg.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <time.h>
++
++#include <fcntl.h>
++#include <json-c/json.h>
++#include <poll.h>
++#include <sys/socket.h>
++#include <sys/un.h>
++#include <unistd.h>
++
++#define FASTDYN_QMP_LIMIT 65536
++struct FastdynBudgetClient {
++    int fd, failure;
++    unsigned timeout_ms;
++    uint64_t sequence, granted, before;
++    bool stopped, active;
++    char input[FASTDYN_QMP_LIMIT];
++    size_t used;
++    char error[512];
++};
++static int budget_fail(FastdynBudgetClient *c, int rc, const char *format, ...) {
++    c->failure = rc;
++    va_list args;
++    va_start(args, format);
++    vsnprintf(c->error, sizeof(c->error), format, args);
++    va_end(args);
++    return rc;
++}
++static int64_t budget_wall_ms(void) {
++    struct timespec t;
++    if (clock_gettime(CLOCK_MONOTONIC, &t) < 0) {
++        return -1;
++    }
++    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
++}
++static int budget_poll(FastdynBudgetClient *c, short events, int64_t limit) {
++    for (;;) {
++        int64_t now = budget_wall_ms();
++        if (now < 0) {
++            return budget_fail(c, FASTDYN_BUDGET_IO, "monotonic clock failed");
++        }
++        if (now >= limit) {
++            return budget_fail(c, FASTDYN_BUDGET_TIMEOUT, "QMP operation timed out");
++        }
++        struct pollfd fd = {.fd = c->fd, .events = events};
++        int rc = poll(&fd, 1, (int)(limit - now));
++        if (rc < 0 && errno == EINTR) {
++            continue;
++        }
++        if (rc < 0) {
++            return budget_fail(c, FASTDYN_BUDGET_IO, "QMP poll: %s", strerror(errno));
++        }
++        if (!rc) {
++            continue;
++        }
++        if (fd.revents & events) {
++            return FASTDYN_BUDGET_OK;
++        }
++        return budget_fail(c, FASTDYN_BUDGET_IO, "QMP endpoint disconnected");
++    }
++}
++static int budget_read(FastdynBudgetClient *c, int64_t limit, struct json_object **out) {
++    *out = NULL;
++    for (;;) {
++        char *newline = memchr(c->input, '\n', c->used);
++        if (newline) {
++            size_t n = (size_t)(newline - c->input) + 1;
++            struct json_tokener *tok = json_tokener_new_ex(32);
++            if (!tok) {
++                return FASTDYN_BUDGET_MEMORY;
++            }
++            json_tokener_set_flags(tok, JSON_TOKENER_STRICT);
++            struct json_object *value = json_tokener_parse_ex(tok, c->input, (int)n);
++            bool valid = json_tokener_get_error(tok) == json_tokener_success &&
++                         json_object_is_type(value, json_type_object);
++            json_tokener_free(tok);
++            memmove(c->input, c->input + n, c->used - n);
++            c->used -= n;
++            if (!valid) {
++                json_object_put(value);
++                return budget_fail(c, FASTDYN_BUDGET_PROTOCOL, "malformed QMP JSON frame");
++            }
++            *out = value;
++            return FASTDYN_BUDGET_OK;
++        }
++        if (c->used == sizeof(c->input)) {
++            return budget_fail(c, FASTDYN_BUDGET_PROTOCOL, "QMP frame exceeds 65536 bytes");
++        }
++        int rc = budget_poll(c, POLLIN, limit);
++        if (rc < 0) {
++            return rc;
++        }
++        ssize_t n = recv(c->fd, c->input + c->used, sizeof(c->input) - c->used, 0);
++        if (n < 0 && (errno == EINTR || errno == EAGAIN)) {
++            continue;
++        }
++        if (n <= 0) {
++            return budget_fail(c, FASTDYN_BUDGET_IO, "QMP read disconnected");
++        }
++        c->used += (size_t)n;
++    }
++}
++static int budget_event(FastdynBudgetClient *c, struct json_object *message) {
++    struct json_object *event;
++    if (!json_object_object_get_ex(message, "event", &event)) {
++        return 0;
++    }
++    if (!json_object_is_type(event, json_type_string)) {
++        return budget_fail(c, FASTDYN_BUDGET_PROTOCOL, "invalid QMP event name");
++    }
++    const char *name = json_object_get_string(event);
++    if (!strcmp(name, "STOP")) {
++        c->stopped = true;
++    } else if (!strcmp(name, "RESUME")) {
++        c->stopped = false;
++    } else if (!strcmp(name, "SHUTDOWN")) {
++        return budget_fail(c, FASTDYN_BUDGET_SHUTDOWN, "guest shutdown during grant");
++    } else if (!strcmp(name, "RESET")) {
++        return budget_fail(c, FASTDYN_BUDGET_CONTRACT, "guest reset invalidated the run epoch");
++    }
++    return 1;
++}
++static int budget_command(FastdynBudgetClient *c, const char *name,
++                          const char *arguments, struct json_object **reply) {
++    *reply = NULL;
++    if (c->failure) {
++        return c->failure;
++    }
++    if (c->sequence == INT64_MAX) {
++        return budget_fail(c, FASTDYN_BUDGET_CONTRACT, "QMP request identity exhausted");
++    }
++    uint64_t id = ++c->sequence;
++    char request[256];
++    int written = snprintf(request, sizeof(request),
++        "{\"execute\":\"%s\",\"id\":%llu%s%s}", name, (unsigned long long)id,
++        arguments ? ",\"arguments\":" : "", arguments ? arguments : "");
++    if (written < 0 || (size_t)written >= sizeof(request)) {
++        return budget_fail(c, FASTDYN_BUDGET_PROTOCOL, "QMP request exceeds native limit");
++    }
++    const char *text = request;
++    size_t size = (size_t)written;
++    int64_t limit = budget_wall_ms() + c->timeout_ms;
++    int rc = FASTDYN_BUDGET_OK;
++    for (size_t sent = 0; sent < size + 1;) {
++        rc = budget_poll(c, POLLOUT, limit);
++        if (rc < 0) {
++            break;
++        }
++        ssize_t n = send(c->fd, sent < size ? text + sent : "\n",
++                         sent < size ? size - sent : 1, MSG_NOSIGNAL);
++        if (n < 0 && (errno == EINTR || errno == EAGAIN)) {
++            continue;
++        }
++        if (n <= 0) {
++            rc = budget_fail(c, FASTDYN_BUDGET_IO, "QMP write failed");
++            break;
++        }
++        sent += (size_t)n;
++    }
++    while (rc == FASTDYN_BUDGET_OK) {
++        struct json_object *message = NULL, *response_id = NULL, *value = NULL;
++        rc = budget_read(c, limit, &message);
++        if (rc < 0) {
++            break;
++        }
++        int event = budget_event(c, message);
++        if (event) {
++            json_object_put(message);
++            if (event < 0) {
++                rc = event;
++                break;
++            }
++            continue;
++        }
++        if (!json_object_object_get_ex(message, "id", &response_id) ||
++            !json_object_is_type(response_id, json_type_int) ||
++            json_object_get_int64(response_id) != (int64_t)id) {
++            rc = budget_fail(c, FASTDYN_BUDGET_PROTOCOL, "QMP stale or mismatched response to %s", name);
++        } else if (json_object_object_get_ex(message, "error", &value)) {
++            rc = budget_fail(c, FASTDYN_BUDGET_PROTOCOL, "QMP %s: %s", name,
++                             json_object_to_json_string(value));
++        } else if (json_object_object_get_ex(message, "return", &value)) {
++            *reply = json_object_get(value);
++            json_object_put(message);
++            return FASTDYN_BUDGET_OK;
++        } else {
++            rc = budget_fail(c, FASTDYN_BUDGET_PROTOCOL, "QMP response lacks return/error");
++        }
++        json_object_put(message);
++    }
++    return rc;
++}
++static int budget_decode(FastdynBudgetClient *c, struct json_object *value,
++                         FastdynBudgetState *out) {
++    struct json_object *current, *deadline, *exact;
++    if (!json_object_is_type(value, json_type_object) ||
++        !json_object_object_get_ex(value, "currenttime", &current) ||
++        !json_object_object_get_ex(value, "totalbudget", &deadline) ||
++        !json_object_object_get_ex(value, "exact", &exact) ||
++        !json_object_is_type(current, json_type_int) ||
++        !json_object_is_type(deadline, json_type_int) ||
++        !json_object_is_type(exact, json_type_boolean) ||
++        json_object_get_int64(current) < 0 || json_object_get_int64(deadline) < 0 ||
++        json_object_get_uint64(current) > INT64_MAX || json_object_get_uint64(deadline) > INT64_MAX) {
++        return budget_fail(c, FASTDYN_BUDGET_PROTOCOL, "malformed QMP budget state");
++    }
++    *out = (FastdynBudgetState){.current_ns = (uint64_t)json_object_get_int64(current),
++        .deadline_ns = (uint64_t)json_object_get_int64(deadline),
++        .exact = json_object_get_boolean(exact)};
++    if (!out->exact) {
++        return budget_fail(c, FASTDYN_BUDGET_CONTRACT, "guest does not provide exact budget stops");
++    }
++    return FASTDYN_BUDGET_OK;
++}
++int fastdyn_budget_query(FastdynBudgetClient *c, FastdynBudgetState *out) {
++    if (!c || !out) {
++        return FASTDYN_BUDGET_CONTRACT;
++    }
++    struct json_object *reply = NULL;
++    int rc = budget_command(c, "query-budget", NULL, &reply);
++    if (!rc) {
++        rc = budget_decode(c, reply, out);
++    }
++    json_object_put(reply);
++    return rc;
++}
++static int budget_paused(FastdynBudgetClient *c) {
++    struct json_object *reply = NULL, *running = NULL, *state = NULL;
++    int rc = budget_command(c, "query-status", NULL, &reply);
++    if (!rc && (!json_object_is_type(reply, json_type_object) ||
++        !json_object_object_get_ex(reply, "running", &running) ||
++        !json_object_is_type(running, json_type_boolean) || json_object_get_boolean(running) ||
++        !json_object_object_get_ex(reply, "status", &state) ||
++        !json_object_is_type(state, json_type_string) ||
++        (strcmp(json_object_get_string(state), "paused") && strcmp(json_object_get_string(state), "prelaunch")))) {
++        rc = budget_fail(c, FASTDYN_BUDGET_CONTRACT, "guest must be paused/prelaunch before a grant");
++    }
++    json_object_put(reply);
++    return rc;
++}
++int fastdyn_budget_grant(FastdynBudgetClient *c, uint64_t deadline) {
++    if (!c || c->active || deadline > INT64_MAX) {
++        return FASTDYN_BUDGET_CONTRACT;
++    }
++    int rc = budget_paused(c);
++    FastdynBudgetState state;
++    if (!rc) {
++        rc = fastdyn_budget_query(c, &state);
++    }
++    if (rc < 0) {
++        return rc;
++    }
++    if (deadline <= state.current_ns) {
++        return budget_fail(c, FASTDYN_BUDGET_CONTRACT, "grant deadline must follow observed current time");
++    }
++    struct json_object *reply = NULL;
++    char args[96];
++    int written = snprintf(args, sizeof(args), "{\"deadline\":%llu}",
++                           (unsigned long long)deadline);
++    if (written < 0 || (size_t)written >= sizeof(args)) {
++        return budget_fail(c, FASTDYN_BUDGET_PROTOCOL, "QMP deadline serialization failed");
++    }
++    c->stopped = false;
++    c->before = state.current_ns;
++    c->granted = deadline;
++    rc = budget_command(c, "run-until", args, &reply);
++    if (!rc) {
++        rc = budget_decode(c, reply, &state);
++    }
++    json_object_put(reply);
++    if (!rc && (state.deadline_ns != deadline || state.current_ns < c->before || state.current_ns > deadline)) {
++        rc = budget_fail(c, FASTDYN_BUDGET_CONTRACT, "run-until did not install the requested absolute deadline");
++    }
++    c->active = rc == FASTDYN_BUDGET_OK;
++    return rc;
++}
++int fastdyn_budget_pause(FastdynBudgetClient *c) {
++    if (!c || !c->active) {
++        return FASTDYN_BUDGET_CONTRACT;
++    }
++    struct json_object *reply = NULL;
++    int rc = budget_command(c, "stop", NULL, &reply);
++    json_object_put(reply);
++    return rc;
++}
++int fastdyn_budget_wait(FastdynBudgetClient *c, FastdynBudgetState *out) {
++    if (!c || !out || !c->active) {
++        return FASTDYN_BUDGET_CONTRACT;
++    }
++    int64_t limit = budget_wall_ms() + c->timeout_ms;
++    while (!c->stopped) {
++        struct json_object *message = NULL;
++        int rc = budget_read(c, limit, &message);
++        if (rc < 0) {
++            return rc;
++        }
++        rc = budget_event(c, message);
++        json_object_put(message);
++        if (rc <= 0) {
++            return rc < 0 ? rc : budget_fail(c, FASTDYN_BUDGET_PROTOCOL, "unexpected QMP response while waiting for STOP");
++        }
++    }
++    int rc = budget_paused(c);
++    if (!rc) {
++        rc = fastdyn_budget_query(c, out);
++    }
++    if (!rc && (out->current_ns < c->before || out->current_ns > c->granted ||
++                 out->deadline_ns != c->granted)) {
++        rc = budget_fail(c, FASTDYN_BUDGET_CONTRACT,
++                         "guest reached %llu outside grant [%llu,%llu] or changed its deadline",
++                         (unsigned long long)out->current_ns, (unsigned long long)c->before,
++                         (unsigned long long)c->granted);
++    }
++    if (!rc) {
++        c->active = false;
++    }
++    return rc;
++}
++int fastdyn_budget_open(const char *path, unsigned timeout_ms, FastdynBudgetClient **out,
++                        char *error, size_t capacity) {
++    if (error && capacity) {
++        snprintf(error, capacity, "invalid native budget client configuration");
++    }
++    if (!out) {
++        return FASTDYN_BUDGET_CONTRACT;
++    }
++    *out = NULL;
++    struct sockaddr_un address = {.sun_family = AF_UNIX};
++    if (!path || strlen(path) >= sizeof(address.sun_path) || !timeout_ms || timeout_ms > 3600000) {
++        return FASTDYN_BUDGET_CONTRACT;
++    }
++    FastdynBudgetClient *c = calloc(1, sizeof(*c));
++    if (!c) {
++        if (error && capacity) {
++            snprintf(error, capacity, "cannot allocate native budget client");
++        }
++        return FASTDYN_BUDGET_MEMORY;
++    }
++    c->fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
++    c->timeout_ms = timeout_ms;
++    memcpy(address.sun_path, path, strlen(path) + 1);
++    int rc = FASTDYN_BUDGET_OK;
++    if (c->fd < 0 || connect(c->fd, (struct sockaddr *)&address, sizeof(address)) < 0) {
++        rc = budget_fail(c, FASTDYN_BUDGET_IO, "connect QMP '%s': %s", path, strerror(errno));
++    }
++    struct json_object *reply = NULL, *greeting = NULL;
++    if (!rc) {
++        rc = budget_read(c, budget_wall_ms() + timeout_ms, &reply);
++    }
++    if (!rc && !json_object_object_get_ex(reply, "QMP", &greeting)) {
++        rc = budget_fail(c, FASTDYN_BUDGET_PROTOCOL, "missing QMP greeting");
++    }
++    json_object_put(reply);
++    reply = NULL;
++    if (!rc) {
++        rc = budget_command(c, "qmp_capabilities", NULL, &reply);
++    }
++    json_object_put(reply);
++    reply = NULL;
++    if (!rc) {
++        rc = budget_command(c, "query-commands", NULL, &reply);
++    }
++    if (!rc) {
++        bool found = false;
++        if (json_object_is_type(reply, json_type_array)) {
++            for (size_t i = 0; i < json_object_array_length(reply); i++) {
++                struct json_object *name = NULL;
++                if (json_object_object_get_ex(json_object_array_get_idx(reply, i), "name", &name) &&
++                    json_object_is_type(name, json_type_string) && !strcmp(json_object_get_string(name), "run-until")) {
++                    found = true;
++                }
++            }
++        }
++        if (!found) {
++            rc = budget_fail(c, FASTDYN_BUDGET_CONTRACT, "QEMU lacks native absolute run-until; cumulative run-for is unsafe after early return");
++        }
++    }
++    json_object_put(reply);
++    if (!rc) {
++        rc = budget_paused(c);
++    }
++    FastdynBudgetState state;
++    if (!rc) {
++        rc = fastdyn_budget_query(c, &state);
++    }
++    if (rc < 0) {
++        if (error && capacity) {
++            snprintf(error, capacity, "%s", c->error);
++        }
++        fastdyn_budget_close(c);
++        return rc;
++    }
++    if (error && capacity) {
++        error[0] = 0;
++    }
++    *out = c;
++    return FASTDYN_BUDGET_OK;
++}
++const char *fastdyn_budget_error(const FastdynBudgetClient *c) {
++    return c ? c->error : "invalid budget client";
++}
++void fastdyn_budget_close(FastdynBudgetClient *c) {
++    if (c) {
++        if (c->fd >= 0) {
++            close(c->fd);
++        }
++        free(c);
++    }
++}
+diff --git a/adapters/tempo/guest.toml.in b/adapters/tempo/guest.toml.in
+new file mode 100644
+index 0000000..4131d3c
+--- /dev/null
++++ b/adapters/tempo/guest.toml.in
+@@ -0,0 +1,36 @@
++# Render the path placeholders with the commands in docs/TempoNative.md.
++# The repository firmware runs without a world model in this timing test.
++[Machine]
++platform = "generic-cortexm"
++qemu_path = ${qemu}
++qmp_socket = ${qmp}
++stop_on_start = true
++exact_budget_stop = true
++icount = { shift = 5, sleep = false, align = false }
++display = "none"
++monitor_port = 0
++log_options = "none"
++reset_memory_files = true
++semihosting = true
++semihosting_config = "enable=on,target=native"
++
++[Device]
++[Device.Models]
++
++[Memory.main]
++id = "ram0"
++base_address = "0x20000000"
++memory_size = "8M"
++memory_type = "SRAM"
++backend = "file"
++memory_file = ${ram}
++share = true
++
++[CPU]
++[[CPU.cpu0]]
++arch = "arm"
++machine = "cortexm"
++cpu = "cortex-m3"
++binary = ${firmware}
++plugin_library = ${plugin}
++init_nsvtor = "0x08000000"
+diff --git a/adapters/tempo/meson.build b/adapters/tempo/meson.build
+new file mode 100644
+index 0000000..7d40806
+--- /dev/null
++++ b/adapters/tempo/meson.build
+@@ -0,0 +1,16 @@
++# Optional dependency direction: FastDyn -> installed Tempo, never the reverse.
++tempo_dep = dependency('tempo', required: false)
++budget_json_dep = dependency('json-c', required: false)
++if tempo_dep.found() and budget_json_dep.found()
++  fastdyn_tempo = shared_library('fastdyn_tempo', 'tempo.c', 'budget_client.c',
++    include_directories: include_directories('../../include'),
++    dependencies: [tempo_dep, budget_json_dep], install: true,
++    c_args: ['-std=c11', '-Wall', '-Wextra', '-Werror'])
++  fastdyn_tempo_probe = executable('fastdyn_tempo_probe', 'probe.c',
++    include_directories: include_directories('../../include'), dependencies: tempo_dep,
++    link_with: fastdyn_tempo, c_args: ['-std=c11', '-Wall', '-Wextra', '-Werror'])
++  install_headers('../../include/fastdyn/tempo.h', '../../include/fastdyn/budget_client.h',
++    subdir: 'fastdyn')
++else
++  message('native Tempo adapter: installed tempo/json-c SDK unavailable; skipping')
++endif
+diff --git a/adapters/tempo/probe.c b/adapters/tempo/probe.c
+new file mode 100644
+index 0000000..c8aadd8
+--- /dev/null
++++ b/adapters/tempo/probe.c
+@@ -0,0 +1,191 @@
++/* Native integration probe. Timing constants are test cases, not user settings. */
++#include "fastdyn/tempo.h"
++#include "fastdyn/budget_client.h"
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include <tempo/tempo.h>
++
++static int probe_retarget(const char *socket_path) {
++    FastdynBudgetClient *client = NULL;
++    FastdynBudgetState state = {0};
++    char error[512];
++    int rc = fastdyn_budget_open(socket_path, 10000, &client, error, sizeof(error));
++    if (rc < 0) {
++        fprintf(stderr, "%s\n", error);
++        return 1;
++    }
++    rc = fastdyn_budget_query(client, &state);
++    uint64_t before = state.current_ns;
++    uint64_t original = before + 60000000000ULL;
++    if (!rc) {
++        rc = fastdyn_budget_grant(client, original);
++    }
++    for (unsigned attempt = 0; !rc && state.current_ns == before && attempt < 100; attempt++) {
++        rc = fastdyn_budget_query(client, &state);
++    }
++    if (!rc && state.current_ns == before) {
++        rc = FASTDYN_BUDGET_CONTRACT;
++    }
++    if (!rc) {
++        rc = fastdyn_budget_pause(client);
++    }
++    if (!rc) {
++        rc = fastdyn_budget_wait(client, &state);
++    }
++    uint64_t early = state.current_ns;
++    if (!rc && (early >= original || state.deadline_ns != original)) {
++        rc = FASTDYN_BUDGET_CONTRACT;
++    }
++    uint64_t replacement = early + 500000;
++    if (!rc) {
++        rc = fastdyn_budget_grant(client, replacement);
++    }
++    if (!rc) {
++        rc = fastdyn_budget_wait(client, &state);
++    }
++    if (!rc && (state.current_ns != replacement || state.deadline_ns != replacement)) {
++        rc = FASTDYN_BUDGET_CONTRACT;
++    }
++    if (rc < 0) {
++        fprintf(stderr, "retarget: %s (%d)\n", fastdyn_budget_error(client), rc);
++    } else {
++        printf("early_ns=%llu old_deadline_ns=%llu replacement_ns=%llu reached_ns=%llu\n",
++               (unsigned long long)early, (unsigned long long)original,
++               (unsigned long long)replacement, (unsigned long long)state.current_ns);
++    }
++    fastdyn_budget_close(client);
++    return rc < 0;
++}
++typedef struct ProbeSink {
++    unsigned count;
++    tempo_tag_t tag;
++    int64_t value;
++} ProbeSink;
++static int probe_sink_initialize(void *self, const tempo_adapter_context_t *ctx,
++                                  tempo_capabilities_v2_t *caps) {
++    (void)self;
++    (void)ctx;
++    (void)caps;
++    return TEMPO_OK;
++}
++static int probe_sink_event(void *self, const tempo_message_t *message) {
++    ProbeSink *sink = self;
++    sink->count++;
++    sink->tag = message->receive;
++    sink->value = message->value.scalar.i64;
++    return TEMPO_OK;
++}
++static const tempo_adapter_t probe_sink = {TEMPO_V2_INIT(tempo_adapter_t),
++    .name = "stop-observer", .capabilities = {TEMPO_V2_INIT(tempo_capabilities_v2_t),
++        .resolution = 1, .features = TEMPO_FEATURE_EVENT | TEMPO_FEATURE_REGISTERED_WORK},
++    .initialize = probe_sink_initialize, .event = probe_sink_event};
++static int probe_runtime(const char *socket_path, bool early_fixture) {
++    FastdynTempoConfig adapter_config = {TEMPO_V2_INIT(FastdynTempoConfig),
++        .qmp_socket = socket_path, .timeout_ms = 10000, .resolution_ns = 32};
++    FastdynTempo *model = NULL;
++    char error[512];
++    int rc = fastdyn_tempo_open(&adapter_config, &model, error, sizeof(error));
++    if (rc < 0) {
++        fprintf(stderr, "%s\n", error);
++        return 1;
++    }
++    /* This run starts from reset. Retargeting is a separate fresh guest run. */
++    tempo_federation_spec_t *spec = tempo_spec_new();
++    tempo_plan_t *plan = NULL;
++    tempo_runtime_t *runtime = NULL;
++    bool bound = false;
++    uint32_t id, sink_id = 0;
++    ProbeSink sink = {0};
++    if (!spec) {
++        rc = TEMPO_ERR_NO_MEMORY;
++        goto done;
++    }
++#define PROBE_TRY(call) do { rc = (call); if (rc < 0) { goto done; } } while (0)
++    PROBE_TRY(tempo_spec_set_policy(spec, "conservative"));
++    PROBE_TRY(tempo_spec_set_end_time(spec, 6000000));
++    PROBE_TRY(tempo_spec_add_participant(spec, "firmware", "fastdyn", &id));
++    if (early_fixture) {
++        PROBE_TRY(tempo_spec_add_port(spec, id, "stop", TEMPO_PORT_OUTPUT, TEMPO_TYPE_INT64, 0, NULL));
++        PROBE_TRY(tempo_spec_add_participant(spec, "observer", "native-event", &sink_id));
++        PROBE_TRY(tempo_spec_add_port(spec, sink_id, "in", TEMPO_PORT_INPUT, TEMPO_TYPE_INT64, 0, NULL));
++        tempo_connection_config_t route = {TEMPO_V2_INIT(tempo_connection_config_t), .kind = TEMPO_COMM_EVENT};
++        PROBE_TRY(tempo_spec_connect(spec, "firmware.stop", "observer.in", &route, NULL));
++    }
++    plan = tempo_compile(spec, NULL);
++    if (!plan) {
++        rc = TEMPO_ERR_CONFIG;
++        goto done;
++    }
++    tempo_runtime_config_t config = {TEMPO_V2_INIT(tempo_runtime_config_t),
++        .end = 6000000, .work_budget = 1, .max_microsteps = 32,
++        .max_pending = 16, .max_payload = 128, .diagnostic_capacity = 128};
++    runtime = tempo_runtime_new(plan, &config);
++    if (!runtime) {
++        rc = TEMPO_ERR_NO_MEMORY;
++        goto done;
++    }
++    PROBE_TRY(tempo_runtime_bind(runtime, id, fastdyn_tempo_adapter(model), model));
++    bound = true;
++    if (early_fixture) {
++        PROBE_TRY(tempo_runtime_bind(runtime, sink_id, &probe_sink, &sink));
++    }
++    tempo_conservative_config_t policy = {TEMPO_V2_INIT(tempo_conservative_config_t),
++        .window = 500000, .stall_limit = 100};
++    PROBE_TRY(tempo_runtime_start(runtime, tempo_conservative_policy(), &policy));
++    PROBE_TRY(tempo_runtime_run(runtime));
++    if (rc != TEMPO_COMPLETE) {
++        rc = TEMPO_ERR_STATE;
++        goto done;
++    }
++    size_t count = 0;
++    const tempo_observation_t *records = tempo_runtime_observations(runtime, &count);
++    unsigned reached = 0;
++    for (size_t i = 0; i < count; i++) {
++        if (records[i].kind == TEMPO_OBS_REACHED) {
++            reached++;
++            if (!early_fixture && records[i].tag.time != (tempo_time_t)reached * 500000) {
++                rc = TEMPO_ERR_PARTICIPANT;
++                goto done;
++            }
++            if (!early_fixture) {
++                printf("grant_ns=%u ", reached * 500000);
++            }
++            printf("reached_ns=%llu\n", (unsigned long long)records[i].tag.time);
++        }
++    }
++    tempo_capabilities_v2_t caps;
++    PROBE_TRY(tempo_runtime_capabilities(runtime, 0, &caps));
++    if ((!early_fixture && reached != 12) ||
++        (early_fixture && (sink.count != 1 || sink.tag.time != 300000 ||
++                           sink.tag.microstep != 1 || sink.value != 300000)) ||
++        (caps.features & TEMPO_FEATURE_RESTORE_COMPLETE)) {
++        rc = TEMPO_ERR_PARTICIPANT;
++    }
++    printf("advance_calls=%llu grants=%llu capabilities=0x%llx\n",
++           (unsigned long long)tempo_runtime_statistics(runtime).advances,
++           (unsigned long long)tempo_runtime_statistics(runtime).grants,
++           (unsigned long long)caps.features);
++done:
++    if (rc < 0) {
++        fprintf(stderr, "adapter: %s; runtime: %s (%d)\n", fastdyn_tempo_error(model),
++                runtime ? tempo_runtime_error(runtime) : "setup", rc);
++    }
++    tempo_runtime_free(runtime);
++    if (!bound) {
++        fastdyn_tempo_free(model);
++    }
++    tempo_plan_free(plan);
++    tempo_spec_free(spec);
++    return rc < 0;
++}
++int main(int argc, char **argv) {
++    if (argc != 3 || (strcmp(argv[1], "runtime") && strcmp(argv[1], "retarget") && strcmp(argv[1], "early"))) {
++        fprintf(stderr, "usage: %s runtime|retarget|early QMP_SOCKET\n", argv[0]);
++        return 2;
++    }
++    return !strcmp(argv[1], "retarget") ? probe_retarget(argv[2]) :
++        probe_runtime(argv[2], !strcmp(argv[1], "early"));
++}
+diff --git a/adapters/tempo/smoke.py b/adapters/tempo/smoke.py
+new file mode 100644
+index 0000000..3f42e4d
+--- /dev/null
++++ b/adapters/tempo/smoke.py
+@@ -0,0 +1,76 @@
++"""Launch a configured guest through FastDyn and run the native integration probe."""
++from __future__ import annotations
++
++import argparse
++import multiprocessing
++import os
++from pathlib import Path
++import signal
++import subprocess
++import time
++import tomli as tomllib
++
++from fastdyn import run_config
++
++
++def launch(config: str, work: str) -> None:
++    """Own a guest process group; use the public FastDyn launch path."""
++    os.setsid()
++    with (Path(work) / "launch.log").open("w", encoding="utf-8") as log:
++        os.dup2(log.fileno(), 1)
++        os.dup2(log.fileno(), 2)
++        run_config(config, work_dir=work, persist_work_dir=True, build_fmu=False)
++
++
++def main() -> None:
++    parser = argparse.ArgumentParser()
++    parser.add_argument("--config", type=Path, required=True)
++    parser.add_argument("--probe", type=Path, required=True)
++    parser.add_argument("--work-dir", type=Path, required=True)
++    parser.add_argument("--mode", choices=("runtime", "retarget"), default="runtime")
++    args = parser.parse_args()
++    config = args.config.resolve()
++    data = tomllib.loads(config.read_text(encoding="utf-8"))
++    socket = Path(data["Machine"]["qmp_socket"])
++    if not socket.is_absolute():
++        socket = config.parent / socket
++    if socket.exists():
++        raise RuntimeError(f"refusing stale QMP endpoint: {socket}")
++    work = args.work_dir.resolve()
++    work.mkdir(parents=True, exist_ok=False)
++    process = multiprocessing.get_context("spawn").Process(
++        target=launch, args=(str(config), str(work))
++    )
++    process.start()
++    try:
++        limit = time.monotonic() + 20
++        while not socket.exists():
++            if not process.is_alive():
++                raise RuntimeError(f"FastDyn exited before QMP; inspect {work / 'launch.log'}")
++            if time.monotonic() >= limit:
++                raise RuntimeError("FastDyn QMP startup timed out")
++            time.sleep(0.02)
++        result = subprocess.run(
++            [str(args.probe.resolve()), args.mode, str(socket)],
++            capture_output=True, text=True, timeout=30, check=False,
++        )
++        (work / "native.stdout").write_text(result.stdout, encoding="utf-8")
++        (work / "native.stderr").write_text(result.stderr, encoding="utf-8")
++        print(result.stdout, end="")
++        if result.returncode:
++            raise RuntimeError(f"native probe failed: {result.stderr}")
++    finally:
++        try:
++            os.killpg(process.pid, signal.SIGTERM)
++        except ProcessLookupError:
++            process.terminate()
++        process.join(5)
++        if process.is_alive():
++            os.killpg(process.pid, signal.SIGKILL)
++            process.join(5)
++        if process.is_alive():
++            raise RuntimeError("FastDyn process group did not terminate")
++
++
++if __name__ == "__main__":
++    main()
+diff --git a/adapters/tempo/tempo.c b/adapters/tempo/tempo.c
+new file mode 100644
+index 0000000..d2ee3e1
+--- /dev/null
++++ b/adapters/tempo/tempo.c
+@@ -0,0 +1,155 @@
++#include "fastdyn/tempo.h"
++
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#include "fastdyn/budget_client.h"
++
++struct FastdynTempo {
++    FastdynBudgetClient *client;
++    tempo_adapter_t adapter;
++    const tempo_adapter_context_t *context;
++    tempo_time_t time;
++    bool report_stop;
++    char error[512];
++};
++static int tempo_budget_result(FastdynTempo *self, int result) {
++    if (result == FASTDYN_BUDGET_OK) {
++        return TEMPO_OK;
++    }
++    snprintf(self->error, sizeof(self->error), "%s", fastdyn_budget_error(self->client));
++    switch (result) {
++    case FASTDYN_BUDGET_MEMORY:
++        return TEMPO_ERR_NO_MEMORY;
++    case FASTDYN_BUDGET_CONTRACT:
++        return TEMPO_ERR_PARTICIPANT;
++    case FASTDYN_BUDGET_PROTOCOL:
++        return TEMPO_ERR_CONFIG;
++    default:
++        return TEMPO_ERR_IO;
++    }
++}
++static int tempo_budget_initialize(void *opaque, const tempo_adapter_context_t *context,
++                                    tempo_capabilities_v2_t *actual) {
++    FastdynTempo *self = opaque;
++    (void)actual;
++    if (context->n_inputs || context->n_outputs > 1 ||
++        (context->n_outputs && (context->output_desc[0].type != TEMPO_TYPE_INT64 ||
++                               strcmp(context->output_desc[0].name, "stop")))) {
++        snprintf(self->error, sizeof(self->error), "FastDyn profile supports no inputs and optional INT64 output 'stop'");
++        return TEMPO_ERR_UNSUPPORTED;
++    }
++    FastdynBudgetState state;
++    int rc = tempo_budget_result(self, fastdyn_budget_query(self->client, &state));
++    if (rc < 0) {
++        return rc;
++    }
++    if (context->start.time != state.current_ns || context->start.microstep) {
++        snprintf(self->error, sizeof(self->error), "FastDyn observed start %llu differs from Tempo start %llu",
++                 (unsigned long long)state.current_ns, (unsigned long long)context->start.time);
++        return TEMPO_ERR_PARTICIPANT;
++    }
++    self->context = context;
++    self->time = state.current_ns;
++    self->report_stop = context->n_outputs == 1;
++    return TEMPO_OK;
++}
++static int tempo_budget_advance(void *opaque, const tempo_time_grant_t *grant,
++                                tempo_step_result_t *result) {
++    FastdynTempo *self = opaque;
++    if (grant->provisional || grant->allowed.time <= self->time ||
++        grant->allowed.microstep ||
++        (grant->phase != TEMPO_PRE_EVENT && grant->phase != TEMPO_CLOSED_BOUNDARY)) {
++        snprintf(self->error, sizeof(self->error), "FastDyn requires a positive irrevocable grant");
++        return TEMPO_ERR_UNSUPPORTED;
++    }
++    FastdynBudgetState state;
++    int rc = tempo_budget_result(self, fastdyn_budget_query(self->client, &state));
++    if (rc < 0) {
++        return rc;
++    }
++    if (state.current_ns != self->time) {
++        snprintf(self->error, sizeof(self->error), "another owner advanced the FastDyn clock");
++        return TEMPO_ERR_PARTICIPANT;
++    }
++    rc = tempo_budget_result(self, fastdyn_budget_grant(self->client, grant->allowed.time));
++    if (rc < 0) {
++        return rc;
++    }
++    rc = tempo_budget_result(self, fastdyn_budget_wait(self->client, &state));
++    if (rc < 0) {
++        return rc;
++    }
++    self->time = state.current_ns;
++    bool early = self->time < grant->allowed.time;
++    *result = (tempo_step_result_t){.request_id = grant->request_id,
++        .reached = tempo_tag(self->time, 0), .phase = TEMPO_PRE_EVENT,
++        .reason = early ? TEMPO_EVENT : TEMPO_TARGET_REACHED};
++    if (early && self->report_stop) {
++        tempo_payload_t value = {.type = TEMPO_TYPE_INT64, .scalar.i64 = (int64_t)self->time};
++        return tempo_emit(self->context, 0, result->reached, &value);
++    }
++    return TEMPO_OK;
++}
++static int tempo_budget_bound(void *opaque, tempo_bound_t *bound) {
++    FastdynTempo *self = opaque;
++    /* No incoming model inputs in this profile. Future guest execution can
++     * still stop at this physical time, so the endpoint is deliberately open. */
++    *bound = (tempo_bound_t){.tag = tempo_tag(self->time, 0), .known = 1,
++                           .phase = TEMPO_PRE_EVENT};
++    return TEMPO_OK;
++}
++static void tempo_budget_destroy(void *opaque) {
++    fastdyn_tempo_free(opaque);
++}
++int fastdyn_tempo_open(const FastdynTempoConfig *config, FastdynTempo **out,
++                       char *error, size_t capacity) {
++    if (error && capacity) {
++        snprintf(error, capacity, "invalid FastDyn Tempo configuration");
++    }
++    if (!out) {
++        return TEMPO_ERR_INVALID_ARG;
++    }
++    *out = NULL;
++    if (!config || config->abi_version != TEMPO_ABI_V2 || config->struct_size != sizeof(*config) ||
++        config->reserved || !config->resolution_ns || config->resolution_ns == TEMPO_TIME_NEVER) {
++        return TEMPO_ERR_INVALID_ARG;
++    }
++    FastdynTempo *self = calloc(1, sizeof(*self));
++    if (!self) {
++        if (error && capacity) {
++            snprintf(error, capacity, "cannot allocate FastDyn Tempo adapter");
++        }
++        return TEMPO_ERR_NO_MEMORY;
++    }
++    int rc = fastdyn_budget_open(config->qmp_socket, config->timeout_ms, &self->client,
++                                 error, capacity);
++    if (rc < 0) {
++        free(self);
++        return rc == FASTDYN_BUDGET_MEMORY ? TEMPO_ERR_NO_MEMORY : TEMPO_ERR_UNSUPPORTED;
++    }
++    self->adapter = (tempo_adapter_t){TEMPO_V2_INIT(tempo_adapter_t), .name = "fastdyn-budget",
++        .capabilities = {TEMPO_V2_INIT(tempo_capabilities_v2_t), .resolution = config->resolution_ns,
++            .features = TEMPO_FEATURE_VARIABLE_STEP | TEMPO_FEATURE_PRE_EVENT |
++                        TEMPO_FEATURE_EARLY_RETURN | TEMPO_FEATURE_OUTPUT_BOUND},
++        .initialize = tempo_budget_initialize, .advance = tempo_budget_advance,
++        .output_bound = tempo_budget_bound, .destroy = tempo_budget_destroy};
++    if (error && capacity) {
++        error[0] = 0;
++    }
++    *out = self;
++    return TEMPO_OK;
++}
++const tempo_adapter_t *fastdyn_tempo_adapter(const FastdynTempo *self) {
++    return self ? &self->adapter : NULL;
++}
++const char *fastdyn_tempo_error(const FastdynTempo *self) {
++    return self ? self->error : "invalid FastDyn Tempo instance";
++}
++void fastdyn_tempo_free(FastdynTempo *self) {
++    if (self) {
++        fastdyn_budget_close(self->client);
++        free(self);
++    }
++}
+diff --git a/docs/CoSimulationSlave.md b/docs/CoSimulationSlave.md
+index 68cfcfe..e1d6d56 100644
+--- a/docs/CoSimulationSlave.md
++++ b/docs/CoSimulationSlave.md
+@@ -557,3 +557,11 @@ interface. `patches/qemu-fastdyn-plugin-icount.patch` now also carries:
+ See [CoSimulationOverview.md](CoSimulationOverview.md) for how this fits with
+ the world_model physics plugin, and [WorldPlugin.md](WorldPlugin.md) for the
+ RLC model the demonstration configuration drives.
++
++## Native Tempo and absolute retargeting
++
++The [native Tempo adapter](TempoNative.md) uses the additive `run-until` patch
++to replace an unfinished deadline after an early STOP. The cumulative `run-for`
++protocol above is retained for compatibility, but `target-currenttime` must not
++be added to it while older budget remains. The native path waits for STOP and
++queries actual time; it rejects absent absolute-deadline or exact-stop support.
+diff --git a/docs/TempoNative.md b/docs/TempoNative.md
+new file mode 100644
+index 0000000..6b1b878
+--- /dev/null
++++ b/docs/TempoNative.md
+@@ -0,0 +1,185 @@
++# Native Tempo participant
++
++FastDyn owns `adapters/tempo/`, an optional native adapter against installed
++Tempo public headers/library. Tempo has no QEMU/FastDyn dependency. FastDyn's
++Meson build detects `tempo` and `json-c` with pkg-config and otherwise skips this
++adapter. No Python callback executes in the grant/stop/query/event loop.
++
++The initial profile is deliberately source-only. The guest starts paused under
++deterministic instruction-count time, and accepts positive conservative grants.
++It has no modeled input ports. An optional INT64 output named `stop` emits every
++externally requested early STOP at the **observed guest time**. Normal deadline
++stops are runtime observations and do not invent model events. This is not a GPIO,
++network or arbitrary device-I/O adapter: those interfaces need timestamped effect
++and input application contracts. Guest host output such as semihosting is allowed
++only for this irrevocable conservative profile. No complete device restoration,
++reset, algebraic evaluation, numerical trials or Time Warp is advertised.
++
++Virtual time is QEMU's deterministic instruction-count model, not a claim of
++hardware-cycle accuracy. The example uses `shift=5`, or 32 ns per retired
++instruction. Its adapter resolution is 32 ns. Query results are authoritative;
++requested time is never substituted for reached time.
++
++## Absolute deadlines and early stops
++
++FastDyn's QEMU extension `run-until(deadline)` replaces the old outstanding
++budget while the VM is paused/prelaunch, installs its timer, then resumes.
++A running VM, past/equal deadline or deadline beyond signed 64-bit virtual time
++is rejected without changing its budget. This is an additive generic QMP API;
++legacy cumulative `run-for` is unchanged. The patch is
++`patches/qemu-budget-absolute-deadline.patch`, against the pinned QEMU commit
++`51ae96fed4afb2bfb05538c27c509d3d98c1c34f`. Apply it to a clean matching checkout.
++Do not reapply the older combined icount patch: this base already contains it.
++
++The native client rejects QEMU without `run-until`. It verifies paused state,
++queries actual current time and exact-stop mode, sends the absolute deadline,
++waits for STOP, and queries again. STOP can precede the command's reply; it is
++retained. The reply merely acknowledges a grant. Unused budget after an early
++stop is replaced, never added to `target-currenttime`. No second owner may move
++the clock. Overshoot, regression, reset, shutdown, mismatched request IDs,
++malformed/oversized frames and loss of the exact-mode guarantee fail the run.
++
++The current FastDyn baseline had commented out the call enabling exact budget
++stops despite forwarding the configuration setting. This change restores that
++existing call. A live pre-fix run reported `exact=false` and was rejected; the
++post-fix run landed on all twelve deadlines. A configuration flag alone is not
++used as evidence of actual stopping behavior.
++
++QMP uses bounded newline-delimited JSON on one ordered Unix stream. Partial
++reads/writes are handled. Requests carry monotonically increasing IDs. Frames
++are limited to 65536 bytes and parser depth to 32. Deadlines for host I/O use a
++monotonic wall clock, independently of simulation time. Close releases only the
++connection; the launcher owns and cleans up the guest process group. No reconnect
++or reset recovery is attempted after protocol failure.
++
++## Public ownership and capabilities
++
++`fastdyn_tempo_open` consumes a `FastdynTempoConfig` with Tempo ABI/version and
++structure size, socket, timeout and declared resolution. It connects and checks
++the real protocol before binding. After successful `tempo_runtime_bind`, Tempo
++owns exactly one destruction; on a bind failure the caller frees the instance.
++`fastdyn_tempo_error` retains the adapter diagnostic. Callback failure propagates
++to Tempo's participant error.
++
++The advertised mask is VARIABLE_STEP, PRE_EVENT, EARLY_RETURN and OUTPUT_BOUND
++(0x102c). Output bounds are open at observed local time; the adapter never claims
++that an empty host receive buffer excludes a same-time future stop. With no
++modeled inputs, grants can stop at the pre-event boundary; a closed grant permits
++the adapter to return the weaker pre-event phase. Internal firmware state is not
++an exact input API. Connecting input ports or requesting restoration is rejected.
++
++`fastdyn_budget_open/grant/wait/query/pause/close` expose the native protocol
++client separately. One owner and one outstanding grant are permitted. On error,
++close the client and fail the run. A pause requests an external synchronization
++stop; wait reports the resulting actual tag. It does not invent a predetermined
++event timestamp.
++
++## Reproduce
++
++Set `FASTDYN_ROOT`, `TEMPO_SOURCE`, `QEMU_SOURCE` and a new `WORK` directory to
++configured absolute paths. QEMU_SOURCE must be the pinned checkout above, or the
++same checkout with this patch already applied. The example uses a fresh isolated
++build; it does not delete existing user builds.
++
++```sh
++# Install the Tempo SDK (the adapter never uses private includes).
++meson setup "$WORK/tempo-build" "$TEMPO_SOURCE" --prefix="$WORK/tempo-sdk" -Dfmi=disabled
++meson compile -C "$WORK/tempo-build"
++meson install -C "$WORK/tempo-build"
++# Set this to the installed pkg-config directory printed by installation.
++export TEMPO_PKGCONFIG
++
++# Apply only if not already present.
++git -C "$QEMU_SOURCE" apply "$FASTDYN_ROOT/patches/qemu-budget-absolute-deadline.patch"
++mkdir -p "$WORK/qemu-build"
++cd "$WORK/qemu-build"
++"$QEMU_SOURCE/configure" --target-list=arm-softmmu --enable-plugins \
++  --disable-docs --disable-werror --disable-gtk --disable-sdl --disable-vnc --disable-slirp
++ninja -j 6 qemu-system-arm
++
++meson setup "$WORK/fastdyn-build" "$FASTDYN_ROOT" \
++  --pkg-config-path="$TEMPO_PKGCONFIG" -Dqemu_path="$QEMU_SOURCE" \
++  -Ddevice_models=false -Denable_phy=false
++meson compile -C "$WORK/fastdyn-build"
++# Use the project's Python environment/dependencies and public run API.
++export FASTDYN_PYTHON
++# Firmware source and reproducible build already live in FastDyn.
++"$FASTDYN_ROOT/tests/firmwares/world_rlc_gpio/build.sh"
++```
++
++The qemu build directory is explicit in the rendered configuration, so it need
++not be the default in-tree location recorded in FastDyn's build metadata.
++Render two fresh configurations (all settings remain in TOML):
++
++```sh
++"$FASTDYN_PYTHON" - <<'PY'
++import json, os
++from pathlib import Path
++from string import Template
++root, work = Path(os.environ['FASTDYN_ROOT']), Path(os.environ['WORK'])
++template = Template((root / 'adapters/tempo/guest.toml.in').read_text())
++for mode in ('runtime', 'retarget'):
++    values = dict(qemu=work/'qemu-build/qemu-system-arm', qmp=work/f'{mode}.qmp',
++                  ram=work/f'{mode}.ram', plugin=work/'fastdyn-build/libfastdyn.so',
++                  firmware=root/'tests/binaries/world_rlc_gpio/world_rlc_gpio.elf')
++    (work/f'{mode}.toml').write_text(template.substitute(
++        {key: json.dumps(str(value)) for key, value in values.items()}))
++PY
++for mode in runtime retarget; do
++  "$FASTDYN_PYTHON" "$FASTDYN_ROOT/adapters/tempo/smoke.py" \
++    --config "$WORK/$mode.toml" --mode "$mode" --work-dir "$WORK/$mode-run" \
++    --probe "$WORK/fastdyn-build/adapters/tempo/fastdyn_tempo_probe"
++done
++```
++
++`smoke.py` only configures/launches/reaps via `fastdyn.run_config`; the native
++probe performs every repeated grant and exchange. The runtime test requests
++500000, 1000000, …, 6000000 ns and checks all twelve actual reached tags. The
++retarget test grants 60 s, waits for observed positive progress, requests an
++external stop, and replaces the remaining budget with `observed+500000 ns`.
++It checks exact arrival at that shorter deadline. The early stop's time can vary
++with host scheduling; it is recorded, not chosen from wall-clock duration.
++
++Protocol tests require the installed SDK but no QEMU:
++
++```sh
++PKG_CONFIG_PATH="$TEMPO_PKGCONFIG" "$FASTDYN_PYTHON" -m pytest -q \
++  "$FASTDYN_ROOT/tests/unit/test_tempo_native.py"
++# Optional native client/adapter sanitizer run:
++PKG_CONFIG_PATH="$TEMPO_PKGCONFIG" FASTDYN_NATIVE_TEST_CFLAGS='-fsanitize=address,undefined -fno-omit-frame-pointer' \
++  "$FASTDYN_PYTHON" -m pytest -q "$FASTDYN_ROOT/tests/unit/test_tempo_native.py"
++```
++
++The deterministic peer tests preserve a 300000 ns early STOP as an exact event,
++including its next microstep at a native event observer, and verify rescheduling.
++They also test fragmented messages, STOP-before-reply, stale IDs, old protocol,
++inexact stops, malformed clock fields, oversized frames, overshoot, worker death
++and shutdown. Both normal and sanitizer runs passed 12 tests. Live evidence:
++12/12 deadlines exact; one positive early stop at 4803168 ns, old deadline
++60000000000 ns, replacement and reached time both 5303168 ns. No CPU/RAM snapshot
++is used or advertised. This is conservative native evidence, not optimistic
++firmware support or arbitrary co-simulation I/O support.
++
++
++## Validation record
++
++Inspected FastDyn base `dd2205ca74d04f9de52aa25f97e23651fa279a24` and QEMU
++base `51ae96fed4afb2bfb05538c27c509d3d98c1c34f`. The tested QEMU patch commit
++is `a30a2f7` (the patch above is identical). GCC 9.5.0, Python 3.12 and a Linux
++x86_64 host were used. The existing minimal workload passed through `run_config`.
++The full unit suite passed **364 tests, 21 skipped** with its checkout prerequisites
++available. Earlier failures identified the absent CMSIS-SVD catalog and QEMU
++headers, not adapter failures. Initialize the catalog and expose the matching
++QEMU plugin headers when running the broader suite:
++
++```sh
++git -C "$FASTDYN_ROOT" submodule update --init third_party/common/cmsis-svd-data
++# The checkout model builder expects third_party/common/qemu or a qemu/ link.
++# CPATH also supplies headers to tests invoking clang directly.
++CPATH="$QEMU_SOURCE/include" PKG_CONFIG_PATH="$TEMPO_PKGCONFIG" \
++  "$FASTDYN_PYTHON" -m pytest -q "$FASTDYN_ROOT/tests/unit"
++```
++
++These are correctness checks, not a performance comparison. The native adapter
++uses only installed Tempo headers and its shared library; no internal test
++library is linked. The optional package is skipped when that SDK is absent.
+diff --git a/include/fastdyn/budget_client.h b/include/fastdyn/budget_client.h
+new file mode 100644
+index 0000000..ea45ced
+--- /dev/null
++++ b/include/fastdyn/budget_client.h
+@@ -0,0 +1,46 @@
++#ifndef FASTDYN_BUDGET_CLIENT_H
++#define FASTDYN_BUDGET_CLIENT_H
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++/** Native QMP budget client. One owner, one outstanding grant; no callbacks.
++ * Close releases the connection but never kills the caller-owned guest.
++ * Wall time is used only for bounded I/O waits, never for simulated tags. */
++typedef struct FastdynBudgetClient FastdynBudgetClient;
++typedef struct FastdynBudgetState {
++    uint64_t current_ns;
++    uint64_t deadline_ns;
++    bool exact;
++} FastdynBudgetState;
++typedef enum FastdynBudgetResult {
++    FASTDYN_BUDGET_OK = 0,
++    FASTDYN_BUDGET_IO = -1,
++    FASTDYN_BUDGET_PROTOCOL = -2,
++    FASTDYN_BUDGET_TIMEOUT = -3,
++    FASTDYN_BUDGET_SHUTDOWN = -4,
++    FASTDYN_BUDGET_CONTRACT = -5,
++    FASTDYN_BUDGET_MEMORY = -6
++} FastdynBudgetResult;
++/** @brief Connect an existing paused guest, negotiate QMP and verify run-until.
++ * The socket path is copied. timeout_ms bounds each operation, including the
++ * complete response (fragment arrivals do not restart the timeout). On failure
++ * *out is NULL and error is populated. No guest time is authorized by open. */
++int fastdyn_budget_open(const char *socket_path, unsigned timeout_ms,
++                        FastdynBudgetClient **out, char *error, size_t capacity);
++/** @brief Read observed clock/budget; does not grant time. */
++int fastdyn_budget_query(FastdynBudgetClient *, FastdynBudgetState *);
++/** @brief Replace an old outstanding deadline, then resume asynchronously.
++ * Requires no client grant in flight and a paused guest. Never adds a delta to
++ * cumulative budget. A response acknowledges installation, not completion. */
++int fastdyn_budget_grant(FastdynBudgetClient *, uint64_t deadline);
++/** @brief Wait for STOP, then query actual reached time. Allows early return;
++ * overshoot, clock regression, loss of exact mode and reset are contract errors. */
++int fastdyn_budget_wait(FastdynBudgetClient *, FastdynBudgetState *);
++/** @brief Request an external synchronization stop on the active grant.
++ * The returned STOP/query time is the observed time, not the requested deadline. */
++int fastdyn_budget_pause(FastdynBudgetClient *);
++/** @brief Borrow diagnostic text until the next operation/close. */
++const char *fastdyn_budget_error(const FastdynBudgetClient *);
++/** @brief Release connection and memory; guest lifetime remains caller-owned. */
++void fastdyn_budget_close(FastdynBudgetClient *);
++#endif
+diff --git a/include/fastdyn/tempo.h b/include/fastdyn/tempo.h
+new file mode 100644
+index 0000000..764aca9
+--- /dev/null
++++ b/include/fastdyn/tempo.h
+@@ -0,0 +1,26 @@
++#ifndef FASTDYN_TEMPO_H
++#define FASTDYN_TEMPO_H
++#include <tempo/adapter.h>
++/** Conservative source-only firmware profile. No register/RAM-only restore,
++ * input injection, sampled coupling or unbuffered external I/O is supported.
++ * An optional INT64 output 'stop' reports externally requested early STOPs at
++ * observed guest time; ordinary deadlines are observations, not model events. */
++typedef struct FastdynTempo FastdynTempo;
++typedef struct FastdynTempoConfig {
++    uint32_t abi_version, struct_size;
++    const char *qmp_socket;
++    uint32_t timeout_ms, reserved;
++    tempo_time_t resolution_ns;
++} FastdynTempoConfig;
++/** @brief Connect and verify a paused, exact-stop, absolute-budget guest.
++ * The run launcher owns guest lifetime. Successful tempo_runtime_bind transfers
++ * this object's destruction to Tempo; otherwise call fastdyn_tempo_free. */
++int fastdyn_tempo_open(const FastdynTempoConfig *, FastdynTempo **out,
++                       char *error, size_t capacity);
++/** @brief Borrow the descriptor until instance destruction. */
++const tempo_adapter_t *fastdyn_tempo_adapter(const FastdynTempo *);
++/** @brief Borrow the last adapter diagnostic. */
++const char *fastdyn_tempo_error(const FastdynTempo *);
++/** @brief Release an unbound adapter; does not shut down its guest. */
++void fastdyn_tempo_free(FastdynTempo *);
++#endif
+diff --git a/meson.build b/meson.build
+index 7fd5e02..1eb00dc 100644
+--- a/meson.build
++++ b/meson.build
+@@ -265,3 +265,5 @@ pkgconfig.generate(
+   libraries: ['-L${libdir}', '-lfastdyn'],
+   variables: ['model_abi=2']
+ )
++
++subdir('adapters/tempo')
+diff --git a/tests/integration/README.md b/tests/integration/README.md
+index 8a77b5e..3976600 100644
+--- a/tests/integration/README.md
++++ b/tests/integration/README.md
+@@ -202,3 +202,13 @@ tests/integration/run_freertos_stm32f429i_led_smoke.sh
+ 
+ The fixture and its matching config are documented in
+ [`tests/firmwares/freertos_stm32f429i_discovery/`](../firmwares/freertos_stm32f429i_discovery/).
++
++## Native Tempo conservative participant
++
++[TempoNative.md](../../docs/TempoNative.md) describes the installed Tempo SDK,
++patched QEMU, json-c and FastDyn Python prerequisites. Its two `smoke.py` modes
++run the repository world_rlc_gpio firmware without a physics plugin: native
++Tempo scheduling verifies twelve exact deadlines; native client retargeting
++replaces an unfinished cumulative grant after an external stop. Python owns
++launch/cleanup only. Use fresh output directories; logs and reached-time records
++are retained there. No QEMU dependency is added to Tempo core tests.
+diff --git a/tests/unit/test_tempo_native.py b/tests/unit/test_tempo_native.py
+new file mode 100644
+index 0000000..234fd5c
+--- /dev/null
++++ b/tests/unit/test_tempo_native.py
+@@ -0,0 +1,172 @@
++"""Exercise the native Tempo adapter against a deterministic fragmented QMP peer."""
++from __future__ import annotations
++
++import json
++import os
++from pathlib import Path
++import shlex
++import socket
++import subprocess
++import threading
++
++import pytest
++
++from fastdyn.paths import repo_root
++
++
++@pytest.fixture(scope="module")
++def native_probe(tmp_path_factory):
++    root = repo_root()
++    flags = subprocess.run(
++        ["pkg-config", "--cflags", "--libs", "tempo", "json-c"],
++        capture_output=True, text=True, check=False,
++    )
++    if root is None or flags.returncode:
++        pytest.skip("native Tempo tests require installed tempo/json-c SDKs")
++    libdir = subprocess.check_output(
++        ["pkg-config", "--variable=libdir", "tempo"], text=True
++    ).strip()
++    binary = tmp_path_factory.mktemp("native-tempo") / "probe"
++    command = [os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra", "-Werror"]
++    command += shlex.split(os.environ.get("FASTDYN_NATIVE_TEST_CFLAGS", ""))
++    command += ["-I", str(root / "include")]
++    command += [str(root / "adapters/tempo" / name) for name in
++                ("budget_client.c", "tempo.c", "probe.c")]
++    command += shlex.split(flags.stdout) + [f"-Wl,-rpath,{libdir}", "-o", str(binary)]
++    subprocess.run(command, check=True)
++    return binary
++
++
++class Peer:
++    """Test transport only; all participant and grant logic stays native."""
++
++    def __init__(self, path: Path, case: str):
++        self.path = str(path)
++        self.case = case
++        self.current = self.deadline = self.grants = 0
++        self.running = False
++        self.commands = []
++        self.listener = socket.socket(socket.AF_UNIX)
++        self.listener.bind(self.path)
++        self.listener.listen(1)
++        self.connection = None
++        self.thread = threading.Thread(target=self.serve, daemon=True)
++        self.thread.start()
++
++    def send(self, value):
++        frame = (json.dumps(value) + "\n").encode()
++        # The receiver must retain incomplete fields/frames across reads.
++        for start in range(0, len(frame), 7):
++            self.connection.sendall(frame[start:start + 7])
++
++    def budget(self):
++        return {"currenttime": self.current, "totalbudget": self.deadline,
++                "exact": self.case != "inexact"}
++
++    def serve(self):
++        try:
++            self.connection, _ = self.listener.accept()
++            self.send({"QMP": {"version": {"qemu": {"major": 10}}}})
++            stream = self.connection.makefile("rb")
++            for line in stream:
++                request = json.loads(line)
++                name = request["execute"]
++                self.commands.append((name, request.get("arguments", {})))
++                reply = {}
++                stop_after = False
++                if name == "query-commands":
++                    reply = [] if self.case == "old" else [{"name": "run-until"}]
++                elif name == "query-status":
++                    reply = {"running": self.running,
++                             "status": "running" if self.running else "paused"}
++                elif name == "query-budget":
++                    if self.running:
++                        self.current += 100000
++                    reply = self.budget()
++                    if self.case == "clock_type":
++                        reply["currenttime"] = "0"
++                elif name == "run-until":
++                    assert not self.running
++                    self.grants += 1
++                    previous = self.current
++                    self.deadline = request["arguments"]["deadline"]
++                    self.send({"event": "RESUME"})
++                    if self.case == "retarget" and self.grants == 1:
++                        self.running = True
++                    else:
++                        self.current = (300000 if self.case == "early" and self.grants == 1
++                                        else self.deadline + (32 if self.case == "overshoot" else 0))
++                        stop_after = True
++                    reply = self.budget() | {"currenttime": previous}
++                    if self.case == "stop_first":
++                        self.send({"event": "STOP"})
++                        stop_after = False
++                    if self.case == "oversize":
++                        self.connection.sendall(b"{" * 65536)
++                        continue
++                    if self.case == "dead":
++                        return
++                    if self.case == "shutdown":
++                        self.send({"event": "SHUTDOWN"})
++                        return
++                elif name == "stop":
++                    self.running = False
++                    self.current = 300000
++                    self.send({"event": "STOP"})
++                ident = request["id"] + (1 if self.case == "stale" else 0)
++                self.send({"return": reply, "id": ident})
++                if stop_after:
++                    self.send({"event": "STOP"})
++        except (OSError, ValueError):
++            pass  # Fault cases deliberately make the native peer close first.
++        finally:
++            if self.connection:
++                self.connection.close()
++
++    def close(self):
++        if self.connection:
++            try:
++                self.connection.shutdown(socket.SHUT_RDWR)
++            except OSError:
++                pass
++        self.listener.close()
++        self.thread.join(3)
++        assert not self.thread.is_alive()
++
++
++@pytest.mark.parametrize("case", ["normal", "stop_first", "early", "retarget"])
++def test_native_progress(native_probe, tmp_path, case):
++    peer = Peer(tmp_path / "qmp.sock", case)
++    try:
++        mode = case if case in ("early", "retarget") else "runtime"
++        result = subprocess.run([str(native_probe), mode, peer.path],
++                                text=True, capture_output=True, timeout=15)
++        assert result.returncode == 0, result.stderr
++        assert all(name != "run-for" for name, _ in peer.commands)
++        if case == "retarget":
++            grants = [args["deadline"] for name, args in peer.commands if name == "run-until"]
++            assert grants == [60000000000, 800000]
++            assert "early_ns=300000" in result.stdout
++        elif case == "early":
++            assert "reached_ns=300000" in result.stdout
++        else:
++            assert "grants=12" in result.stdout
++    finally:
++        peer.close()
++
++
++@pytest.mark.parametrize("case,diagnostic", [
++    ("old", "absolute run-until"), ("inexact", "exact budget"),
++    ("stale", "mismatched"), ("clock_type", "malformed QMP budget"),
++    ("overshoot", "outside grant"), ("oversize", "exceeds 65536"),
++    ("dead", "disconnected"), ("shutdown", "shutdown"),
++])
++def test_native_protocol_failures(native_probe, tmp_path, case, diagnostic):
++    peer = Peer(tmp_path / "qmp.sock", case)
++    try:
++        result = subprocess.run([str(native_probe), "runtime", peer.path],
++                                text=True, capture_output=True, timeout=15)
++        assert result.returncode != 0
++        assert diagnostic in result.stderr
++    finally:
++        peer.close()
+-- 
+2.43.0
+

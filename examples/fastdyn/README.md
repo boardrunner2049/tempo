@@ -1,3 +1,7 @@
+For the runtime assignment's native execution path, use the
+[FastDyn-owned adapter and delivery patches](../../integrations/fastdyn/README.md).
+The Python budget-loop examples below are preserved historical demonstrations.
+
 # FastDyn under tempo's clock
 
 FastDyn can hand its clock to an external process: the patched QEMU exposes a

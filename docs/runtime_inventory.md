@@ -1134,3 +1134,25 @@ build configured without resolving libxml2 and passed causality/runtime/Time War
 1/1. These are correctness runs, not final performance measurements.
 All three final external-reference tests passed: numerical, conservative and
 explicit replay, using the same adapter implementation and unmodified FMU.
+
+
+### M7 increment: FastDyn-owned native control
+
+Starting from Tempo `8cc5778`, built and tested the optional native adapter in
+FastDyn, preserving dependency direction. Delivery patches, exact bases and
+observed timings are in [the integration record](../integrations/fastdyn/README.md).
+The native loop checks real current time, requires exact-stop support, replaces
+remaining budget with an absolute deadline, waits for STOP and validates actual
+reached time. An early STOP is an exact occurrence, not a changed scalar sample.
+No generic Tempo policy branches on FastDyn or QEMU. The SDK was installed from
+Tempo and used without private headers.
+
+Real firmware reached all twelve grants exactly. A positive early stop at
+4803168 ns was retargeted from 60000000000 ns to 5303168 ns and reached the latter.
+The deterministic transport fixture checks the 300000 ns event and following
+microstep. Native/sanitizer tests passed 12/12; configured FastDyn units passed
+364 with 21 skipped; its existing minimal workload passed. Missing catalog/header
+prerequisites were recorded before installation, without changing unrelated tests.
+The source-only conservative profile rejects unsupported inputs/restoration.
+High-level configuration parity, installed external-policy evidence, acceptance
+matrix audit and final measurements remain active M8 work.

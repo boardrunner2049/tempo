@@ -1,0 +1,57 @@
+# FastDyn-owned native integration
+
+Apply the two numbered patches in `patches/` to FastDyn base
+`dd2205ca74d04f9de52aa25f97e23651fa279a24` with `git am`. They reproduce FastDyn
+branch `tempo-native-adapter`, commits `743b726` and `b7122d8`. The adapter source
+belongs to FastDyn; these are delivery patches, not a second adapter in Tempo.
+FastDyn's resulting `docs/TempoNative.md` supplies complete build, firmware,
+configuration-template, launch and test commands. Its optional Meson target
+links only installed Tempo public headers/library. Tempo core has no dependency
+on FastDyn or QEMU.
+
+```sh
+git -C "$FASTDYN_SOURCE" am "$TEMPO_SOURCE"/integrations/fastdyn/patches/*.patch
+# Follow $FASTDYN_SOURCE/docs/TempoNative.md for the SDK and live build.
+```
+
+The first patch supplies a generic QEMU `run-until` patch against FastDyn's pinned
+QEMU `51ae96fed4afb2bfb05538c27c509d3d98c1c34f`; the tested QEMU commit is
+`a30a2f7`. It replaces remaining budget atomically while paused. The FastDyn core
+fix restores its previously commented-out exact-stop API call. A live run before
+that fix correctly rejected `exact=false`; configuration alone was not accepted
+as capability evidence.
+
+The supported profile is source-only conservative execution with optional exact
+early-STOP observations. No modeled input ports, GPIO exchange, complete state
+restoration, reset, numerical trials or optimistic firmware execution are claimed.
+All repeated grant/STOP/query/exchange calls execute in C. Python's public
+`run_config` only configures, launches and reaps the process group. The virtual
+time model is instruction-count time (`shift=5`, 32 ns/instruction), not a hardware
+cycle model. Unchanged repository firmware `world_rlc_gpio.elf` was used without
+a world physics plugin.
+
+## Observed evidence
+
+`evidence/runtime.txt` records twelve exact half-millisecond grants through 6 ms.
+`evidence/retarget.txt` records a positive early stop at 4803168 ns, replacement
+of the outstanding 60 s budget, and actual reached time 5303168 ns. The particular
+early-stop time depends on when the host pause request arrives; the invariant is
+that the next deadline is the observed stop plus 500000 ns and is reached exactly.
+The deterministic native protocol test fixes the early event at 300000 ns and
+checks exactly one zero-delay reaction at `(300000,1)` and correct rescheduling.
+
+GCC 9.5.0/Linux x86_64/Python 3.12: native protocol tests 12/12, address/undefined
+sanitizers 12/12; full FastDyn unit suite 364 passed, 21 skipped; existing minimal
+workload returned exit code 0. The broader suite required its CMSIS-SVD submodule,
+matching QEMU headers and documented Python dependencies. No orphan live worker
+remained after the smoke runner completed. No two-host deployment was tested.
+
+SHA-256 of tested inputs:
+
+| Input | SHA-256 |
+|---|---|
+| QEMU executable | `a03d590310fe5c8d01ddc6b3073ff3f2319a9b390bb765a9b2e41c55686dee74` |
+| Firmware ELF | `4521c0b23de0752f28585d816ced108efb14caf64d326f95eab0ef60a0a149c9` |
+| FastDyn core plugin | `c12634ad6b4aa7f259dff55f9870234a0c7a3182defc686696b3e5c652a98099` |
+
+These are behavioral integration observations, not final performance measurements.

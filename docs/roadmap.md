@@ -92,7 +92,13 @@ The [native scalar profile](../adapters/fmi/README.md) now loads FMI 3 FMUs,
 handles discrete boundaries and optional state, and runs a repository FMU plus
 the external Reference-FMUs Dahlquist. It remains a deliberately limited profile.
 
-## Phase 6 — FastDyn adapter (demonstrated, over the budget protocol)
+## Phase 6 — FastDyn adapter
+
+The [FastDyn-owned native profile](../integrations/fastdyn/README.md) now has live
+exact-grant and positive early-stop/absolute-retarget evidence. Its source-only
+conservative capabilities and unsupported input/restoration cases are explicit.
+The following Python demonstrations are historical and do not substitute for
+that native execution path.
 
 A working demonstration exists in [`../examples/fastdyn/`](../examples/fastdyn/):
 tempo drives a real FastDyn/QEMU guest as a co-simulation slave over the
