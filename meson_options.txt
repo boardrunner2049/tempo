@@ -1,0 +1,2 @@
+option('fmi', type: 'feature', value: 'auto', description: 'Native FMI 3 scalar adapter (libxml2)')
+option('fmi_reference', type: 'string', value: '', description: 'Absolute extracted Reference-FMUs v0.0.39 Dahlquist directory for integration test')

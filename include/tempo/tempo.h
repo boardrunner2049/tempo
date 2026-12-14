@@ -3,6 +3,7 @@
 #define TEMPO_H
 
 #include "tempo/analysis.h"
+#include "tempo/fmi.h"
 #include "tempo/runtime.h"
 #include "tempo/results.h"
 #include "tempo/state.h"

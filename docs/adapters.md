@@ -228,3 +228,14 @@ holding is worth an error.
 Such a participant should return `TEMPO_BLOCKED` when the window it is given
 is narrower than its guard; see [`scheduling.md`](scheduling.md) for what the
 scheduler does with that.
+
+## Native FMI 3 profile
+
+The optional [FMI adapter](../adapters/fmi/README.md) implements the versioned
+native contract in a separate shared library. XML capability resolution happens
+before binding. FMI state transitions, typed calls, Float64 exchange, early
+boundaries and FMU-state token ownership stay inside that adapter. The normal
+suite includes an independently specified, locally compiled FMU; the optional
+`fmi_reference` Meson integration test runs a pinned external Reference-FMU.
+See that adapter's documentation for build commands, actual reached times,
+restoration assurances and explicitly unavailable features.

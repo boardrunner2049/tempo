@@ -38,7 +38,8 @@ FastDyn/QEMU guest as a co-simulation slave over its QMP virtual-time budget,
 and in the last of those demos **two firmware instances interact through one
 physical model that tempo owns** — one actuating, one observing, with the
 causal chain recoverable from the trace. That is the configuration the design
-document opens with. FMI is the next adapter. See
+document opens with. A [native FMI 3 scalar adapter](adapters/fmi/README.md) now runs hybrid and
+numerical profiles with optional state restoration. See
 [`docs/roadmap.md`](docs/roadmap.md) for what is and is not there.
 
 The runtime implementation assignment is in progress. A versioned native
@@ -165,7 +166,7 @@ byte-identical.
 ```
 include/tempo/   public C API
 src/             scheduler, federation compiler, routing, trace
-adapters/        mock (built); fmi (phase 5)
+adapters/        mock; optional native FMI 3 scalar profile
 transport/       out-of-process participants (phase 4)
 python/tempo/    control plane: bindings, Simulation, TOML, trace reader
 tools/           tempo-trace (native), tempo-run (Python entry point)

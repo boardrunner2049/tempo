@@ -88,6 +88,9 @@ Shared-memory optimization follows correctness and measured need.
 FMI is the right first real adapter because it exercises variable stepping,
 early return, discrete events, and physical state. FMI semantics stay entirely
 inside the adapter; the scheduler continues to see only participants.
+The [native scalar profile](../adapters/fmi/README.md) now loads FMI 3 FMUs,
+handles discrete boundaries and optional state, and runs a repository FMU plus
+the external Reference-FMUs Dahlquist. It remains a deliberately limited profile.
 
 ## Phase 6 — FastDyn adapter (demonstrated, over the budget protocol)
 

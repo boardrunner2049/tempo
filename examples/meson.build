@@ -40,3 +40,15 @@ native_timewarp = executable('native_timewarp', 'native_timewarp.c',
 test('native_timewarp_example', native_timewarp)
 test('native_timewarp_anti_first_example', native_timewarp, args: ['--anti-first', '--duplicates'])
 test('native_timewarp_event_reference', native_timewarp, args: ['--reference'])
+if fmi_xml.found() and not get_option('fmi').disabled()
+  native_fmi = executable('native_fmi', 'native_fmi.c',
+    include_directories: include_directories('../include'), link_with: [libtempo, libtempo_fmi], dependencies: math_dep)
+endif
+if get_option('fmi_reference') != ''
+  if not fmi_xml.found() or get_option('fmi').disabled()
+    error('fmi_reference requires the native FMI adapter')
+  endif
+  test('fmi_reference', native_fmi, args: [get_option('fmi_reference')], suite: 'integration', timeout: 60)
+  test('fmi_reference_replay', native_fmi, args: [get_option('fmi_reference'), 'replay'], suite: 'integration', timeout: 60)
+  test('fmi_reference_conservative', native_fmi, args: [get_option('fmi_reference'), 'conservative'], suite: 'integration', timeout: 60)
+endif

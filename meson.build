@@ -68,6 +68,7 @@ tempo_sources = files(
 
 tempo_headers = files(
   'include/tempo/analysis.h',
+  'include/tempo/fmi.h',
   'include/tempo/exchange.h',
   'include/tempo/coordination.h',
   'include/tempo/adapter.h',
@@ -139,6 +140,7 @@ pkg.generate(libtempo,
   subdirs: '.')
 
 subdir('tools/tempo-trace')
+subdir('adapters/fmi')
 subdir('tests')
 subdir('benchmarks')
 subdir('examples')

@@ -1091,3 +1091,46 @@ fail without changing committed output/model state. The built-in positive-arriva
 error now also reports identity and both tags. Three affected native tests passed
 in normal and address/undefined sanitizer builds. No distributed/mixed commitment
 support is implied. M7 and M8 remain outstanding.
+
+### M7 increment: native FMI scalar profile
+
+Starting from `3e494ef`, added optional `libtempo_fmi`, with unmodified official
+FMI v3.0.2 headers/license, libxml2 metadata parsing, host-binary loading through
+typed function pointers, initialization and bounded discrete iteration, positive
+DoStep, checked actual lastSuccessfulTime, sampled Float64 input/output and
+opaque FMU state ownership. Native hybrid execution defers internal transitions
+to their original event boundary and restores/replays interval trials. No FMI
+branch was added to generic scheduling. Unsupported scalar profiles, missing
+state, time resolution/overshoot and missing declared symbols are diagnosed.
+
+Added a reproducibly built native FMU with checked FMI states and the independent
+equation x'=u+mode, mode changing at 0.3 s. Normal and short-with-earlyReturn-false
+runs reach 1 s with x=0.7, one boundary event and real state trials. Negative cases
+exercise overshoot, absent state support and unsupported arrays. Address/undefined
+sanitizers passed this fixture. The first full run passed all 49 native/example
+entries but found the optional config missing from the umbrella header in the
+Python ABI test; the header was added and the full suite rerun.
+
+Built Reference-FMUs v0.0.39 commit
+`c8d4e6d90fa14be49d7622badf30e38eebea5e0a`, unmodified, with GCC 9.5.0/CMake,
+FMI_VERSION=3, MODEL_NAMES=Dahlquist. Actual reached time was 1000000000 ns;
+output 0.34867844009999999 agrees with that FMU's ten explicit Euler steps.
+The same run passed as the registered `fmi_reference` integration test. Exact
+commands, paths, source/header hashes and limitations are in the adapter README.
+The optional header/config and CFFI layout are additive; no core dependency on
+libxml2, FMI or FastDyn is introduced. Core can disable the optional adapter.
+
+M7 is not complete: native FastDyn-owned integration/live budget retargeting
+and remaining adapter-profile evidence are still required. Inspected clean
+`/data/fastdyn` at `dd2205ca74d04f9de52aa25f97e23651fa279a24`; no FastDyn files
+have been modified in this increment. M8 high-level configuration, external
+policy example, acceptance/support matrix and measurements also remain active.
+
+Final validation: full normal suite passed 51/51 including Python (40.95 s) and
+the reference integration. Subsequently the native reference runner added
+conservative and explicit checkpoint/step/restore/replay probes. The disabled-FMI
+build configured without resolving libxml2 and passed causality/runtime/Time Warp
+3/3. CFFI generation and whitespace checks passed. Sanitizer FMI fixture passed
+1/1. These are correctness runs, not final performance measurements.
+All three final external-reference tests passed: numerical, conservative and
+explicit replay, using the same adapter implementation and unmodified FMU.

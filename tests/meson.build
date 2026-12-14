@@ -107,3 +107,13 @@ test('timewarp', timewarp_test, timeout: 60)
 results_test = executable('test_results', 'test_results.c',
   include_directories: include_directories('../include'), link_with: libtempo)
 test('results', results_test, timeout: 60)
+if py.found() and fmi_xml.found() and not get_option('fmi').disabled() and host_machine.cpu_family() == 'x86_64'
+  fmi_fixture = shared_library('TempoIntegrator', 'fmi_fixture/fixture.c',
+    include_directories: include_directories('../adapters/fmi/vendor'))
+  fmi_package = custom_target('fmi_fixture_package', input: [fmi_fixture, 'fmi_fixture/modelDescription.xml'],
+    output: 'fmi_fixture.stamp', command: [py, files('fmi_fixture/package.py'), '@INPUT0@', '@INPUT1@',
+      meson.current_build_dir() / 'fmus', '@OUTPUT@'], build_by_default: true)
+  fmi_test = executable('test_fmi', 'test_fmi.c', include_directories: include_directories('../include'),
+    link_with: [libtempo, libtempo_fmi])
+  test('fmi', fmi_test, args: [meson.current_build_dir() / 'fmus'], depends: fmi_package, timeout: 60)
+endif

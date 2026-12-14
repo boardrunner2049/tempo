@@ -708,6 +708,23 @@ int tempo_process_bind(tempo_process_t *);
 int tempo_process_close(tempo_process_t *,const uint32_t *brokers,uint32_t count);
 const char *tempo_process_error(const tempo_process_t *);
 
+typedef struct tempo_fmi tempo_fmi_t;
+typedef struct tempo_fmi_config {
+    uint32_t abi_version, struct_size;
+    const char *directory;
+
+    uint32_t replay_safe, max_event_iterations;
+    uint64_t checkpoint_budget;
+    double time_tolerance_ns;
+} tempo_fmi_config_t;
+
+int tempo_fmi_open(const tempo_fmi_config_t *,tempo_fmi_t **out,char *error,size_t capacity);
+const tempo_adapter_t *tempo_fmi_adapter(const tempo_fmi_t *);
+const char *tempo_fmi_error(const tempo_fmi_t *);
+void tempo_fmi_free(tempo_fmi_t *);
+
+int tempo_fmi_add_ports(const tempo_fmi_t *,tempo_federation_spec_t *,uint32_t participant);
+
 
 int tempo_spec_connect(tempo_federation_spec_t *, const char *, const char *,
                        const tempo_connection_config_t *, uint32_t *);

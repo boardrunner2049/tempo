@@ -35,7 +35,7 @@ inside the scheduler's loop.
 | `src/routing/` | The delivery queue: values in flight between participants. |
 | `src/trace/` | The native trace ring buffer. |
 | `adapters/mock/` | A scriptable mock participant, and the reference for what an adapter looks like. |
-| `adapters/fmi/` | Reserved for the FMI adapter (phase 5). |
+| `adapters/fmi/` | Optional native FMI 3 scalar loader, state machine and state ownership; uses public Tempo interfaces. |
 | `src/transport/`, `transport/` | Native wire codecs, bounded stream peers, forwarding brokers, request ledgers and leaf worker executor; process-session integration remains in progress. |
 | `python/tempo/` | The control plane: cffi bindings, `Simulation`, TOML front end, trace reader. |
 | `tools/tempo-trace/` | Native trace converter: text, JSONL, CSV, Chrome trace. |
