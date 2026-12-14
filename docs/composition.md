@@ -55,8 +55,7 @@ It supplies no event conversion, composite output-bound derivation or broker
 placement. The separate registered-event profile below supplies registered event
 selection, incoming/outgoing boundary routing, and retained parent ingress across
 whole-tree restoration. The hybrid profile below adds delegated continuous advancement and exact
-boundary reactions. Transactional interval-effect exports are described below; broader sampled
-boundaries and composite output bounds remain required M4 work. They are not implied by sampled hierarchy.
+boundary reactions. Transactional interval-effect exports are described below; composite output bounds remain required M4 work. They are not implied by sampled hierarchy.
 
 ## Runnable evidence
 
@@ -76,8 +75,8 @@ restoration, sample provenance, reset and exactly-once destruction. It executes
 an actual 64-level tree and rejects adding a 65th level. Focused cases reject
 ambiguous maps and double ownership, verify that an unrestorable child prevents
 a false restoration claim, and recover the starting state after a child exceeds
-its execution budget. These tests prove sampled hierarchy, not event-trace
-flat/nested equivalence, which remains outstanding.
+its execution budget. These tests prove sampled hierarchy; the registered-event tests below prove
+normalized event-trace flat/nested equivalence.
 
 ## Registered-event hierarchy
 
@@ -186,6 +185,44 @@ children must support exact reactions, complete staged restoration, and either
 variable pre-event advancement with complete boundary discovery or registered
 event work. The child's own numerical method and communication step remain
 independent of its parent's.
+
+`tempo_hybrid_composite_bind_mixed` extends this binding with an explicit
+`input_kinds` array indexed by input mapping. Each entry is `TEMPO_COMM_EVENT`
+or `TEMPO_COMM_SAMPLED`; the runtime copies it. The all-exact entry point keeps
+its existing behavior. Connected and nested boundary kinds must agree. Sampled
+maps require a child with constant-input capability. The composite advertises
+that capability only when it has a sampled input map; individual maps still
+reject incompatible event/sample access. Exact injection and retained ingress
+cannot enter sampled maps, and sample binding cannot enter exact maps.
+
+At advance, each sampled boundary copies the parent's held estimate into the
+child before executing its local director. Child substeps hold that estimate,
+preserving its original sample tag. A future endpoint estimate from a parent
+Gauss–Seidel or iterative sweep is valid over its declared interval; it does
+not advance an exact boundary's tag. At every wrapper the use interval is
+restricted to the authorized subinterval. Unconnected sampled boundaries
+require an explicit `tempo_runtime_bind_sample` value and interval. There is
+no implicit default hold, conversion, or delayed-signal resolver. Exact event
+maps retain the routing and transactional rules below.
+
+For a runnable mixed example:
+
+```sh
+build/examples/native_hybrid --mixed
+build/examples/native_hybrid --mixed --adaptive
+```
+
+Both use three directors, an exact command at 0.3 s and an explicitly held
+sampled gain of 2 over `[0,1 s]`. They report `x=1.400000000` at 1 s with one
+reaction at 300000000 ns. The same leaf adapter also runs the all-exact example.
+A grant beyond a held input's declared interval fails; wrappers cannot silently
+extend the user's approximation interval.
+
+The hybrid suite checks one and three wrapper levels, both participant orders,
+Jacobi/Gauss–Seidel, iterative convergence, sample provenance, reset, and child
+substeps. It also checks exact interruption at 0.3 s with adaptive execution,
+explicit unconnected endpoint estimates, missing capabilities, incompatible
+nested kinds, and prohibited event/sample conversion.
 
 Continuous advancement delegates to the child director within the parent's
 ceiling. It returns an early event boundary without consuming that occurrence.

@@ -76,8 +76,14 @@ int tempo_runtime_probe_boundary(tempo_runtime_t *r, uint32_t id)
         p->commit_serial++; p->boundary_ready=time; return TEMPO_OK;
     }
     tempo_tag_t tag=p->clocks.reached.reached;
-    for (uint32_t i=0;i<p->ctx.n_inputs;i++) if (p->provenance[i].valid && tempo_tag_cmp(p->provenance[i].sample,tag)>0)
-        tag=p->provenance[i].sample;
+    for (uint32_t i=0;i<p->ctx.n_inputs;i++) if (p->provenance[i].valid && tempo_tag_cmp(p->provenance[i].sample,tag)>0) {
+        const tempo_sample_provenance_t *input=&p->provenance[i];
+        /* An enclosing numerical director may supply an endpoint estimate for
+         * this interval. Its provenance is not an exact event timestamp. */
+        if (input->sample.time>time && input->rule==TEMPO_SAMPLE_CONSTANT &&
+            input->interval_start<=time && input->interval_end>=time) continue;
+        tag=input->sample;
+    }
     if (tag.time!=time) { tempo_sample_view_free(view); return tempo__runtime_fail(r,TEMPO_ERR_STATE,"hybrid boundary input originates in the future"); }
     r->active=id; r->callback_tag=tag; r->cause=0; r->in_callback=true;
     rc=p->adapter.boundary(p->self,tag);

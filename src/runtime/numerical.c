@@ -526,6 +526,10 @@ int tempo_runtime_bind_sample(tempo_runtime_t *r,uint32_t id,uint32_t input,
     tempo_runtime_part_t *p=&r->parts[id];
     if (input>=p->ctx.n_inputs) return TEMPO_ERR_INVALID_ARG;
     const tempo_port_desc_t *d=&p->ctx.input_desc[input];
+    if (p->event_child) for (uint32_t i=0;i<p->n_event_inputs;i++)
+        if (p->event_inputs[i].parent_port==input &&
+            (!p->event_input_kinds || p->event_input_kinds[i]!=TEMPO_COMM_SAMPLED))
+            return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"sample cannot enter exact composite boundary '%s' input %u",p->ctx.name,input);
     if (!(p->caps.features&TEMPO_FEATURE_CONSTANT_INPUT) || !provenance->valid ||
         provenance->rule!=TEMPO_SAMPLE_CONSTANT) return TEMPO_ERR_UNSUPPORTED;
     if (r->plan->input_writer[d->global_index]!=TEMPO_ID_ANY)

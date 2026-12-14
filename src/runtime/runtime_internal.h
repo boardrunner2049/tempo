@@ -22,6 +22,7 @@ typedef struct tempo_runtime_part {
     void *self;
     tempo_runtime_t *event_child;
     const tempo_boundary_map_t *event_inputs;
+    const tempo_communication_kind_t *event_input_kinds;
     uint32_t n_event_inputs;
     const tempo_boundary_map_t *event_outputs;
     uint32_t n_event_outputs;

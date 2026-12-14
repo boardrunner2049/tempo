@@ -583,3 +583,38 @@ Final verification for this increment: all 32 normal Meson suites pass (includin
 Python/CFFI; Python suite 40.49 s). The generated declaration check and
 `git diff --check` pass. No external simulator or distributed transport evidence
 is claimed by these local hierarchy tests.
+
+
+## M4 mixed sampled/exact hybrid boundaries
+
+After `de373f2`, `tempo_hybrid_composite_bind_mixed` supplies copied per-map
+communication kinds without changing descriptor layouts. It validates connected
+and nested kinds and actual child capabilities, propagates constant estimates
+through local substeps, and preserves sample provenance. Exact routing/receipt
+rejects sampled maps; explicit sample binding rejects exact maps. The existing
+all-exact hybrid binding retains its contract. Public headers and generated
+CFFI declarations include the additive operation.
+
+Initial tests exposed a boundary-discovery check that confused a numerical
+endpoint estimate with an exact future input. Discovery now accepts a constant
+estimate covering its current boundary without moving the event timestamp.
+The native tests verify the required Jacobi/GS/iterative endpoint tables across
+one and three wrappers in both orders, explicit held endpoint estimates, reset,
+exact 0.3 s interruption with fixed/adaptive execution, and incompatible kinds
+or absent capabilities. Conservative composite bound derivation remains M4 work;
+M5–M8 remain required and are not claimed by this change.
+
+
+The mixed native example adds a held gain of two alongside the exact command,
+with fixed and adaptive three-director runs registered in Meson. Its required
+endpoint is 1.4 at 1 s, with one input reaction at 0.3 s. A focused negative
+case rejects a grant beyond a boundary hold's validity interval and restores
+both participants. The first full 32-suite run passed before adding these two
+examples; six sanitizer suites passed, with final expanded verification below.
+
+Final verification: all 34 Meson suites pass, including Python (41.20 s) and
+both new executable examples. After the final interval-validity check, hybrid
+and sampled-composition sanitizer suites pass again. Generated CFFI declarations
+and whitespace checks pass. The next hierarchy gap is conservative parent
+coordination: its present setup guard still rejects event directors rather than
+claiming bounds from only a wrapper clock or an empty local queue.

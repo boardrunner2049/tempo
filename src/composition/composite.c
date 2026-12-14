@@ -7,6 +7,7 @@ typedef struct {
     tempo_runtime_t *child,*parent;
     const tempo_adapter_context_t *context;
     tempo_boundary_map_t *inputs,*outputs;
+    tempo_communication_kind_t *input_kinds;
     uint32_t n_inputs,n_outputs,budget;
     bool hybrid;
     tempo_time_t time;
@@ -38,13 +39,16 @@ static int child_error(composite *c,int status)
 static int advance(void *self,const tempo_time_grant_t *g,tempo_step_result_t *out)
 {
     composite *c=self; int rc=tempo_runtime_set_limit(c->child,g->allowed.time); if (rc<0) return child_error(c,rc);
-    for (uint32_t i=0;!c->hybrid && i<c->n_inputs;i++) {
+    for (uint32_t i=0;i<c->n_inputs;i++) {
+        if (c->hybrid && c->input_kinds[i]!=TEMPO_COMM_SAMPLED) continue;
         const tempo_boundary_map_t *map=&c->inputs[i]; const tempo_slot_t *slot=&c->context->inputs[map->parent_port];
         tempo_payload_t value={.type=c->context->input_desc[map->parent_port].type,
             .size=slot->len,.bytes=slot->len?slot->bytes:NULL};
         memcpy(&value.scalar,&slot->scalar,sizeof(value.scalar));
         tempo_sample_provenance_t provenance=c->context->input_provenance[map->parent_port];
         if (!provenance.valid) return tempo_runtime_fail(c->parent,TEMPO_ERR_CONFIG,"composite sampled input lacks an explicit held interval");
+        if (provenance.interval_start>c->time || provenance.interval_end<g->allowed.time)
+            return tempo_runtime_fail(c->parent,TEMPO_ERR_CONFIG,"composite sampled input does not cover the authorized interval");
         provenance.interval_start=c->time; provenance.interval_end=g->allowed.time;
         rc=tempo_runtime_bind_sample(c->child,map->child_participant,map->child_port,&value,&provenance);
         if (rc<0) return child_error(c,rc);
@@ -105,7 +109,7 @@ static int reset(void *self)
 }
 static void destroy(void *self)
 {
-    composite *c=self; tempo_runtime_free(c->child); free(c->inputs); free(c->outputs); free(c);
+    composite *c=self; tempo_runtime_free(c->child); free(c->inputs); free(c->outputs); free(c->input_kinds); free(c);
 }
 static int mapping(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *child,
                    const tempo_boundary_map_t *maps,uint32_t count,tempo_port_dir_t direction)
@@ -154,7 +158,7 @@ static int progress_event(void *self,const tempo_message_t **completed)
     if (!*completed || (*completed)->instance!=expected) return TEMPO_ERR_STATE;
     rc=copy_outputs(c); return rc<0?rc:TEMPO_PROGRESSED;
 }
-static int bind_profile(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *child,const tempo_composite_config_t *cfg,bool events,bool hybrid)
+static int bind_profile(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *child,const tempo_composite_config_t *cfg,bool events,bool hybrid,const tempo_communication_kind_t *kinds)
 {
     if (!parent || !child || !cfg || id>=parent->plan->n_parts || cfg->abi_version!=TEMPO_ABI_V2 ||
         cfg->struct_size!=sizeof(*cfg) || !cfg->max_progress_calls || (cfg->n_inputs && !cfg->inputs) ||
@@ -198,10 +202,29 @@ static int bind_profile(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *chi
     int rc=mapping(parent,id,child,cfg->inputs,cfg->n_inputs,TEMPO_PORT_INPUT);
     if (rc==TEMPO_OK) rc=mapping(parent,id,child,cfg->outputs,cfg->n_outputs,TEMPO_PORT_OUTPUT);
     if (rc<0) return tempo__runtime_fail(parent,rc,"composite '%s': invalid/ambiguous boundary mapping or incompatible type",parent->parts[id].ctx.name);
+    if (hybrid) for (uint32_t i=0;i<cfg->n_inputs;i++) {
+        tempo_communication_kind_t kind=kinds?kinds[i]:TEMPO_COMM_EVENT;
+        const tempo_boundary_map_t *map=&cfg->inputs[i];
+        tempo_runtime_part_t *target=&child->parts[map->child_participant];
+        uint64_t required=kind==TEMPO_COMM_SAMPLED?TEMPO_FEATURE_CONSTANT_INPUT:TEMPO_FEATURE_EVENT;
+        if ((kind!=TEMPO_COMM_EVENT && kind!=TEMPO_COMM_SAMPLED) || !(target->caps.features&required))
+            return tempo__runtime_fail(parent,TEMPO_ERR_UNSUPPORTED,"hybrid composite '%s' input %u: child '%s' lacks declared event/constant-input contract",parent->parts[id].ctx.name,map->parent_port,target->ctx.name);
+        tempo_port_desc_t port; tempo_plan_local_port(parent->plan,id,TEMPO_PORT_INPUT,map->parent_port,&port);
+        uint32_t writer=parent->plan->input_writer[port.global_index];
+        if (writer!=TEMPO_ID_ANY && parent->plan->exchange[writer].kind!=kind)
+            return tempo__runtime_fail(parent,TEMPO_ERR_UNSUPPORTED,"hybrid composite '%s' input %u: connection kind disagrees with boundary kind",parent->parts[id].ctx.name,map->parent_port);
+        if (target->event_child) for (uint32_t j=0;j<target->n_event_inputs;j++)
+            if (target->event_inputs[j].parent_port==map->child_port &&
+                (target->event_input_kinds?target->event_input_kinds[j]:TEMPO_COMM_EVENT)!=kind)
+                return tempo__runtime_fail(parent,TEMPO_ERR_UNSUPPORTED,"hybrid composite '%s' input %u: nested boundary kind mismatch",parent->parts[id].ctx.name,map->parent_port);
+        if (kind==TEMPO_COMM_SAMPLED) features|=TEMPO_FEATURE_CONSTANT_INPUT;
+    }
     composite *c=calloc(1,sizeof(*c)); if (!c) return TEMPO_ERR_NO_MEMORY;
     c->inputs=calloc(cfg->n_inputs?cfg->n_inputs:1,sizeof(*c->inputs));
     c->outputs=calloc(cfg->n_outputs?cfg->n_outputs:1,sizeof(*c->outputs));
-    if (!c->inputs || !c->outputs) { free(c->inputs); free(c->outputs); free(c); return TEMPO_ERR_NO_MEMORY; }
+    c->input_kinds=calloc(cfg->n_inputs?cfg->n_inputs:1,sizeof(*c->input_kinds));
+    for (uint32_t i=0;c->input_kinds && i<cfg->n_inputs;i++) c->input_kinds[i]=kinds?kinds[i]:TEMPO_COMM_EVENT;
+    if (!c->inputs || !c->outputs || !c->input_kinds) { free(c->inputs); free(c->outputs); free(c->input_kinds); free(c); return TEMPO_ERR_NO_MEMORY; }
     if (cfg->n_inputs) memcpy(c->inputs,cfg->inputs,cfg->n_inputs*sizeof(*c->inputs));
     if (cfg->n_outputs) memcpy(c->outputs,cfg->outputs,cfg->n_outputs*sizeof(*c->outputs));
     c->hybrid=hybrid; c->child=child; c->parent=parent; c->n_inputs=cfg->n_inputs; c->n_outputs=cfg->n_outputs; c->budget=cfg->max_progress_calls;
@@ -214,27 +237,16 @@ static int bind_profile(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *chi
         adapter.peek_event=peek_event; adapter.progress_event=progress_event;
     }
     if (hybrid) {
-        for (uint32_t i=0;i<cfg->n_inputs;i++) {
-            if (!(child->parts[cfg->inputs[i].child_participant].caps.features&TEMPO_FEATURE_EVENT)) {
-                free(c->inputs); free(c->outputs); free(c);
-                return tempo__runtime_fail(parent,TEMPO_ERR_UNSUPPORTED,"hybrid composite '%s': mapped child input lacks exact EVENT capability",parent->parts[id].ctx.name);
-            }
-            tempo_port_desc_t port; tempo_plan_local_port(parent->plan,id,TEMPO_PORT_INPUT,cfg->inputs[i].parent_port,&port);
-            uint32_t writer=parent->plan->input_writer[port.global_index];
-            if (writer!=TEMPO_ID_ANY && parent->plan->exchange[writer].kind!=TEMPO_COMM_EVENT) {
-                free(c->inputs); free(c->outputs); free(c);
-                return tempo__runtime_fail(parent,TEMPO_ERR_UNSUPPORTED,"hybrid composite '%s': boundary inputs must be exact events",parent->parts[id].ctx.name);
-            }
-        }
         rc=tempo_runtime_delegate_events(child);
-        if (rc<0) { free(c->inputs); free(c->outputs); free(c); return rc; }
+        if (rc<0) { free(c->inputs); free(c->outputs); free(c->input_kinds); free(c); return rc; }
     }
     rc=tempo_runtime_bind(parent,id,&adapter,c);
-    if (rc<0) { free(c->inputs); free(c->outputs); free(c); return rc; }
+    if (rc<0) { free(c->inputs); free(c->outputs); free(c->input_kinds); free(c); return rc; }
     child->composition_parent=parent;
     if (events) {
         parent->parts[id].event_child=child; parent->parts[id].event_inputs=c->inputs;
         parent->parts[id].n_event_inputs=c->n_inputs;
+        parent->parts[id].event_input_kinds=c->input_kinds;
         parent->parts[id].event_outputs=c->outputs; parent->parts[id].n_event_outputs=c->n_outputs;
     }
     uint32_t height=child->composition_height+1;
@@ -243,12 +255,19 @@ static int bind_profile(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *chi
 }
 
 int tempo_composite_bind(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *child,const tempo_composite_config_t *cfg)
-{ return bind_profile(parent,id,child,cfg,false,false); }
+{ return bind_profile(parent,id,child,cfg,false,false,NULL); }
 int tempo_event_composite_bind(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *child,const tempo_composite_config_t *cfg)
-{ return bind_profile(parent,id,child,cfg,true,false); }
+{ return bind_profile(parent,id,child,cfg,true,false,NULL); }
 
 int tempo_hybrid_composite_bind(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *child,const tempo_composite_config_t *cfg)
-{ return bind_profile(parent,id,child,cfg,true,true); }
+{ return bind_profile(parent,id,child,cfg,true,true,NULL); }
+
+int tempo_hybrid_composite_bind_mixed(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *child,
+    const tempo_composite_config_t *cfg,const tempo_communication_kind_t *kinds)
+{
+    if (!cfg || (cfg->n_inputs && !kinds)) return TEMPO_ERR_INVALID_ARG;
+    return bind_profile(parent,id,child,cfg,true,true,kinds);
+}
 
 typedef struct { tempo_runtime_t *runtime; uint32_t id; const char *name; } event_leaf;
 static int collect_leaves(tempo_runtime_t *r,event_leaf **leaves,uint32_t *count,uint32_t *capacity)
@@ -318,6 +337,8 @@ static int collect_routes(tempo_runtime_t *owner,tempo_runtime_t *at,uint32_t id
         while (target->parts[destination].event_child) {
             tempo_runtime_part_t *p=&target->parts[destination]; bool found=false;
             for (uint32_t j=0;j<p->n_event_inputs;j++) if (p->event_inputs[j].parent_port==input) {
+                if (p->event_input_kinds && p->event_input_kinds[j]!=TEMPO_COMM_EVENT)
+                    return tempo__runtime_fail(owner,TEMPO_ERR_UNSUPPORTED,"exact route enters sampled composite input '%s'",p->ctx.name);
                 destination=p->event_inputs[j].child_participant; input=p->event_inputs[j].child_port;
                 target=p->event_child; found=true; break;
             }

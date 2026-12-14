@@ -43,6 +43,16 @@ TEMPO_API int tempo_event_composite_bind(tempo_runtime_t *,uint32_t,tempo_runtim
  * Continuous progress stops before the earliest child event; the enclosing
  * hybrid director coordinates its reaction. Ownership/depth rules above apply. */
 TEMPO_API int tempo_hybrid_composite_bind(tempo_runtime_t *,uint32_t,tempo_runtime_t *,const tempo_composite_config_t *);
+/* Mixed hybrid boundary: input_kinds has cfg->n_inputs entries, one per map,
+ * each explicitly EVENT or SAMPLED. The array is copied on success. A sampled
+ * map requires constant-input support at its target, preserves sample origin,
+ * and holds the parent's interval estimate through child substeps. Connected
+ * and nested boundary kinds must agree; no implicit event/sample conversion.
+ * Unconnected sampled inputs need an explicit held value before advance.
+ * All other ownership, restoration and depth rules match the hybrid binding.
+ * Existing tempo_hybrid_composite_bind retains its all-exact contract. */
+TEMPO_API int tempo_hybrid_composite_bind_mixed(tempo_runtime_t *,uint32_t,
+    tempo_runtime_t *,const tempo_composite_config_t *,const tempo_communication_kind_t *input_kinds);
 /* Bind an unconnected sampled input at an idle boundary. Payload is copied.
  * Explicit provenance describes the constant estimate's source and interval;
  * its sample tag may be an endpoint estimate. Never use for exact events.

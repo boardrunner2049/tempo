@@ -9,7 +9,8 @@ typedef struct {
     double initial;
     tempo_time_t trigger,max_reached;
     bool source,registered,echo,ignore_boundary,mutate_boundary,coupled,history_variant;
-    bool unresolved,overshoot,no_boundary_cap,interval_export;
+    bool unresolved,overshoot,no_boundary_cap,interval_export,check_sample;
+    tempo_tag_t observed_sample;
     unsigned advances,probes,saves,releases,export_copies;
 } model;
 static void output(model *m) { m->ctx->outputs[0].scalar.f64=m->source ? m->s.u : m->s.x; }
@@ -49,6 +50,12 @@ static int advance(void *self,const tempo_time_grant_t *grant,tempo_step_result_
     if (found) target=m->trigger;
     if (m->unresolved) target=m->s.time+(target-m->s.time)/2;
     if (m->overshoot) target++;
+    if (m->check_sample) {
+        const tempo_sample_provenance_t *p=&m->ctx->input_provenance[2];
+        CHECK(p->valid); CHECK_I(p->rule,TEMPO_SAMPLE_CONSTANT);
+        CHECK(p->interval_start<=m->s.time); CHECK(p->interval_end>=target);
+        m->observed_sample=p->sample;
+    }
     if (!m->source) m->s.x+=(double)(target-m->s.time)*1e-9*(m->coupled ? m->ctx->inputs[2].scalar.f64 : m->s.u);
     m->s.time=target; if (target>m->max_reached) m->max_reached=target; output(m);
     *result=(tempo_step_result_t){.request_id=grant->request_id,.reached=tempo_tag(target,0),
@@ -101,7 +108,7 @@ static const tempo_adapter_t adapter={TEMPO_V2_INIT(tempo_adapter_t),.name="hybr
 typedef struct { tempo_plan_t *plan; tempo_runtime_t *runtime; uint32_t source,sink; } fixture;
 static unsigned composite_depth;
 static uint32_t parent_pending_limit=128;
-static bool direct_source,direct_sink,child_iterative,child_self_coupling;
+static bool direct_source,direct_sink,child_iterative,child_self_coupling,mixed_inputs;
 static tempo_plan_t *child_plans[128]; static unsigned n_child_plans;
 static tempo_runtime_t *child_runtime(const char *name,tempo_time_t end)
 {
@@ -129,9 +136,10 @@ static void bind_hybrid_child(tempo_runtime_t *parent,uint32_t id,tempo_runtime_
     if (tempo_plan_n_inputs(tempo_runtime_plan(child),0)==4) inputs[2].child_port=3;
     tempo_composite_config_t cfg={TEMPO_V2_INIT(tempo_composite_config_t),.inputs=inputs,.n_inputs=3,
         .outputs=&output,.n_outputs=1,.max_progress_calls=10000};
-    CHECK_I(tempo_hybrid_composite_bind(parent,id,child,&cfg),TEMPO_OK);
+    tempo_communication_kind_t kinds[]={TEMPO_COMM_EVENT,TEMPO_COMM_EVENT,TEMPO_COMM_SAMPLED};
+    CHECK_I(mixed_inputs?tempo_hybrid_composite_bind_mixed(parent,id,child,&cfg,kinds):tempo_hybrid_composite_bind(parent,id,child,&cfg),TEMPO_OK);
     tempo_capabilities_v2_t caps; CHECK_I(tempo_runtime_capabilities(parent,id,&caps),TEMPO_OK);
-    CHECK(!(caps.features&TEMPO_FEATURE_CONSTANT_INPUT));
+    CHECK(!!(caps.features&TEMPO_FEATURE_CONSTANT_INPUT)==mixed_inputs);
 }
 static void bind_model(tempo_runtime_t *root,uint32_t id,const tempo_adapter_t *leaf_adapter,model *m,tempo_time_t end)
 {
@@ -483,8 +491,113 @@ static void rejected_export_history(void)
     CHECK_U64(tempo_runtime_statistics(f.runtime).state_bytes,0);
     cleanup(&f,&a,&b); composite_depth=0; child_iterative=direct_sink=child_self_coupling=false;
 }
+static void mixed_numerical_boundaries(void)
+{
+    mixed_inputs=true;
+    for (unsigned depth=1;depth<=3;depth+=2) for (unsigned reverse=0;reverse<2;reverse++)
+    for (unsigned gs=0;gs<2;gs++) for (unsigned iterative=0;iterative<2;iterative++) {
+        composite_depth=depth;
+        model a={.initial=1,.trigger=TEMPO_TIME_NEVER,.coupled=true,.check_sample=true};
+        model b={.initial=2,.trigger=TEMPO_TIME_NEVER,.coupled=true,.check_sample=true};
+        fixture f=setup(&a,&b,reverse,0,500000000,true); uint32_t order[]={0,1};
+        tempo_hybrid_config_t c=configuration(500000000,order,false,iterative);
+        c.numerical.coupling=gs?TEMPO_GAUSS_SEIDEL:TEMPO_JACOBI;
+        CHECK_I(tempo_runtime_start(f.runtime,tempo_hybrid_policy(),&c),TEMPO_OK);
+        for (unsigned repeat=0;repeat<2;repeat++) {
+            CHECK_I(run(&f),TEMPO_COMPLETE);
+            CHECK_F(a.s.x,iterative?8.0/3:gs&&reverse?2.25:2,1e-8);
+            CHECK_F(b.s.x,iterative?10.0/3:gs&&!reverse?3:2.5,1e-8);
+            CHECK_U64(a.s.time,500000000); CHECK_U64(b.s.time,500000000);
+            CHECK_U64(a.observed_sample.time,iterative|| (gs&&reverse)?500000000:0);
+            CHECK_U64(b.observed_sample.time,iterative|| (gs&&!reverse)?500000000:0);
+            CHECK_U64(tempo_runtime_committed_count(f.runtime),0);
+            CHECK_U64(tempo_runtime_statistics(f.runtime).state_bytes,0);
+            if (!repeat) CHECK_I(tempo_runtime_reset(f.runtime),TEMPO_OK);
+        }
+        cleanup(&f,&a,&b);
+    }
+    composite_depth=3;
+    for (unsigned adaptive=0;adaptive<2;adaptive++) {
+        model a={.source=true,.trigger=300000000};
+        model b={.trigger=TEMPO_TIME_NEVER,.coupled=true,.check_sample=true};
+        fixture f=setup(&a,&b,false,0,1000000000,true); uint32_t order[]={0,1};
+        tempo_hybrid_config_t c=configuration(1000000000,order,adaptive,false);
+        CHECK_I(tempo_runtime_start(f.runtime,tempo_hybrid_policy(),&c),TEMPO_OK);
+        CHECK_I(run(&f),TEMPO_COMPLETE); CHECK_F(b.s.x,.7,1e-12);
+        CHECK_U64(b.s.last.time,300000000); CHECK_U64(b.s.received,1);
+        CHECK_U64(tempo_runtime_statistics(f.runtime).state_bytes,0);
+        cleanup(&f,&a,&b);
+    }
+    composite_depth=0; mixed_inputs=false;
+}
+static void mixed_boundary_contracts(void)
+{
+    mixed_inputs=true; composite_depth=2;
+    for (unsigned mode=0;mode<4;mode++) {
+        model a={.initial=1,.trigger=TEMPO_TIME_NEVER,.coupled=true,.check_sample=true};
+        model b={.initial=2,.trigger=TEMPO_TIME_NEVER,.coupled=true,.check_sample=true};
+        fixture f=setup(&a,&b,false,0,500000000,false); uint32_t order[]={0,1};
+        tempo_payload_t value={.type=TEMPO_TYPE_FLOAT64,.scalar.f64=2};
+        tempo_sample_provenance_t provenance={.valid=1,.rule=TEMPO_SAMPLE_CONSTANT,
+            .sample={500000000,0},.interval_end=500000000};
+        tempo_hybrid_config_t c=configuration(500000000,order,false,false);
+        if (mode==0) {
+            CHECK_I(tempo_runtime_inject(f.runtime,f.sink,2,tempo_tag(100000000,0),&value),TEMPO_ERR_UNSUPPORTED);
+            CHECK(strstr(tempo_runtime_error(f.runtime),"sampled composite boundary"));
+        } else {
+            CHECK_I(tempo_runtime_start(f.runtime,tempo_hybrid_policy(),&c),TEMPO_OK);
+            if (mode==1) {
+                CHECK_I(tempo_runtime_bind_sample(f.runtime,f.source,1,&value,&provenance),TEMPO_ERR_UNSUPPORTED);
+                CHECK(strstr(tempo_runtime_error(f.runtime),"exact composite boundary"));
+            } else {
+                if (mode==3) provenance.interval_end=250000000;
+                CHECK_I(tempo_runtime_bind_sample(f.runtime,f.source,2,&value,&provenance),TEMPO_OK);
+                value.scalar.f64=1;
+                CHECK_I(tempo_runtime_bind_sample(f.runtime,f.sink,2,&value,&provenance),TEMPO_OK);
+                if (mode==3) {
+                    CHECK_I(tempo_runtime_run(f.runtime),TEMPO_ERR_CONFIG);
+                    CHECK(strstr(tempo_runtime_error(f.runtime),"does not cover"));
+                    CHECK_U64(a.s.time,0); CHECK_U64(b.s.time,0);
+                } else {
+                    CHECK_I(run(&f),TEMPO_COMPLETE); CHECK_F(a.s.x,2,1e-12); CHECK_F(b.s.x,2.5,1e-12);
+                    CHECK_U64(a.observed_sample.time,500000000);
+                }
+                CHECK_U64(tempo_runtime_committed_count(f.runtime),0);
+            }
+        }
+        cleanup(&f,&a,&b);
+    }
+    composite_depth=0; mixed_inputs=false;
+    for (unsigned mode=0;mode<3;mode++) {
+        model a={.trigger=TEMPO_TIME_NEVER};
+        tempo_runtime_t *child=child_runtime("leaf",500000000),*parent=child_runtime("wrapper",500000000);
+        tempo_adapter_t limited=adapter;
+        if (mode==1) limited.capabilities.features&=~TEMPO_FEATURE_CONSTANT_INPUT;
+        CHECK_I(tempo_runtime_bind(child,0,&limited,&a),TEMPO_OK);
+        uint32_t order=0; tempo_hybrid_config_t hc=configuration(500000000,&order,false,false);
+        hc.numerical.order_count=1;
+        CHECK_I(tempo_runtime_start(child,tempo_hybrid_policy(),&hc),TEMPO_OK);
+        tempo_boundary_map_t inputs[]={{0,0,0},{1,0,1},{2,0,2}},output={0,0,0};
+        tempo_composite_config_t cfg={TEMPO_V2_INIT(tempo_composite_config_t),.inputs=inputs,.n_inputs=3,.outputs=&output,.n_outputs=1,.max_progress_calls=10000};
+        tempo_communication_kind_t kinds[]={TEMPO_COMM_EVENT,TEMPO_COMM_EVENT,TEMPO_COMM_SAMPLED};
+        if (mode==0) kinds[2]=TEMPO_COMM_LEGACY;
+        if (mode==2) {
+            CHECK_I(tempo_hybrid_composite_bind_mixed(parent,0,child,&cfg,kinds),TEMPO_OK);
+            CHECK_I(tempo_runtime_start(parent,tempo_hybrid_policy(),&hc),TEMPO_OK);
+            child=parent; parent=child_runtime("outer",500000000);
+            kinds[1]=TEMPO_COMM_SAMPLED;
+        }
+        CHECK_I(tempo_hybrid_composite_bind_mixed(parent,0,child,&cfg,kinds),TEMPO_ERR_UNSUPPORTED);
+        CHECK(strstr(tempo_runtime_error(parent),mode==2?"nested boundary kind mismatch":"lacks declared"));
+        tempo_runtime_free(parent); tempo_runtime_free(child);
+        for (unsigned i=0;i<n_child_plans;i++) tempo_plan_free(child_plans[i]);
+        n_child_plans=0;
+        CHECK_U64(a.saves,a.releases);
+    }
+}
 int main(void)
 {
+    RUN(mixed_boundary_contracts); RUN(mixed_numerical_boundaries);
     composite_depth=3; RUN(exact_input_and_same_time_mode); composite_depth=0;
     composite_depth=2; RUN(registered_source_and_zero_boundary); composite_depth=0;
     RUN(rejected_export_history); RUN(interval_export_limits_and_isolation); RUN(interval_exports); RUN(nested_hybrid_directors); RUN(delegated_scope_replay); RUN(delegated_boundaries); RUN(exact_input_and_same_time_mode); RUN(hidden_early_boundary);

@@ -69,6 +69,8 @@ int tempo__runtime_enqueue(tempo_runtime_t *r, tempo_message_t *m)
         for (uint32_t i=0;i<destination->n_event_inputs;i++) {
             const tempo_boundary_map_t *map=&destination->event_inputs[i];
             if (map->parent_port!=m->destination_port) continue;
+            if (destination->event_input_kinds && destination->event_input_kinds[i]!=TEMPO_COMM_EVENT)
+                return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"exact event cannot enter sampled composite boundary");
             tempo_runtime_t *child=destination->event_child;
             m->destination=map->child_participant; m->destination_port=map->child_port;
             m->order.destination=child->parts[m->destination].stable_id; m->order.port=m->destination_port;
@@ -566,6 +568,8 @@ static int receive_mapped(tempo_runtime_t *r,uint64_t epoch,uint32_t id,uint32_t
         for (uint32_t i=0;i<destination->n_event_inputs;i++) {
             const tempo_boundary_map_t *map=&destination->event_inputs[i];
             if (map->parent_port!=input) continue;
+            if (destination->event_input_kinds && destination->event_input_kinds[i]!=TEMPO_COMM_EVENT)
+                return tempo__runtime_fail(r,TEMPO_ERR_UNSUPPORTED,"exact event cannot enter sampled composite boundary");
             rc=receive_mapped(destination->event_child,destination->event_child->epoch,
                 map->child_participant,map->child_port,&mapped);
             if (rc==TEMPO_OK) r->ingress_dirty=true;
