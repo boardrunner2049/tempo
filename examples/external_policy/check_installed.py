@@ -22,6 +22,11 @@ with tempfile.TemporaryDirectory(prefix="tempo-external-policy-") as directory:
     env = os.environ.copy()
     env.update(PKG_CONFIG_LIBDIR=str(pc.parent), PKG_CONFIG_PATH="",
                PKG_CONFIG_SYSROOT_DIR=str(sdk))
+    # Do not let an inherited development-library path satisfy the SDK proof.
+    env["LD_LIBRARY_PATH"] = str(pc.parent.parent)
+    env["DYLD_LIBRARY_PATH"] = str(pc.parent.parent)
+    for key in ("CPATH", "C_INCLUDE_PATH", "CPLUS_INCLUDE_PATH"):
+        env.pop(key, None)
     flags = shlex.split(subprocess.check_output(
         ["pkg-config", "--cflags", "--libs", "tempo"], env=env, text=True))
     # Copy application sources to prove no implicit checkout include dependency.
