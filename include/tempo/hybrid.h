@@ -20,6 +20,22 @@ TEMPO_API int tempo_runtime_enable_hybrid(tempo_runtime_t *);
  * Every participant must close discovery at a common physical boundary before
  * exact dispatch can finalize it. Exact reactions may reopen discovery. */
 TEMPO_API int tempo_runtime_probe_boundary(tempo_runtime_t *, uint32_t participant);
+/* Delegate exact reactions to an enclosing director. Configure once after
+ * start and before progress; only the local hybrid profile supports this mode.
+ * Continuous progress/discovery remains local. progress returns WAITING at a
+ * discovered event boundary instead of consuming the occurrence. This is not a
+ * conservative lookahead promise. Reset retains this execution configuration. */
+TEMPO_API int tempo_runtime_delegate_events(tempo_runtime_t *);
+TEMPO_API bool tempo_runtime_events_delegated(const tempo_runtime_t *);
+/* Authorize the least pending occurrence at exactly boundary, after all local
+ * participants have reached and closed discovery at its physical time. The
+ * occurrence may be at the temporary execution ceiling, but must be strictly
+ * before the configured run end. No clock/deadline is rewritten. Returns
+ * PROGRESSED for one reaction, WAITING for incomplete discovery, or an error.
+ * After reaction, use normal progress or probe each participant again before
+ * authorizing further same-time reactions. Only delegated hybrid mode accepts
+ * this operation. Failed validation leaves the occurrence pending. */
+TEMPO_API int tempo_runtime_dispatch_boundary(tempo_runtime_t *, tempo_tag_t boundary);
 TEMPO_API const tempo_policy_t *tempo_hybrid_policy(void);
 #ifdef __cplusplus
 }

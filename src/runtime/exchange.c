@@ -352,7 +352,7 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
     if (!r) return TEMPO_ERR_INVALID_ARG;
     if (r->failure) return r->failure;
     if (!r->started || r->in_callback || r->trial) return TEMPO_ERR_STATE;
-    if (r->ingress_dirty) return TEMPO_WAITING;
+    if (r->ingress_dirty || (r->events_delegated && !r->dispatching_boundary)) return TEMPO_WAITING;
     if (!r->coordinated && !r->hybrid) {
         for (uint32_t i = 0; i < r->plan->n_parts; i++)
             if (!(r->parts[i].caps.features & TEMPO_FEATURE_REGISTERED_WORK))
@@ -361,7 +361,8 @@ int tempo_runtime_dispatch(tempo_runtime_t *r)
     }
     uint32_t director;
     peek = tempo__select_event(r,&director);
-    if (!peek || peek->receive.time >= r->execution_limit)
+    if (!peek || peek->receive.time > r->execution_limit ||
+        (peek->receive.time == r->execution_limit && !r->dispatching_boundary))
         return r->execution_limit < r->cfg.end ? TEMPO_WAITING : TEMPO_COMPLETE;
     if (director!=TEMPO_ID_ANY) {
         if (peek->receive.microstep>r->cfg.max_microsteps)

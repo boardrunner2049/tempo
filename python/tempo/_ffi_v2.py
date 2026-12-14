@@ -384,6 +384,11 @@ typedef struct tempo_hybrid_config {
 int tempo_runtime_enable_hybrid(tempo_runtime_t *);
 
 int tempo_runtime_probe_boundary(tempo_runtime_t *, uint32_t participant);
+
+int tempo_runtime_delegate_events(tempo_runtime_t *);
+bool tempo_runtime_events_delegated(const tempo_runtime_t *);
+
+int tempo_runtime_dispatch_boundary(tempo_runtime_t *, tempo_tag_t boundary);
 const tempo_policy_t *tempo_hybrid_policy(void);
 
 typedef struct tempo_boundary_map {

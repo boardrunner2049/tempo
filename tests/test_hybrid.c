@@ -249,9 +249,80 @@ static void progress_and_capability_errors(void)
         cleanup(&f,&a,&b);
     }
 }
+static void delegated_boundaries(void)
+{
+    for (unsigned registered=0;registered<2;registered++) {
+        model a={.source=true,.trigger=300000000,.registered=registered};
+        model b={.trigger=TEMPO_TIME_NEVER,.echo=true};
+        fixture f=setup(&a,&b,true,0,1000000000,false); uint32_t order[]={0,1};
+        tempo_hybrid_config_t c=configuration(1000000000,order,false,false);
+        tempo_payload_t at_end={.type=TEMPO_TYPE_FLOAT64,.scalar.f64=2};
+        CHECK_I(tempo_runtime_inject(f.runtime,f.sink,1,tempo_tag(1000000000,0),&at_end),TEMPO_OK);
+        CHECK_I(tempo_runtime_start(f.runtime,tempo_hybrid_policy(),&c),TEMPO_OK);
+        CHECK_I(tempo_runtime_delegate_events(f.runtime),TEMPO_OK);
+        for (unsigned repeat=0;repeat<2;repeat++) {
+            CHECK(tempo_runtime_events_delegated(f.runtime));
+            CHECK_I(run(&f),TEMPO_WAITING);
+            CHECK_U64(a.s.fires,0); CHECK_U64(b.s.received,0); CHECK_F(b.s.x,0,0);
+            for (uint32_t i=0;i<2;i++) {
+                tempo_progress_state_t clocks; CHECK_I(tempo_runtime_clocks(f.runtime,i,&clocks),TEMPO_OK);
+                CHECK_U64(clocks.reached.reached.time,300000000);
+            }
+            const tempo_message_t *pending=tempo_runtime_peek(f.runtime); CHECK(pending);
+            tempo_tag_t tag=pending->receive; uint64_t instance=pending->instance;
+            CHECK_U64(tag.time,300000000); CHECK_U64(tag.microstep,registered?0:1);
+            CHECK_I(tempo_runtime_dispatch(f.runtime),TEMPO_WAITING);
+            CHECK_I(tempo_runtime_dispatch_boundary(f.runtime,tempo_tag(tag.time,tag.microstep+1)),TEMPO_ERR_INVALID_ARG);
+            CHECK_U64(tempo_runtime_peek(f.runtime)->instance,instance);
+            CHECK_I(tempo_runtime_set_limit(f.runtime,tag.time),TEMPO_OK);
+            CHECK_I(tempo_runtime_dispatch_boundary(f.runtime,tag),TEMPO_PROGRESSED);
+            CHECK_U64(a.s.fires,1); CHECK_U64(tempo_runtime_limit(f.runtime),tag.time);
+            pending=tempo_runtime_peek(f.runtime); CHECK(pending); tag=pending->receive;
+            CHECK_I(tempo_runtime_dispatch_boundary(f.runtime,tag),TEMPO_WAITING);
+            for (unsigned reaction=0;reaction<2;reaction++) {
+                for (uint32_t i=0;i<2;i++) CHECK_I(tempo_runtime_probe_boundary(f.runtime,i),TEMPO_OK);
+                pending=tempo_runtime_peek(f.runtime); CHECK(pending); tag=pending->receive;
+                CHECK_U64(tag.time,300000000); CHECK_U64(tag.microstep,(registered?1:2)+reaction);
+                CHECK_I(tempo_runtime_dispatch_boundary(f.runtime,tag),TEMPO_PROGRESSED);
+                CHECK_U64(tempo_runtime_limit(f.runtime),300000000);
+            }
+            CHECK_U64(b.s.received,1); CHECK_U64(a.s.received,1); CHECK_U64(tempo_runtime_committed_count(f.runtime),3);
+            CHECK_I(tempo_runtime_set_limit(f.runtime,1000000000),TEMPO_OK);
+            CHECK_I(run(&f),TEMPO_COMPLETE); CHECK_F(b.s.x,.7,1e-12);
+            CHECK(tempo_runtime_peek(f.runtime)); CHECK_U64(tempo_runtime_peek(f.runtime)->receive.time,1000000000);
+            CHECK_I(tempo_runtime_dispatch_boundary(f.runtime,tempo_tag(1000000000,0)),TEMPO_ERR_INVALID_ARG);
+            CHECK_U64(b.s.received,1);
+            CHECK_U64(b.s.time,1000000000); CHECK_U64(a.saves,a.releases); CHECK_U64(b.saves,b.releases);
+            if (!repeat) CHECK_I(tempo_runtime_reset(f.runtime),TEMPO_OK);
+        }
+        cleanup(&f,&a,&b);
+    }
+}
+static void delegated_scope_replay(void)
+{
+    model a={.source=true,.trigger=300000000},b={.trigger=TEMPO_TIME_NEVER};
+    fixture f=setup(&a,&b,false,0,1000000000,false); uint32_t order[]={0,1};
+    tempo_hybrid_config_t c=configuration(1000000000,order,false,false);
+    CHECK_I(tempo_runtime_start(f.runtime,tempo_hybrid_policy(),&c),TEMPO_OK);
+    CHECK_I(tempo_runtime_delegate_events(f.runtime),TEMPO_OK); CHECK_I(run(&f),TEMPO_WAITING);
+    tempo_tag_t tag=tempo_runtime_peek(f.runtime)->receive; uint64_t original=tempo_runtime_peek(f.runtime)->instance;
+    tempo_scope_t *scope; CHECK_I(tempo_scope_begin(f.runtime,&scope),TEMPO_OK);
+    CHECK_I(tempo_runtime_dispatch_boundary(f.runtime,tag),TEMPO_PROGRESSED);
+    uint64_t invalidated=tempo_runtime_peek(f.runtime)->instance;
+    CHECK_U64(a.s.fires,1); CHECK_U64(tempo_runtime_committed_count(f.runtime),0);
+    CHECK_I(tempo_scope_rewind(scope),TEMPO_OK); CHECK_U64(a.s.fires,0);
+    CHECK(tempo_runtime_events_delegated(f.runtime)); CHECK_U64(tempo_runtime_peek(f.runtime)->instance,original);
+    CHECK_I(tempo_runtime_dispatch_boundary(f.runtime,tag),TEMPO_PROGRESSED);
+    CHECK(tempo_runtime_peek(f.runtime)->instance!=invalidated); CHECK_U64(tempo_runtime_peek(f.runtime)->cause,original);
+    CHECK_I(tempo_scope_accept(scope),TEMPO_OK); CHECK_U64(tempo_runtime_committed_count(f.runtime),1);
+    CHECK_I(run(&f),TEMPO_WAITING); tag=tempo_runtime_peek(f.runtime)->receive;
+    CHECK_I(tempo_runtime_dispatch_boundary(f.runtime,tag),TEMPO_PROGRESSED);
+    CHECK_I(run(&f),TEMPO_COMPLETE); CHECK_F(b.s.x,.7,1e-12); CHECK_U64(b.s.received,1);
+    cleanup(&f,&a,&b);
+}
 int main(void)
 {
-    RUN(exact_input_and_same_time_mode); RUN(hidden_early_boundary);
+    RUN(delegated_scope_replay); RUN(delegated_boundaries); RUN(exact_input_and_same_time_mode); RUN(hidden_early_boundary);
     RUN(registered_source_and_zero_boundary); RUN(history_and_contract_failures); RUN(progress_and_capability_errors);
     return TEST_RESULT();
 }

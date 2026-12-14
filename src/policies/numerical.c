@@ -320,6 +320,12 @@ static int progress(void *self, uint32_t budget)
             if (pending && pending->receive.time<p->time)
                 return tempo_runtime_fail(r,TEMPO_ERR_TIME_REGRESSION,"hybrid region overran a queued boundary");
             if (pending && pending->receive.time==p->time) {
+                if (tempo_runtime_events_delegated(r)) {
+                    /* Parent authorization is separate from continuous progress.
+                     * A later call must rediscover after the delegated reaction. */
+                    p->probe_needed=true; p->probe_cursor=0;
+                    return TEMPO_WAITING;
+                }
                 rc=tempo_runtime_dispatch(r);
                 if (rc!=TEMPO_PROGRESSED) return tempo_runtime_fail(r,rc<0?rc:TEMPO_ERR_STATE,"hybrid boundary could not close for dispatch");
                 p->probe_needed=true; p->probe_cursor=0; p->boundary_attempts=0; p->forced_boundary=TEMPO_TIME_NEVER;

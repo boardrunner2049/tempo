@@ -324,3 +324,39 @@ for implemented input/output boundaries, tree scopes, and remaining mixed-mode
 work. `tempo_runtime_last_execution_event` returns the latest executed reaction,
 including a labeled provisional record. Its borrowed lifetime ends at the next
 mutation; it cannot be used as a committed output sink.
+
+## Delegated hybrid event boundaries
+
+`tempo_runtime_delegate_events` configures a started, unadvanced local hybrid
+runtime to defer exact reactions to an enclosing director. The local numerical
+policy still advances and restores trials, discovers autonomous boundaries, and
+brings every participant to the common pre-event state. It returns `WAITING`
+with the original occurrence visible through `tempo_runtime_peek`. A known timer
+and an event discovered by early return use the same boundary interface. This
+mode supplies no conservative lookahead promise; the enclosing policy must
+still establish valid grants or restorable trials.
+
+The enclosing director authorizes one occurrence with
+`tempo_runtime_dispatch_boundary(runtime, pending->receive)`. The tag must match
+the least pending event exactly, every local participant must have reached and
+closed discovery at that physical time, and the boundary must not exceed the
+execution ceiling. Unlike ordinary half-open dispatch, this explicit operation
+can consume a reaction at the temporary ceiling. It never changes the ceiling
+or adds physical time. The configured run end remains half-open: an event at
+`end` is rejected even by explicit boundary dispatch.
+
+Ordinary `tempo_runtime_dispatch` returns `WAITING` in delegated mode. After
+an authorized reaction, discovery reopens; call local progress or probe every
+participant before authorizing the next reaction. This preserves same-time
+microstep order without treating a numerical zero-duration step as an event
+operation. The delegation setting is configuration, retained across reset and
+scope restoration. Scope execution records remain provisional, and restoring
+and replaying a reaction allocates fresh transmission instances for its outputs.
+
+`test_hybrid.c` exercises registered and discovered boundaries at 0.3 s, an
+explicit reaction at a temporary ceiling, unchanged deadlines, repeated
+same-time reactions, wrong-tag rejection, half-open run-end rejection, reset,
+and scope replay. It resumes continuous evolution to `x=0.7` at 1 s. The public
+operations are native mechanisms for the mixed composite adapter; this test
+alone does not establish a working mixed composite boundary or exported trial
+effects across directors.

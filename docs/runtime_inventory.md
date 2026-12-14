@@ -484,3 +484,27 @@ root-epoch rejection and event-tree teardown with late retained input.
 Final verification: all 30 Meson suites, including Python, passed after the
 cleanup changes. Expanded event-tree rejection tests passed in normal and
 sanitizer builds. Generated CFFI declarations and whitespace checks passed.
+
+## M4 delegated hybrid boundary mechanism
+
+Following `7f61ebf`, a native hybrid director can defer exact reactions while
+retaining ownership of its continuous advancement and early-event recovery.
+New public operations select this mode before progress, inspect it, and
+explicitly dispatch the least pending boundary occurrence. Boundary dispatch
+may operate exactly at a temporary execution ceiling without rewriting time;
+it still requires complete local boundary discovery and rejects the configured
+half-open end. Ordinary dispatch cannot bypass delegation. Additive CFFI
+functions are generated from installed headers; descriptor layouts are unchanged.
+
+Native hybrid evidence covers registered and hidden 0.3 s events, stopped
+pre-event state, unchanged deadlines, three causally ordered same-time
+reactions, wrong-tag rejection, reset, half-open end, and restoration/replay
+with distinct replacement transmission IDs. Continuous resumption reaches
+x=0.7 at 1 s. This is a prerequisite for mixed directors, not completion of the
+mixed composite adapter. Trial-effect export/acceptance across those boundaries
+and the full M5–M8 deliverables remain required.
+
+Verification: all 30 normal Meson suites passed, including Python. Five focused
+sanitizer suites passed; the added delegated-scope replay case then passed in
+both normal and sanitizer builds. Generated declarations and whitespace checks
+passed.

@@ -76,6 +76,7 @@ struct tempo_runtime {
     tempo_trial_t *trial;
     tempo_periodic_state_t *periodic;
     bool evaluating, hybrid, initial_output_emitted;
+    bool events_delegated, dispatching_boundary;
     uint64_t next_trial;
 };
 

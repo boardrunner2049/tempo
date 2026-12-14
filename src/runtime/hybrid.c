@@ -101,3 +101,30 @@ int tempo_runtime_probe_boundary(tempo_runtime_t *r, uint32_t id)
     tempo_observation_t o={.kind=TEMPO_OBS_BOUNDARY,.participant=id,.tag=tag}; tempo_runtime_observe(r,&o);
     return TEMPO_OK;
 }
+
+int tempo_runtime_delegate_events(tempo_runtime_t *r)
+{
+    if (!r) return TEMPO_ERR_INVALID_ARG;
+    if (r->failure) return r->failure;
+    if (!r->started || !r->hybrid || r->in_callback || r->trial || r->scope || r->n_effects || r->n_committed)
+        return TEMPO_ERR_STATE;
+    for (uint32_t i=0;i<r->plan->n_parts;i++)
+        if (r->parts[i].commit_serial || tempo_tag_cmp(r->parts[i].clocks.reached.reached,tempo_tag(r->cfg.start,0)))
+            return TEMPO_ERR_STATE;
+    r->events_delegated=true; return TEMPO_OK;
+}
+bool tempo_runtime_events_delegated(const tempo_runtime_t *r) { return r && r->events_delegated; }
+int tempo_runtime_dispatch_boundary(tempo_runtime_t *r,tempo_tag_t boundary)
+{
+    if (!r) return TEMPO_ERR_INVALID_ARG;
+    if (r->failure) return r->failure;
+    if (!r->started || !r->hybrid || !r->events_delegated || r->in_callback || r->trial ||
+        r->dispatching_boundary || r->n_effects || r->ingress_dirty) return TEMPO_ERR_STATE;
+    const tempo_message_t *pending=tempo_runtime_peek(r);
+    if (!pending || tempo_tag_cmp(pending->receive,boundary) || boundary.time>r->execution_limit || boundary.time>=r->cfg.end)
+        return TEMPO_ERR_INVALID_ARG;
+    r->dispatching_boundary=true;
+    int rc=tempo_runtime_dispatch(r);
+    r->dispatching_boundary=false;
+    return rc;
+}
