@@ -49,12 +49,13 @@ static const tempo_adapter_t adapter = { TEMPO_V2_INIT(tempo_adapter_t), .name =
     .restore_state = restore, .release_state = release };
 int main(int argc, char **argv)
 {
-    bool gs = false, iterative = false, reverse = false;
+    bool gs = false, iterative = false, reverse = false, adaptive = false;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--gauss-seidel")) gs = true;
         else if (!strcmp(argv[i], "--iterate")) iterative = true;
+        else if (!strcmp(argv[i], "--adaptive")) adaptive = true;
         else if (!strcmp(argv[i], "--reverse")) reverse = true;
-        else { fprintf(stderr, "usage: native_numerical [--gauss-seidel] [--iterate] [--reverse]\n"); return 2; }
+        else { fprintf(stderr, "usage: native_numerical [--gauss-seidel] [--iterate] [--reverse] [--adaptive]\n"); return 2; }
     }
     tempo_federation_spec_t *spec = tempo_spec_new();
     tempo_plan_t *plan = NULL; tempo_runtime_t *runtime = NULL;
@@ -88,11 +89,28 @@ int main(int argc, char **argv)
         .coupling = gs ? TEMPO_GAUSS_SEIDEL : TEMPO_JACOBI, .iterative = iterative,
         .step = 500000000, .max_iterations = 100, .absolute_tolerance = 1e-10,
         .relative_tolerance = 1e-10, .order = order, .order_count = 2 };
+    if (adaptive) {
+        numerical.step_control = TEMPO_STEP_DOUBLING;
+        numerical.min_step = 125000000; numerical.max_step = 500000000;
+        numerical.max_retries = 8; numerical.error_absolute_tolerance = iterative || gs ? 1 : .13;
+    }
     REQUIRE(tempo_runtime_start(runtime, tempo_numerical_policy(), &numerical));
     if (tempo_runtime_run(runtime) != TEMPO_COMPLETE) goto cleanup;
     printf("A=%.12g B=%.12g reached=%llu ns\n", a.value, b.value, (unsigned long long)a.time);
     double expected_a = iterative ? 8.0/3 : gs && reverse ? 2.25 : 2;
     double expected_b = iterative ? 10.0/3 : gs && !reverse ? 3 : 2.5;
+    if (adaptive) {
+        expected_a = 1; expected_b = 2;
+        for (unsigned i=0; i<2; i++) {
+            double old_a = expected_a, old_b = expected_b;
+            if (iterative) {
+                expected_a = (old_a + .25*old_b) / (1-.25*.25);
+                expected_b = old_b + .25*expected_a;
+            } else if (!gs) { expected_a = old_a + .25*old_b; expected_b = old_b + .25*old_a; }
+            else if (!reverse) { expected_a += .25*expected_b; expected_b += .25*expected_a; }
+            else { expected_b += .25*expected_a; expected_a += .25*expected_b; }
+        }
+    }
     result = fabs(a.value - expected_a) > 1e-8 || fabs(b.value - expected_b) > 1e-8;
 cleanup:
     if (result && runtime) fprintf(stderr, "%s\n", tempo_runtime_error(runtime));

@@ -47,6 +47,7 @@ struct tempo_runtime {
     uint64_t next_trial;
 };
 
+uint64_t tempo__trial_id(const tempo_trial_t *);
 int tempo__runtime_fail(tempo_runtime_t *, int, const char *format, ...);
 int tempo__slots_new(const tempo_port_desc_t *, uint32_t, tempo_slot_t **, uint8_t **);
 void tempo__slots_copy(tempo_slot_t *, const tempo_slot_t *, uint32_t);

@@ -179,3 +179,32 @@ Final focused verification: the numerical test and all four native numerical
 examples pass in normal and address/undefined-behavior builds. Generated CFFI
 and whitespace checks pass. The complete twelve-suite run above preceded
 the addition of those four separately verified example registrations.
+
+
+## Adaptive numerical increment
+
+The preceding goal turn made verified progress: it committed conservative
+coordination and numerical trial/director implementations. This increment
+extends the existing trials into a bounded stack, with provisional child
+acceptance and suffix-owned effects. It adds step doubling to the same numerical
+director for all four coupling variants, using owned coarse values and fresh
+midpoint input views. Committed clocks remain at the outer baseline until the
+refined interval is accepted. Request/grant/result and diagnostic identities
+retain their separate meanings through nesting.
+
+T15 and the exact Section 11.2 adaptive table now have native assertions,
+including the first accepted time after a rejected attempt. Additional evidence
+covers budget fairness, all coupling/order combinations, midpoint visibility,
+end clipping, growth/minimum/retry limits, and checkpoint cleanup during partial
+initialization, advance failure, reset failure and depth exhaustion. The native
+numerical example accepts `--adaptive`. Full validation results are recorded
+below after the run. Periodic and hybrid portions of M3 remain outstanding;
+this does not advance the completion status of M4–M8.
+
+Validation: all eighteen registered Meson tests passed, including Python/CFFI
+layout checks and both adaptive examples. The address/undefined-behavior build
+passed numerical, runtime, coordination and both adaptive example tests. After
+adding an explicit end-boundary regression, the numerical suite passed again
+in both builds: state reaches `end` without consuming the queued event at
+`(end,0)`. Generated declarations and whitespace checks pass. No distributed or
+external-simulator claim follows from these local tests.

@@ -10,3 +10,6 @@ test('native_jacobi_example', native_numerical)
 test('native_gauss_seidel_example', native_numerical, args: ['--gauss-seidel', '--reverse'])
 test('native_iterative_jacobi_example', native_numerical, args: ['--iterate'])
 test('native_iterative_gauss_seidel_example', native_numerical, args: ['--iterate', '--gauss-seidel'])
+
+test('native_adaptive_example', native_numerical, args: ['--adaptive'])
+test('native_adaptive_iterative_example', native_numerical, args: ['--adaptive', '--gauss-seidel', '--iterate'])

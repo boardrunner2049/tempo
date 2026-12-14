@@ -9,6 +9,9 @@ struct tempo_sample_view {
 };
 struct tempo_trial {
     tempo_runtime_t *owner;
+    struct tempo_trial *parent;
+    uint64_t id;
+    uint32_t effect_base, depth;
     tempo_checkpoint_t **states;
     tempo_time_t start, end;
     uint32_t saved;
@@ -99,19 +102,22 @@ int tempo_sample_view_bind(tempo_runtime_t *r, const tempo_sample_view_t *v,
 static void release_trial(tempo_trial_t *t)
 {
     for (uint32_t i = 0; i < t->saved; i++) tempo_checkpoint_release(t->states[i]);
-    t->owner->trial = NULL;
+    t->owner->trial = t->parent;
     free(t->states); free(t->completed); free(t);
 }
 int tempo_trial_begin(tempo_runtime_t *r, tempo_time_t end, tempo_trial_t **out)
 {
     if (!r || !out || end > r->cfg.end) return TEMPO_ERR_INVALID_ARG;
     *out = NULL;
-    if (!r->started || r->in_callback || r->trial || r->coordinated || r->n_effects) return TEMPO_ERR_STATE;
+    if (!r->started || r->in_callback || r->coordinated || (!r->trial && r->n_effects)) return TEMPO_ERR_STATE;
     if (r->failure) return r->failure;
     tempo_time_t start = r->plan->n_parts ? r->parts[0].clocks.reached.reached.time : r->cfg.start;
     if (end < start) return TEMPO_ERR_TIME_REGRESSION;
+    if (r->trial && (end > r->trial->end || start < r->trial->start)) return TEMPO_ERR_INVALID_ARG;
+    if (r->trial && r->trial->depth == 64)
+        return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "numerical trial nesting exceeds depth limit 64");
     const tempo_message_t *pending = tempo_runtime_peek(r);
-    if (pending && pending->receive.time <= end)
+    if (pending && pending->receive.time < end)
         return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED,
             "numerical trial [%llu,%llu]: exact boundary at %llu:%u requires a hybrid director",
             (unsigned long long)start, (unsigned long long)end,
@@ -127,7 +133,9 @@ int tempo_trial_begin(tempo_runtime_t *r, tempo_time_t end, tempo_trial_t **out)
     if (r->next_trial == UINT64_MAX) return TEMPO_ERR_OVERFLOW;
     tempo_trial_t *t = calloc(1, sizeof(*t));
     if (!t) return TEMPO_ERR_NO_MEMORY;
-    t->owner = r; t->start = start; t->end = end;
+    t->owner = r; t->parent = r->trial; t->effect_base = r->n_effects;
+    t->depth = t->parent ? t->parent->depth + 1 : 1;
+    t->start = start; t->end = end;
     uint32_t n = r->plan->n_parts;
     t->states = calloc(n ? n : 1, sizeof(*t->states));
     t->completed = calloc(n ? n : 1, 1);
@@ -137,14 +145,30 @@ int tempo_trial_begin(tempo_runtime_t *r, tempo_time_t end, tempo_trial_t **out)
         if (rc < 0) { release_trial(t); return rc; }
         t->saved++;
     }
-    r->trial = t; r->next_trial++;
+    r->trial = t; t->id = ++r->next_trial;
     tempo_observation_t o = { .kind = TEMPO_OBS_TRIAL, .participant = TEMPO_ID_ANY,
-        .tag = tempo_tag(start, 0), .trial = r->next_trial, .value = (double)(end-start) };
+        .tag = tempo_tag(start, 0), .trial = t->id, .value = (double)(end-start) };
     tempo_runtime_observe(r, &o);
     *out = t;
     return TEMPO_OK;
 }
 tempo_trial_t *tempo_runtime_trial(tempo_runtime_t *r) { return r ? r->trial : NULL; }
+uint64_t tempo__trial_id(const tempo_trial_t *t) { return t ? t->id : 0; }
+size_t tempo_trial_effect_count(const tempo_trial_t *t)
+{
+    return t && t->owner->trial == t ? t->owner->n_effects - t->effect_base : 0;
+}
+int tempo_trial_error_estimate(tempo_trial_t *t, double residual)
+{
+    if (!t || t->owner->trial != t || isnan(residual) || residual < 0) return TEMPO_ERR_INVALID_ARG;
+    tempo_runtime_t *r = t->owner;
+    r->stats.error_estimates++;
+    if (residual > 1) r->stats.error_rejections++;
+    tempo_observation_t o = { .kind = TEMPO_OBS_ERROR_ESTIMATE, .participant = TEMPO_ID_ANY,
+        .tag = tempo_tag(t->end, 0), .trial = t->id, .value = residual };
+    tempo_runtime_observe(r, &o);
+    return TEMPO_OK;
+}
 int tempo_trial_residual(tempo_trial_t *t, uint32_t iteration, double residual)
 {
     if (!t || t->owner->trial != t || !iteration || isnan(residual) || residual < 0)
@@ -152,7 +176,7 @@ int tempo_trial_residual(tempo_trial_t *t, uint32_t iteration, double residual)
     tempo_runtime_t *r = t->owner;
     r->stats.iterations++;
     tempo_observation_t o = { .kind = TEMPO_OBS_TRIAL, .participant = TEMPO_ID_ANY,
-        .tag = tempo_tag(t->end, 0), .trial = r->next_trial, .instance = iteration, .value = residual };
+        .tag = tempo_tag(t->end, 0), .trial = t->id, .instance = iteration, .value = residual };
     tempo_runtime_observe(r, &o);
     return TEMPO_OK;
 }
@@ -160,7 +184,7 @@ int tempo_trial_rewind(tempo_trial_t *t)
 {
     if (!t || t->owner->trial != t || t->owner->in_callback) return TEMPO_ERR_STATE;
     tempo_runtime_t *r = t->owner;
-    tempo__runtime_clear_effects(r);
+    while (r->n_effects > t->effect_base) free(r->effects[--r->n_effects]);
     int result = TEMPO_OK;
     for (uint32_t i = 0; i < t->saved; i++) {
         int rc = tempo_participant_restore(r, t->states[i]);
@@ -169,13 +193,13 @@ int tempo_trial_rewind(tempo_trial_t *t)
     memset(t->completed, 0, t->saved);
     r->stats.rejected_steps++; r->stats.retries++;
     tempo_observation_t o = { .kind = TEMPO_OBS_REJECT, .participant = TEMPO_ID_ANY,
-        .tag = tempo_tag(t->start, 0), .trial = r->next_trial };
+        .tag = tempo_tag(t->start, 0), .trial = t->id };
     tempo_runtime_observe(r, &o);
     return result;
 }
 int tempo_trial_discard(tempo_trial_t *t)
 {
-    if (!t || t->owner->in_callback) return TEMPO_ERR_STATE;
+    if (!t || t->owner->trial != t || t->owner->in_callback) return TEMPO_ERR_STATE;
     int rc = tempo_trial_rewind(t);
     release_trial(t);
     return rc;
@@ -187,11 +211,12 @@ int tempo_trial_advance(tempo_trial_t *t, uint32_t id, tempo_step_result_t *out)
     if (r->failure) return r->failure;
     if (r->trial != t || r->in_callback || t->completed[id] || t->start == t->end) return TEMPO_ERR_STATE;
     tempo_runtime_part_t *p = &r->parts[id];
+    if (p->clocks.reached.reached.time != t->start) return TEMPO_ERR_STATE;
     tempo_time_t duration = t->end - t->start;
     if (!p->adapter.advance || !(p->caps.features & TEMPO_FEATURE_PRE_EVENT) || (duration % p->caps.resolution) ||
         (p->caps.fixed_step && duration != p->caps.fixed_step))
         return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "numerical trial: participant '%s' cannot honor interval duration", p->ctx.name);
-    tempo_time_grant_t grant = { .request_id = r->next_trial, .allowed = tempo_tag(t->end, 0),
+    tempo_time_grant_t grant = { .request_id = t->id, .allowed = tempo_tag(t->end, 0),
         .phase = TEMPO_PRE_EVENT, .provisional = 1 };
     p->clocks.requested = (tempo_time_request_t){ .request_id = grant.request_id, .desired = grant.allowed };
     p->clocks.granted = grant;
@@ -223,7 +248,7 @@ int tempo_trial_advance(tempo_trial_t *t, uint32_t id, tempo_step_result_t *out)
         p->outputs[i].generation++;
     }
     tempo_observation_t o = { .kind = TEMPO_OBS_REACHED, .participant = id,
-        .tag = out->reached, .trial = r->next_trial };
+        .tag = out->reached, .trial = t->id };
     tempo_runtime_observe(r, &o);
     return TEMPO_OK;
 }
@@ -263,6 +288,16 @@ int tempo_trial_accept(tempo_trial_t *t)
         if (r->effects[i]->receive.time < t->end)
             return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "numerical trial discovered an interior event; hybrid boundary recovery required");
     }
+    if (t->parent) {
+        for (uint32_t i = 0; i < t->saved; i++)
+            t->parent->completed[i] = r->parts[i].clocks.reached.reached.time == t->parent->end ? 1 : 0;
+        r->stats.provisional_accepts++;
+        tempo_observation_t o = { .kind = TEMPO_OBS_PROVISIONAL_ACCEPT, .participant = TEMPO_ID_ANY,
+            .tag = tempo_tag(t->end, 0), .trial = t->id };
+        tempo_runtime_observe(r, &o);
+        release_trial(t);
+        return TEMPO_OK;
+    }
     /* Reserve the complete batch before publication: no allocation failure
      * may leave a prefix of rejected trial effects in the public queue. */
     if (r->n_effects > r->cfg.max_pending - r->queue.n)
@@ -285,7 +320,7 @@ int tempo_trial_accept(tempo_trial_t *t)
     }
     r->stats.accepted_steps++;
     tempo_observation_t o = { .kind = TEMPO_OBS_ACCEPT, .participant = TEMPO_ID_ANY,
-        .tag = tempo_tag(t->end, 0), .trial = r->next_trial };
+        .tag = tempo_tag(t->end, 0), .trial = t->id };
     tempo_runtime_observe(r, &o);
     release_trial(t);
     return TEMPO_OK;

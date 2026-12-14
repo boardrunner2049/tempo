@@ -185,3 +185,8 @@ class CoordinationResult(IntEnum):
 class Coupling(IntEnum):
     JACOBI = 0
     GAUSS_SEIDEL = 1
+
+
+class StepControl(IntEnum):
+    FIXED = 0
+    DOUBLING = 1

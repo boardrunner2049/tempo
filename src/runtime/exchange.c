@@ -33,7 +33,7 @@ static int identity(tempo_runtime_t *r, tempo_message_t *m, uint32_t source)
     if (r->next_instance == UINT64_MAX)
         return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "transmission instance space exhausted");
     m->instance = r->next_instance++; m->epoch = r->epoch;
-    if (r->trial) { m->trial = r->next_trial; m->flags |= TEMPO_MESSAGE_PROVISIONAL; }
+    if (r->trial) { m->trial = tempo__trial_id(r->trial); m->flags |= TEMPO_MESSAGE_PROVISIONAL; }
     m->source = source;
     m->cause = r->in_callback ? r->cause : 0;
     if (source == TEMPO_ID_ANY) {
@@ -281,7 +281,7 @@ int tempo_runtime_reset(tempo_runtime_t *r)
         if (!(r->parts[i].caps.features & TEMPO_FEATURE_RESET))
             return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s' lacks RESET", r->parts[i].ctx.name);
     if (r->epoch == UINT64_MAX) return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "run epoch exhausted");
-    if (r->trial) tempo_trial_discard(r->trial);
+    while (r->trial) tempo_trial_discard(r->trial);
     tempo__runtime_release_checkpoints(r);
     tempo__runtime_clear_queue(r); tempo__runtime_clear_effects(r);
     for (uint32_t i = 0; i < r->n_committed; i++) free(r->committed[i]);
@@ -318,7 +318,6 @@ int tempo_runtime_reset(tempo_runtime_t *r)
         tempo_message_t *m = copy_message(r->seeds[i]);
         if (!m) return tempo__runtime_fail(r, TEMPO_ERR_NO_MEMORY, "cannot replay ingress");
         m->instance = r->next_instance++; m->epoch = r->epoch;
-    if (r->trial) { m->trial = r->next_trial; m->flags |= TEMPO_MESSAGE_PROVISIONAL; } m->epoch = r->epoch;
         int rc = tempo__runtime_enqueue(r, m);
         if (rc < 0) { free(m); return rc; }
     }

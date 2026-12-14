@@ -29,11 +29,17 @@ TEMPO_API void tempo_sample_view_free(tempo_sample_view_t *);
  * the distinct algebraic operation, never advance(0), and forbids emission.
  * accept publishes only a complete smooth interval, then commits once.
  * discard restores the baseline and releases it, even after callback error.
- * Tokens are released automatically on reset/free. No nested trials yet. */
+ * Trials form a stack (maximum depth 64). Accepting a child retains its
+ * state/effects provisionally in its parent; only outer acceptance commits.
+ * Only the top trial can execute, rewind, accept or discard. A child boundary
+ * cannot exceed its parent boundary. Reset/free release the complete stack. */
 TEMPO_API int tempo_trial_begin(tempo_runtime_t *, tempo_time_t end, tempo_trial_t **);
 /* Borrowed current token, or NULL; reset invalidates owned trial tokens even
  * when a later adapter reset fails. Useful for policy cleanup after failure. */
 TEMPO_API tempo_trial_t *tempo_runtime_trial(tempo_runtime_t *);
+TEMPO_API size_t tempo_trial_effect_count(const tempo_trial_t *);
+/* Error-estimate records are independent of fixed-point iteration residuals. */
+TEMPO_API int tempo_trial_error_estimate(tempo_trial_t *, double residual);
 TEMPO_API int tempo_trial_residual(tempo_trial_t *, uint32_t iteration, double residual);
 TEMPO_API int tempo_trial_rewind(tempo_trial_t *);
 TEMPO_API int tempo_trial_advance(tempo_trial_t *, uint32_t, tempo_step_result_t *);
@@ -50,6 +56,9 @@ TEMPO_API int tempo_trial_discard(tempo_trial_t *);
 typedef enum tempo_coupling {
     TEMPO_JACOBI = 0, TEMPO_GAUSS_SEIDEL = 1
 } tempo_coupling_t;
+typedef enum tempo_step_control {
+    TEMPO_STEP_FIXED = 0, TEMPO_STEP_DOUBLING = 1
+} tempo_step_control_t;
 typedef struct tempo_numerical_config {
     uint32_t abi_version, struct_size;
     tempo_coupling_t coupling;
@@ -58,6 +67,10 @@ typedef struct tempo_numerical_config {
     double absolute_tolerance, relative_tolerance;
     const uint32_t *order;
     uint32_t order_count, _reserved;
+    tempo_step_control_t step_control;
+    uint32_t max_retries;
+    tempo_time_t min_step, max_step;
+    double error_absolute_tolerance, error_relative_tolerance;
 } tempo_numerical_config_t;
 TEMPO_API const tempo_policy_t *tempo_numerical_policy(void);
 #ifdef __cplusplus

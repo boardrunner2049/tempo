@@ -201,7 +201,8 @@ typedef enum tempo_observation_kind {
     TEMPO_OBS_EVENT = 1, TEMPO_OBS_REQUEST, TEMPO_OBS_GRANT, TEMPO_OBS_REACHED,
     TEMPO_OBS_CHECKPOINT, TEMPO_OBS_RESTORE, TEMPO_OBS_RELEASE,
     TEMPO_OBS_TRIAL, TEMPO_OBS_ACCEPT, TEMPO_OBS_REJECT, TEMPO_OBS_COMMIT,
-    TEMPO_OBS_ROLLBACK, TEMPO_OBS_CANCEL, TEMPO_OBS_GVT, TEMPO_OBS_FAILURE
+    TEMPO_OBS_ROLLBACK, TEMPO_OBS_CANCEL, TEMPO_OBS_GVT, TEMPO_OBS_FAILURE,
+    TEMPO_OBS_ERROR_ESTIMATE, TEMPO_OBS_PROVISIONAL_ACCEPT
 } tempo_observation_kind_t;
 typedef struct tempo_observation {
     tempo_observation_kind_t kind;
@@ -215,6 +216,7 @@ typedef struct tempo_runtime_stats {
     uint64_t diagnostic_dropped, pending_peak, state_bytes, state_peak;
     uint64_t iterations, retries, accepted_steps, rejected_steps;
     uint64_t rollbacks, cancellations, committed;
+    uint64_t error_estimates, error_rejections, provisional_accepts;
 } tempo_runtime_stats_t;
 
 tempo_runtime_t *tempo_runtime_new(const tempo_plan_t *, const tempo_runtime_config_t *);
@@ -283,6 +285,9 @@ void tempo_sample_view_free(tempo_sample_view_t *);
 int tempo_trial_begin(tempo_runtime_t *, tempo_time_t end, tempo_trial_t **);
 
 tempo_trial_t *tempo_runtime_trial(tempo_runtime_t *);
+size_t tempo_trial_effect_count(const tempo_trial_t *);
+
+int tempo_trial_error_estimate(tempo_trial_t *, double residual);
 int tempo_trial_residual(tempo_trial_t *, uint32_t iteration, double residual);
 int tempo_trial_rewind(tempo_trial_t *);
 int tempo_trial_advance(tempo_trial_t *, uint32_t, tempo_step_result_t *);
@@ -293,6 +298,9 @@ int tempo_trial_discard(tempo_trial_t *);
 typedef enum tempo_coupling {
     TEMPO_JACOBI = 0, TEMPO_GAUSS_SEIDEL = 1
 } tempo_coupling_t;
+typedef enum tempo_step_control {
+    TEMPO_STEP_FIXED = 0, TEMPO_STEP_DOUBLING = 1
+} tempo_step_control_t;
 typedef struct tempo_numerical_config {
     uint32_t abi_version, struct_size;
     tempo_coupling_t coupling;
@@ -301,6 +309,10 @@ typedef struct tempo_numerical_config {
     double absolute_tolerance, relative_tolerance;
     const uint32_t *order;
     uint32_t order_count, _reserved;
+    tempo_step_control_t step_control;
+    uint32_t max_retries;
+    tempo_time_t min_step, max_step;
+    double error_absolute_tolerance, error_relative_tolerance;
 } tempo_numerical_config_t;
 const tempo_policy_t *tempo_numerical_policy(void);
 

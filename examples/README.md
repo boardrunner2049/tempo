@@ -65,3 +65,8 @@ director. `build/examples/native_numerical` uses Jacobi; add `--gauss-seidel`,
 The default one-step result is `A=2 B=2.5 reached=500000000 ns`; iteration
 converges to `A=2.66666666667 B=3.33333333333`. See
 [the numerical profile](../docs/numerical.md) for the exact conventions.
+
+Add `--adaptive` to `native_numerical` to compute one coarse step and two private
+half-steps. The default refined result is `A=2.0625 B=2.625`; `--iterate` and
+`--gauss-seidel` also work with this step controller. Both examples are registered
+with Meson. The adapter code remains unchanged.

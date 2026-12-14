@@ -3,7 +3,7 @@
 The `numerical` policy executes a single region covering the compiled plan.
 It uses only installed public headers and the public shared-library services
 in `tempo/numerical.h`. The same adapter runs with Jacobi, Gauss–Seidel,
-iterative Jacobi and iterative Gauss–Seidel. This initial profile supports
+iterative Jacobi and iterative Gauss–Seidel, with fixed or adaptive steps. This initial profile supports
 zero-delay floating sampled connections with constant interval inputs. Exact
 boundaries require the forthcoming hybrid director; delayed samples require a
 signal-history resolver. Neither is silently approximated by this profile.
@@ -73,11 +73,15 @@ residual; they do not accept the final attempt.
 Acceptance validates a completed sweep and reserves the entire effect batch
 before publishing it. It advances the committed clocks once and releases all
 checkpoints. Discard restores and releases, including after a callback failure.
-Reset and destruction release active trials. A reset invalidates trial tokens
+Reset and destruction release the complete active trial stack. A reset invalidates trial tokens
 even if a subsequent adapter reset fails; a policy can consult
-`tempo_runtime_trial` during cleanup. Trials currently cannot nest or accept
-substeps provisionally under another trial; that service is needed for the
-step-doubling controller and nested regions.
+`tempo_runtime_trial` during cleanup. Trials can nest to a bounded depth of 64. A child owns its starting model
+snapshots and the suffix of private effects it created. Child rejection removes
+only that suffix. Child acceptance preserves state/effects provisionally in the
+parent and does not move committed clocks. Only the top trial can execute,
+rewind, accept or discard. Outer acceptance commits the complete accepted
+interval once. Trial IDs remain distinct across nested levels and retries;
+they are not model state. The depth limit has a cleanup regression test.
 
 Each progress call executes at most its budget of adapter calls. Numerical
 iterations, rejected sweeps, accepted steps, advances, grants and checkpoint
@@ -114,5 +118,69 @@ and its transmission identity never reused.
 The same test prints endpoint errors for all four methods at 4, 8 and 16 steps
 over one second against the analytic hyperbolic-function solution. Errors must
 decrease under refinement. This accuracy check is distinct from the coupling
-residual and is not a performance benchmark. The complete M3 milestone also
-requires adaptive, periodic and hybrid evidence; those are not claimed here.
+residual and is not a performance benchmark. The complete M3 milestone still requires periodic and hybrid evidence; those
+are not claimed here.
+
+
+## Step doubling
+
+Set `step_control=TEMPO_STEP_DOUBLING` in the numerical configuration. Supply
+`min_step`, `max_step`, `max_retries`, `error_absolute_tolerance` and
+`error_relative_tolerance`. These error-estimator tolerances are separate from
+the tolerances of an iterative coupling solve. All floating output variables
+are selected for error estimation, including unconnected floating outputs;
+nonfloating outputs are not numerical error indicators.
+
+An outer trial saves the region at the beginning of an attempted interval.
+A child computes one complete coarse step. The policy saves its output view
+outside model restoration, then rewinds the outer trial. Two further children
+compute the half-steps, each using the selected Jacobi/Gauss–Seidel exchange
+and, if selected, fixed-point iteration. The second half-step reconstructs its
+input estimates from the midpoint. Accepting either child remains provisional.
+The estimator compares the coarse and refined endpoints with the configured
+normalized scales. If it is at most one, the outer trial accepts the refined
+state once. Otherwise the entire attempt is restored before reducing the step.
+
+The next rejected-attempt size is half the old size, rounded down to the grid
+that admits two equal, positive, resolution-aligned halves. This grid is twice
+the checked least common multiple of the participant resolutions. Step settings
+and the overall run interval must lie on it. If reduction would fall below
+`min_step`, or the retry limit is exhausted, the run fails explicitly after
+restoring the attempt. A step with error at most `0.25` proposes twice its size,
+capped at `max_step`; other accepted steps retain their size. Every proposal
+is capped at the end boundary. A final boundary-clipped interval may be shorter
+than `min_step`, but it cannot be reduced below that minimum after rejection.
+No zero-duration step or floating-point accumulated clock is used.
+
+This controller is an error indicator, not a proof of accuracy. Its initial
+smooth-interval profile rejects generated exact effects and early event
+boundaries after restoring the attempt: hybrid event-history isolation is
+still required before those paths can be accepted. It never treats matching
+numeric endpoints as proof that different discrete-event histories agree.
+
+The runtime reports `error_estimates`, `error_rejections`, and
+`provisional_accepts` separately from coupling iterations and committed
+`accepted_steps`. Diagnostic records distinguish provisional child acceptance
+from outer acceptance. Repeated progress calls obey the same work budget during
+coarse, refined and rejected attempts; tests use a budget of one adapter advance.
+
+```sh
+build/examples/native_numerical --adaptive
+build/examples/native_numerical --adaptive --gauss-seidel --iterate
+```
+
+The default adaptive example accepts `(2.0625,2.625)` at `0.5 s`, using absolute
+tolerance `0.13`. With tolerance `0.1`, the acceptance test verifies rejection
+and then `(1.515625,2.28125)` at `0.25 s`, not at the original deadline. Tests
+also verify all four coupling variants in both orders against two fixed
+half-steps; midpoint state with unchanged committed clocks; endpoint clipping;
+bounded growth; minimum, representability and retry failures; and nested
+cleanup after save, advance or reset failures. Numerical and runtime-statistic
+CFFI layouts were extended with the native headers; the descriptor size check
+rejects older development numerical-config layouts rather than reinterpreting
+them. These V2 development interfaces are not yet a stable released ABI.
+
+Both fixed and adaptive numerical runs honor the half-open event convention:
+continuous state can reach the configured end boundary while a queued exact
+event at `(end,0)` remains unexecuted. An earlier exact event still requires
+the hybrid director. This distinction has a native regression test.
