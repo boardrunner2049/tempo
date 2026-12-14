@@ -140,8 +140,8 @@ static int bind_profile(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *chi
     if (depth+child->composition_height>64) return TEMPO_ERR_OVERFLOW;
     if (child->coordinated || child->periodic || child->hybrid || (!events && tempo_runtime_peek(child)) || (events && child->initial_output_emitted))
         return tempo__runtime_fail(parent,TEMPO_ERR_UNSUPPORTED,events?"event composite '%s': requires a registered local director without initialize-time output emissions":"composite '%s': sampled profile requires a local numerical child without pending exact work",parent->parts[id].ctx.name);
-    if (events && (cfg->n_outputs || tempo_plan_n_outputs(parent->plan,id) || cfg->n_inputs!=tempo_plan_n_inputs(parent->plan,id)))
-        return tempo__runtime_fail(parent,TEMPO_ERR_UNSUPPORTED,"event composite input-only profile requires one map per input and no output exports");
+    if (events && cfg->n_inputs!=tempo_plan_n_inputs(parent->plan,id))
+        return tempo__runtime_fail(parent,TEMPO_ERR_UNSUPPORTED,"event composite requires one map per input");
     uint64_t features=TEMPO_FEATURE_VARIABLE_STEP|TEMPO_FEATURE_PRE_EVENT|TEMPO_FEATURE_CONSTANT_INPUT|TEMPO_FEATURE_STAGED_EFFECTS|TEMPO_FEATURE_RESET|TEMPO_FEATURE_RESTORE_COMPLETE;
     if (events) features=TEMPO_FEATURE_EVENT|TEMPO_FEATURE_REGISTERED_WORK|TEMPO_FEATURE_EVENT_DIRECTOR|TEMPO_FEATURE_RESET;
     if (!child->policy.save_state) features&=~TEMPO_FEATURE_RESTORE_COMPLETE;
@@ -185,6 +185,7 @@ static int bind_profile(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *chi
     if (events) {
         parent->parts[id].event_child=child; parent->parts[id].event_inputs=c->inputs;
         parent->parts[id].n_event_inputs=c->n_inputs;
+        parent->parts[id].event_outputs=c->outputs; parent->parts[id].n_event_outputs=c->n_outputs;
     }
     uint32_t height=child->composition_height+1;
     for (tempo_runtime_t *p=parent;p;p=p->composition_parent) { if (p->composition_height<height) p->composition_height=height; height++; }
@@ -250,6 +251,59 @@ static int collect_pending(tempo_runtime_t *r,tempo_message_t ***events,uint32_t
 }
 static int pending_order(const void *a,const void *b)
 { return tempo_semantic_key_compare(&(*(tempo_message_t *const *)a)->order,&(*(tempo_message_t *const *)b)->order); }
+/* Compile aliases into per-leaf-output routes. Only a modeled connection adds
+ * delay; walking an output or input boundary is transparent routing. */
+static int collect_routes(tempo_runtime_t *owner,tempo_runtime_t *at,uint32_t id,uint32_t output)
+{
+    tempo_port_desc_t port;
+    if (tempo_plan_local_port(at->plan,id,TEMPO_PORT_OUTPUT,output,&port)<0) return TEMPO_ERR_CONFIG;
+    for (uint32_t k=at->plan->out_route_off[port.global_index];k<at->plan->out_route_off[port.global_index+1];k++) {
+        uint32_t index=at->plan->out_route_idx[k]; const tempo_route_t *route=&at->plan->routes[index];
+        if (at->plan->exchange[index].kind!=TEMPO_COMM_EVENT) return TEMPO_ERR_UNSUPPORTED;
+        tempo_runtime_t *target=at; uint32_t destination=route->dst_participant;
+        uint32_t input=at->plan->inputs[route->dst_global].local_index;
+        while (target->parts[destination].event_child) {
+            tempo_runtime_part_t *p=&target->parts[destination]; bool found=false;
+            for (uint32_t j=0;j<p->n_event_inputs;j++) if (p->event_inputs[j].parent_port==input) {
+                destination=p->event_inputs[j].child_participant; input=p->event_inputs[j].child_port;
+                target=p->event_child; found=true; break;
+            }
+            if (!found) return TEMPO_ERR_CONFIG;
+        }
+        if (owner->n_event_routes==65536) return TEMPO_ERR_OVERFLOW;
+        int rc=TEMPO_RESERVE(&owner->event_routes,&owner->cap_event_routes,owner->n_event_routes+1,tempo_event_route_t);
+        if (rc<0) return rc;
+        owner->event_routes[owner->n_event_routes++]=(tempo_event_route_t){target,destination,input,index,route->delay};
+    }
+    tempo_runtime_t *parent=at->composition_parent;
+    if (parent) for (uint32_t i=0;i<parent->plan->n_parts;i++) {
+        tempo_runtime_part_t *p=&parent->parts[i]; if (p->event_child!=at) continue;
+        for (uint32_t j=0;j<p->n_event_outputs;j++) {
+            const tempo_boundary_map_t *map=&p->event_outputs[j];
+            if (map->child_participant==id && map->child_port==output) {
+                int rc=collect_routes(owner,parent,i,map->parent_port); if (rc<0) return rc;
+            }
+        }
+    }
+    return TEMPO_OK;
+}
+static int compile_routes(tempo_runtime_t *r)
+{
+    free(r->event_route_offsets); r->event_route_offsets=calloc((size_t)r->plan->n_output_slots+1,sizeof(uint32_t));
+    if (!r->event_route_offsets) return TEMPO_ERR_NO_MEMORY;
+    r->n_event_routes=0;
+    for (uint32_t i=0;i<r->plan->n_output_slots;i++) {
+        const tempo_port_desc_t *p=&r->plan->outputs[i]; r->event_route_offsets[i]=r->n_event_routes;
+        if (!r->parts[p->participant_id].event_child) {
+            int rc=collect_routes(r,r,p->participant_id,p->local_index); if (rc<0) return rc;
+        }
+    }
+    r->event_route_offsets[r->plan->n_output_slots]=r->n_event_routes;
+    for (uint32_t i=0;i<r->plan->n_parts;i++) if (r->parts[i].event_child) {
+        int rc=compile_routes(r->parts[i].event_child); if (rc<0) return rc;
+    }
+    return TEMPO_OK;
+}
 int tempo__event_tree_compile(tempo_runtime_t *r)
 {
     if (!r->n_event_directors) return TEMPO_OK;
@@ -267,7 +321,8 @@ int tempo__event_tree_compile(tempo_runtime_t *r)
         }
         leaves[i].runtime->parts[leaves[i].id].stable_id=i;
     }
-    free(leaves); rc=rekey(r);
+    free(leaves); rc=compile_routes(r);
+    if (rc==TEMPO_OK) rc=rekey(r);
     tempo_message_t **pending=NULL; uint32_t n_pending=0,pending_capacity=0;
     if (rc==TEMPO_OK) rc=collect_pending(r,&pending,&n_pending,&pending_capacity);
     if (rc==TEMPO_OK && n_pending) {

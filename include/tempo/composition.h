@@ -26,9 +26,10 @@ typedef struct tempo_composite_config {
  * Child runtime access after transfer is borrowed inspection only. */
 TEMPO_API int tempo_composite_bind(tempo_runtime_t *parent,uint32_t participant,
                                   tempo_runtime_t *child,const tempo_composite_config_t *);
-/* Registered-event composite with a local event director. Input-only boundary
- * profile: each input maps once; output exports require a later profile and are
- * rejected. Child autonomous events are visible to enclosing event selection.
+/* Registered-event composite with a local event director. Each input maps once;
+ * each output aliases one child output. Boundary aliases preserve tags and
+ * identity; only modeled connections add delay. Child autonomous events and
+ * exported effects are visible immediately to enclosing event selection.
  * Leaf names must be globally unique for stable flat/nested semantic ordering.
  * Initial work must be timers/injected events, not initialize-time emissions.
  * Ownership and depth rules match tempo_composite_bind. */

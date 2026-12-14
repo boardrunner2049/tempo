@@ -428,3 +428,26 @@ flat/nested comparison and incoming modeled connections, passes in normal and
 address/undefined-behavior builds. Generated declarations and whitespace checks
 pass. No child-to-parent output-export or mixed-director claim follows from
 these tests.
+
+## M4 child output exports and sibling event routing
+
+Following `cc5928b`, event output maps now alias child outputs through arbitrary
+configured wrapper depth. Hierarchy compilation resolves leaf outputs to indexed
+local and exported destinations. A modeled connection applies its delay once;
+wrapper traversal does not generate an event, microstep or transmission. Staged
+effects retain source accounting and publish into the destination's queue. The
+nonhierarchical path does not allocate the additional routing/target arrays.
+Public descriptor layouts are unchanged.
+
+The expanded native event-composition fixture compares a flat source with local
+and remote fanout against five output wrappers and three input wrappers. Two
+identical input occurrences reach both sinks, with equal normalized committed
+keys and causes for zero and positive delays, including reset/repeat. Focused
+address/undefined-behavior checks passed for event composition, composition,
+runtime, scopes, ingress and hybrid execution. Full suite result follows below.
+
+M4 remains active: whole-event-tree restoration and mixed event/hybrid/numerical
+directors still need implementation and evidence. M5–M8 remain required.
+
+Verification: all 30 normal Meson suites, including Python, passed. Generated
+CFFI declarations and `git diff --check` passed; six sanitizer suites passed.

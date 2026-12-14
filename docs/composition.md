@@ -52,7 +52,7 @@ This first binding profile accepts sampled numerical boundaries. It rejects
 conservative, periodic and hybrid child directors and initial pending exact
 work; it advertises no exact-event reaction or boundary-discovery capability.
 It supplies no event conversion, composite output-bound derivation or broker
-placement. The separate input-only event profile below supplies registered event
+placement. The separate registered-event profile below supplies registered event
 selection and incoming boundary routing. Outgoing event exports, live parent
 ingress across composite restoration, and event-parent/hybrid-child examples
 remain required M4 work. They are not implied by sampled hierarchy.
@@ -81,7 +81,7 @@ flat/nested equivalence, which remains outstanding.
 ## Registered-event hierarchy
 
 `tempo_event_composite_bind` uses the same ownership and map configuration for
-an input-only registered-event profile. The child keeps its own event director.
+a registered-event profile. The child keeps its own event director.
 A public `EVENT_DIRECTOR` adapter contract exposes its least pending event and
 executes one bounded local unit. `tempo_runtime_progress_budget` lets a parent
 supply that unit explicitly, independently of a child's configured batch size.
@@ -100,6 +100,17 @@ visible to the root immediately, including events earlier than the parent's
 current execution ceiling. Events exactly at the half-open run end remain
 pending. Reset rebuilds registered work without changing logical ordering.
 
+Output maps alias child outputs to parent ports. Before execution, the runtime
+compiles each leaf output to a contiguous list of final destinations, walking
+output aliases upward and input aliases downward. Each entry represents exactly
+one modeled connection and retains its delay. Local fanout and exported fanout
+share the logical emission counter but have distinct transmission instances.
+Effects remain staged on the emitting runtime until its callback succeeds, then
+publish directly to the compiled destination queue. No sibling adapter is called
+by the composite. Routing tables are runtime-owned and persist across reset;
+they are freed on destruction. There is a limit of 65,536 resolved routes per
+runtime. This is local routing metadata, not a cross-process wire format.
+
 Before root initialization, the hierarchy assigns leaf ordering IDs by globally
 unique configured leaf names and rebuilds pending ordering. Wrapper names do
 not affect these IDs. Initial semantic-key collisions are rejected; independent
@@ -108,11 +119,11 @@ limits are 64 director levels and 65,536 leaves. Initialization registers timers
 or injects events; initialize-time output emission is rejected in this profile
 so assembling/resetting wrappers cannot lose an early output.
 
-This profile currently rejects output boundary exports, numerical/hybrid or
+This profile currently rejects numerical/hybrid or
 conservative parent coordination, and provisional scope restoration of the
 whole event tree. It does not advertise complete restoration merely because
 individual leaves can restore. Local leaf-to-leaf connections inside a child
-remain normal event connections; enclosing input connections are supported.
+remain normal event connections; enclosing input and output connections are supported.
 These limitations remain implementation work, not completed M4 combinations.
 
 ```sh
@@ -125,3 +136,7 @@ checks one parent work unit against a larger child batch budget, input delivery
 through several wrappers with zero and positive delay, instance preservation,
 ordered same-time reactions, reset/repeat, end deferral, bounded zero-time cycles,
 ambiguous names and colliding initial ingress keys.
+
+Export tests compare flat and nested local-plus-sibling fanout, with five output
+wrappers and three input wrappers, two identical occurrences, both zero and
+positive connection delays, causal references and reset/repeat.

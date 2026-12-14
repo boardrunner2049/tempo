@@ -25,7 +25,7 @@ static const tempo_adapter_t adapter={TEMPO_V2_INIT(tempo_adapter_t),.name="even
     .capabilities={TEMPO_V2_INIT(tempo_capabilities_v2_t),.resolution=1,
         .features=TEMPO_FEATURE_EVENT|TEMPO_FEATURE_REGISTERED_WORK|TEMPO_FEATURE_RESET},
     .initialize=init,.event=event,.reset=reset,.destroy=destroy};
-static tempo_plan_t *plans[256]; static unsigned nplans;
+static tempo_plan_t *plans[512]; static unsigned nplans;
 static uint32_t microstep_limit=100;
 static tempo_runtime_t *runtime(const char **names,uint32_t n)
 {
@@ -125,6 +125,77 @@ static void modeled_input(tempo_time_t delay)
     }
     tempo_runtime_free(root); CHECK_U64(source.destroyed,1); CHECK_U64(sink.destroyed,1);
 }
+/* Export a source through several wrappers while retaining its local fanout.
+ * Cross-sibling routing traverses both output and input boundary aliases. */
+static tempo_runtime_t *graph(const char **names,uint32_t n,const char **from,const char **to,uint32_t edges,tempo_time_t delay)
+{
+    tempo_federation_spec_t *spec=tempo_spec_new(); uint32_t id;
+    OK(tempo_spec_set_policy(spec,"event")); OK(tempo_spec_set_end_time(spec,10));
+    for (uint32_t i=0;i<n;i++) {
+        OK(tempo_spec_add_participant(spec,names[i],"event",&id));
+        OK(tempo_spec_add_port(spec,id,"in",TEMPO_PORT_INPUT,TEMPO_TYPE_INT64,0,NULL));
+        OK(tempo_spec_add_port(spec,id,"out",TEMPO_PORT_OUTPUT,TEMPO_TYPE_INT64,0,NULL));
+    }
+    tempo_connection_config_t connection={TEMPO_V2_INIT(tempo_connection_config_t),.kind=TEMPO_COMM_EVENT,.delay=delay};
+    for (uint32_t i=0;i<edges;i++) OK(tempo_spec_connect(spec,from[i],to[i],&connection,NULL));
+    tempo_diagnostics_t diagnostic; tempo_plan_t *plan=tempo_compile(spec,&diagnostic); CHECK(plan); plans[nplans++]=plan; tempo_spec_free(spec);
+    tempo_runtime_config_t cfg={TEMPO_V2_INIT(tempo_runtime_config_t),.end=10,.work_budget=8,.max_microsteps=100,.max_payload=64,.max_pending=64};
+    tempo_runtime_t *r=tempo_runtime_new(plan,&cfg); CHECK(r); return r;
+}
+static void attach_export(tempo_runtime_t *parent,uint32_t id,tempo_runtime_t *child)
+{
+    tempo_boundary_map_t input={0,0,0},output={0,0,0};
+    tempo_composite_config_t cfg={TEMPO_V2_INIT(tempo_composite_config_t),.inputs=&input,.n_inputs=1,
+        .outputs=&output,.n_outputs=1,.max_progress_calls=100};
+    OK(tempo_event_composite_bind(parent,id,child,&cfg));
+}
+static void exported_output(bool nested,tempo_time_t delay,normalized *records)
+{
+    model source={.timer=3,.transmit=true},local={.timer=TEMPO_TIME_NEVER},sink={.timer=TEMPO_TIME_NEVER};
+    tempo_runtime_t *root;
+    if (nested) {
+        const char *names[]={"source","local"},*from[]={"source.out"},*to[]={"local.in"};
+        tempo_runtime_t *child=graph(names,2,from,to,1,delay);
+        OK(tempo_runtime_bind(child,0,&adapter,&source)); OK(tempo_runtime_bind(child,1,&adapter,&local));
+        /* Two identical source inputs must produce two occurrences on both routes. */
+        tempo_payload_t value={.type=TEMPO_TYPE_INT64,.scalar.i64=1};
+        OK(tempo_runtime_inject(child,0,0,tempo_tag(3,0),&value));
+        OK(tempo_runtime_start(child,tempo_event_policy(),NULL));
+        for (unsigned i=0;i<5;i++) {
+            const char *wrapper[]={"wrapper"}; tempo_runtime_t *parent=graph(wrapper,1,NULL,NULL,0,0);
+            attach_export(parent,0,child); OK(tempo_runtime_start(parent,tempo_event_policy(),NULL)); child=parent;
+        }
+        const char *sink_names[]={"sink"}; tempo_runtime_t *destination=graph(sink_names,1,NULL,NULL,0,0);
+        OK(tempo_runtime_bind(destination,0,&adapter,&sink)); OK(tempo_runtime_start(destination,tempo_event_policy(),NULL));
+        for (unsigned i=0;i<3;i++) {
+            const char *wrapper[]={"wrapper"}; tempo_runtime_t *parent=graph(wrapper,1,NULL,NULL,0,0);
+            attach_export(parent,0,destination); OK(tempo_runtime_start(parent,tempo_event_policy(),NULL)); destination=parent;
+        }
+        const char *root_names[]={"export","import"},*root_from[]={"export.out"},*root_to[]={"import.in"};
+        root=graph(root_names,2,root_from,root_to,1,delay);
+        attach_export(root,0,child); attach_export(root,1,destination);
+    } else {
+        const char *names[]={"source","local","sink"},*from[]={"source.out","source.out"},*to[]={"local.in","sink.in"};
+        root=graph(names,3,from,to,2,delay);
+        OK(tempo_runtime_bind(root,0,&adapter,&source)); OK(tempo_runtime_bind(root,1,&adapter,&local)); OK(tempo_runtime_bind(root,2,&adapter,&sink));
+        tempo_payload_t value={.type=TEMPO_TYPE_INT64,.scalar.i64=1}; OK(tempo_runtime_inject(root,0,0,tempo_tag(3,0),&value));
+    }
+    OK(tempo_runtime_start(root,tempo_event_policy(),NULL));
+    for (unsigned repeat=0;repeat<2;repeat++) {
+        CHECK(tempo_runtime_run(root)==TEMPO_COMPLETE); CHECK_U64(source.count,2); CHECK_U64(local.count,2); CHECK_U64(sink.count,2);
+        CHECK_U64(tempo_runtime_committed_count(root),6);
+        for (unsigned i=0;i<6;i++) {
+            const tempo_message_t *m=tempo_runtime_committed_event(root,i); uint32_t cause=0;
+            for (unsigned j=0;j<i;j++) if (tempo_runtime_committed_event(root,j)->instance==m->cause) cause=j+1;
+            if (m->cause) CHECK(cause);
+            if (!repeat) records[i]=(normalized){m->order,m->production,m->value.scalar.i64,cause};
+            else { CHECK_I(tempo_semantic_key_compare(&records[i].key,&m->order),0); CHECK_U64(records[i].cause,cause); }
+        }
+        CHECK_U64(sink.seen[0].time,3+delay); CHECK_U64(sink.seen[0].microstep,delay?0:1);
+        if (!repeat) OK(tempo_runtime_reset(root));
+    }
+    tempo_runtime_free(root); CHECK_U64(source.destroyed,1); CHECK_U64(local.destroyed,1); CHECK_U64(sink.destroyed,1);
+}
 static void boundaries_and_validation(void)
 {
     const char *leaf_names[]={"leaf"},*wrapper_names[]={"wrapper"};
@@ -164,6 +235,14 @@ int main(void)
         for (unsigned i=0;i<count;i++) {
             CHECK_I(tempo_semantic_key_compare(&flat[i].key,&nested[i].key),0);
             CHECK_I(tempo_tag_cmp(flat[i].production,nested[i].production),0); CHECK_I(flat[i].value,nested[i].value); CHECK_U64(flat[i].cause,nested[i].cause);
+        }
+    }
+    for (unsigned delay=0;delay<=2;delay+=2) {
+        exported_output(false,delay,flat); exported_output(true,delay,nested);
+        for (unsigned i=0;i<6;i++) {
+            CHECK_I(tempo_semantic_key_compare(&flat[i].key,&nested[i].key),0);
+            CHECK_I(tempo_tag_cmp(flat[i].production,nested[i].production),0);
+            CHECK_I(flat[i].value,nested[i].value); CHECK_U64(flat[i].cause,nested[i].cause);
         }
     }
     modeled_input(0); modeled_input(2); boundaries_and_validation();

@@ -9,6 +9,12 @@
 #include "tempo/composition.h"
 typedef struct tempo_periodic_state tempo_periodic_state_t;
 
+typedef struct {
+    tempo_runtime_t *target;
+    uint32_t destination, input, connection;
+    tempo_time_t delay;
+} tempo_event_route_t;
+
 typedef struct tempo_runtime_part {
     tempo_adapter_t adapter;
     tempo_capabilities_v2_t caps;
@@ -17,6 +23,8 @@ typedef struct tempo_runtime_part {
     tempo_runtime_t *event_child;
     const tempo_boundary_map_t *event_inputs;
     uint32_t n_event_inputs;
+    const tempo_boundary_map_t *event_outputs;
+    uint32_t n_event_outputs;
     bool bound, initialized, permanent_finished, request_pending, grant_pending;
     uint32_t stable_id;
     uint64_t emission, commit_serial, origin_sequence;
@@ -50,6 +58,11 @@ struct tempo_runtime {
     int failure;
     char error[512];
     tempo_message_t **effects, **committed, **seeds;
+    tempo_runtime_t **effect_targets;
+    uint32_t cap_effect_targets;
+    uint32_t *event_route_offsets;
+    tempo_event_route_t *event_routes;
+    uint32_t n_event_routes, cap_event_routes;
     uint32_t n_effects, cap_effects, n_committed, cap_committed, n_seeds, cap_seeds;
     tempo_observation_t *observations;
     size_t n_observations;

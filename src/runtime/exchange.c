@@ -86,16 +86,22 @@ int tempo__runtime_enqueue(tempo_runtime_t *r, tempo_message_t *m)
     if (r->queue.n > r->stats.pending_peak) r->stats.pending_peak = r->queue.n;
     return TEMPO_OK;
 }
-static int stage(tempo_runtime_t *r, const tempo_message_t *message)
+static int stage_to(tempo_runtime_t *r, const tempo_message_t *message, tempo_runtime_t *target)
 {
     tempo_message_t *m;
     if (r->n_effects >= r->cfg.max_pending || r->queue.n > r->cfg.max_pending - r->n_effects - 1)
         return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "pending effects exceed event limit");
     int rc = TEMPO_RESERVE(&r->effects, &r->cap_effects, r->n_effects + 1, tempo_message_t *);
     if (rc < 0 || !(m = tempo__message_copy(message))) return tempo__runtime_fail(r, TEMPO_ERR_NO_MEMORY, "cannot copy staged event");
+    if (r->event_route_offsets) {
+        rc=TEMPO_RESERVE(&r->effect_targets,&r->cap_effect_targets,r->n_effects+1,tempo_runtime_t *);
+        if (rc<0) { free(m); return tempo__runtime_fail(r,rc,"cannot retain event target"); }
+        r->effect_targets[r->n_effects]=target;
+    }
     r->effects[r->n_effects++] = m;
     return TEMPO_OK;
 }
+static int stage(tempo_runtime_t *r,const tempo_message_t *m) { return stage_to(r,m,r); }
 int tempo__runtime_publish_effects(tempo_runtime_t *r)
 {
     for (uint32_t i = 0; i < r->n_effects; i++) {
@@ -115,7 +121,7 @@ int tempo__runtime_publish_effects(tempo_runtime_t *r)
         }
         bool registered = false;
         if (rc == TEMPO_OK) {
-            rc = tempo__runtime_enqueue(r, m);
+            rc = tempo__runtime_enqueue(r->event_route_offsets ? r->effect_targets[i] : r, m);
             registered = rc == TEMPO_OK;
         }
         if (rc == TEMPO_OK && source->stream) {
@@ -165,6 +171,21 @@ int tempo_emit(const tempo_adapter_context_t *ctx, uint32_t output,
     tempo_message_t m = { .source_port = output, .production = production, .value = *value };
     rc = identity(r, &m, r->active);
     if (rc < 0) return rc;
+    if (r->event_route_offsets) {
+        uint32_t begin=r->event_route_offsets[port.global_index],end=r->event_route_offsets[port.global_index+1];
+        for (uint32_t k=begin;k<end;k++) {
+            const tempo_event_route_t *route=&r->event_routes[k];
+            if ((rc=tempo_tag_after(production,route->delay,&m.receive))<0)
+                return tempo__runtime_fail(r,rc,"event hierarchy receive tag overflow");
+            m.destination=route->destination; m.destination_port=route->input;
+            m.connection=route->connection; m.order.tag=m.receive; m.order.port=route->input;
+            m.order.destination=route->target->parts[m.destination].stable_id;
+            m.flags|=TEMPO_MESSAGE_ROUTED;
+            if (k!=begin && (rc=tempo__next_instance(r,&m.instance))<0) return rc;
+            if ((rc=stage_to(r,&m,route->target))<0) return rc;
+        }
+        return TEMPO_OK;
+    }
     const tempo_plan_t *plan = r->plan;
     for (uint32_t k = plan->out_route_off[port.global_index]; k < plan->out_route_off[port.global_index + 1]; k++) {
         uint32_t i = plan->out_route_idx[k];
