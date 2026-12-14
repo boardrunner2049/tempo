@@ -197,3 +197,20 @@ class StepControl(IntEnum):
 
 class SamplePhase(IntEnum):
     BEFORE_INSTANT = 1
+
+
+class WireMessageType(IntEnum):
+    REGISTER = 1
+    CAPABILITIES = 2
+    INITIALIZE = 3
+    READY = 4
+    TIME_REQUEST = 5
+    BOUND_UPDATE = 6
+    TIME_GRANT = 7
+    INPUT_BATCH = 8
+    OUTPUT_BATCH = 9
+    EVENT = 10
+    REACHED = 11
+    FAILURE = 12
+    FINISHED = 13
+    SHUTDOWN = 14

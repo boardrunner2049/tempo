@@ -650,3 +650,40 @@ The first full run caught stale generated CFFI text after a public-header commen
 introduced a blank line. Regeneration changed only that blank line; the Python
 suite then passed (40.69 s), along with the declaration and whitespace checks.
 The final hybrid focused run also verifies unknown composite activity bounds.
+
+## M5 native framing and reliable-stream foundation
+
+Inspected `26b04fd` with a clean worktree. The M4 local profiles have executable
+flat/nested equivalence and original-tag early-event evidence; their explicitly
+rejected combinations remain documented. M5 now adds an installed `tempo/wire.h`
+and native codec/nonblocking stream implementation. The version-1 envelope uses
+explicit big-endian fields, original producer identity/coverage, nonzero epoch
+and sequence, bounded payload lengths, and distinct request IDs. Its host
+message and peer descriptors use ABI version/structure size; generated CFFI,
+Python category enums, and compiler-based field layout checks are updated.
+
+Framing owns copied immutable payloads, partial decodes and queued writes with
+explicit transfer/release rules. Bounded IO handles partial reads/writes,
+EAGAIN/EINTR, clean half-close, malformed frames and peer failure. There is no
+raw C serialization, SIGPIPE termination, silent payload truncation, automatic
+reconnect or simulated-time advance based on socket activity.
+
+`test_wire` checks golden bytes, all fragment boundaries, concatenated equal
+frames, every required category, malformed/oversize headers, incomplete EOF,
+write queue limits, backpressure and descriptor cleanup. A native forked worker
+uses loopback TCP with deliberately small IO budgets for a request/grant/reached
+exchange. Both normal and address/undefined-behavior builds pass this test.
+This is a framing test, not a claimed simulator/coordinator run. Only one host
+was tested. Native workers executing participant grants, message payload schemas,
+root/child broker routing, epoch/request/coverage run validation and distributed
+conservative acceptance remain M5 work. M6–M8 remain active as well.
+
+Transport documentation now specifies the wire bytes, ownership, limits and
+actual evidence. The roadmap distinguishes historical Python-driven FastDyn
+demonstrations from the required native FastDyn-owned adapter; none of those
+historical results is substituted for M7 evidence.
+
+Final verification: all 36 Meson suites pass, including the Python ABI/layout
+and wire binding checks (Python suite 40.96 s). The wire sanitizer suite,
+generated declaration check and whitespace check pass. No broker topology or
+distributed scheduler support is claimed by this increment.

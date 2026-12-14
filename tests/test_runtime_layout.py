@@ -8,6 +8,7 @@ from tempo._ffi import ffi, lib
 
 ROOT = Path(__file__).resolve().parents[1]
 STRUCTS = [
+    "tempo_wire_message_t", "tempo_wire_peer_config_t",
     "tempo_connection_config_t", "tempo_payload_t", "tempo_semantic_key_t",
     "tempo_message_t", "tempo_sample_provenance_t", "tempo_bound_t",
     "tempo_time_request_t", "tempo_time_grant_t", "tempo_step_result_t",
@@ -59,3 +60,26 @@ def test_v2_function_calls():
     assert policy.abi_version == 2
     assert policy.struct_size == ffi.sizeof("tempo_policy_t")
     assert ffi.string(policy.name) == b"event"
+
+
+def test_wire_public_binding():
+    from tempo.types import WireMessageType
+    for kind in WireMessageType:
+        assert getattr(lib, "TEMPO_WIRE_" + kind.name) == int(kind)
+    payload = ffi.new("uint8_t[]", b"\x00\xffpayload")
+    message = ffi.new("tempo_wire_message_t *", {
+        "abi_version": 2, "struct_size": ffi.sizeof("tempo_wire_message_t"),
+        "type": int(WireMessageType.EVENT), "epoch": 17, "sequence": 3,
+        "source": 4, "destination": 5, "origin": 4,
+        "payload": payload, "payload_size": 9,
+    })
+    frame = ffi.new("tempo_wire_frame_t **")
+    assert lib.tempo_wire_encode(message, 9, frame) == 0
+    try:
+        size = ffi.new("size_t *")
+        data = lib.tempo_wire_bytes(frame[0], size)
+        assert bytes(ffi.buffer(data, size[0]))[:8] == b"TMP1\x00\x01\x00\x40"
+        assert size[0] == 73
+        assert bytes(ffi.buffer(lib.tempo_wire_message(frame[0]).payload, 9)) == b"\x00\xffpayload"
+    finally:
+        lib.tempo_wire_frame_free(frame[0])

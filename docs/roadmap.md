@@ -1,8 +1,17 @@
 # Roadmap
 
-Phases follow the design document. Phases 1 and 2 are built; the rest is not
-started, and this file says what "done" will mean for each so the boundary
-stays honest.
+The runtime implementation assignment supersedes the original phase ordering.
+The native V2 event, conservative, numerical, adaptive, periodic and hybrid
+mechanisms and local composite profiles are exercised by the current suite;
+[the implementation inventory](runtime_inventory.md) records their evidence and
+remaining combinations. M5 process coordination is in progress. Time Warp,
+real native adapter evidence, complete configuration parity and final delivery
+measurements remain required; they are not excluded from scope.
+
+The phase descriptions below preserve the earlier project history. Historical
+Python-driven FastDyn demonstrations are not evidence for the assignment's
+required native FastDyn-owned adapter. Current capability claims must follow
+the tested V2 profile rather than the older milestone labels.
 
 ## Phase 1 — Core scheduler ✅
 
@@ -61,16 +70,12 @@ Still missing:
 
 ## Phase 4 — Process transport
 
-A simulator-neutral protocol for out-of-process participants:
-
-```
-in:  INIT, ADVANCE_TO T, SET_INPUT, RESET, FINALIZE
-out: READY, REACHED{time, reason}, OUTPUT, EVENT, ERROR
-```
-
-Start with a simple reliable control transport, then add shared-memory fast
-paths where benchmarking shows they matter — not before. `transport/` holds
-the intended shape: `local/`, `process/`, `shm/`.
+The [native stream layer](../transport/README.md) now implements a versioned,
+bounded, explicit-endian envelope and nonblocking partial IO. Native process
+and loopback tests exercise it. Next are the authoritative conservative worker
+protocol, root/child broker routing, origin coverage and failure cleanup tests.
+The codec alone does not enable process execution in runtime configuration.
+Shared-memory optimization follows correctness and measured need.
 
 ## Phase 5 — FMI adapter
 

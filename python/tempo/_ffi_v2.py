@@ -421,6 +421,57 @@ int tempo_runtime_receive(tempo_runtime_t *,uint64_t receiver_epoch,
 uint64_t tempo_runtime_epoch(const tempo_runtime_t *);
 bool tempo_runtime_pending_ingress(const tempo_runtime_t *);
 
+typedef enum tempo_wire_type {
+    TEMPO_WIRE_REGISTER=1, TEMPO_WIRE_CAPABILITIES=2,
+    TEMPO_WIRE_INITIALIZE=3, TEMPO_WIRE_READY=4,
+    TEMPO_WIRE_TIME_REQUEST=5, TEMPO_WIRE_BOUND_UPDATE=6,
+    TEMPO_WIRE_TIME_GRANT=7, TEMPO_WIRE_INPUT_BATCH=8,
+    TEMPO_WIRE_OUTPUT_BATCH=9, TEMPO_WIRE_EVENT=10,
+    TEMPO_WIRE_REACHED=11, TEMPO_WIRE_FAILURE=12,
+    TEMPO_WIRE_FINISHED=13, TEMPO_WIRE_SHUTDOWN=14
+} tempo_wire_type_t;
+
+typedef struct tempo_wire_message {
+    uint32_t abi_version, struct_size;
+    tempo_wire_type_t type;
+    uint32_t source, destination, origin;
+    uint64_t epoch, sequence, request_id, covered_sequence;
+    uint32_t payload_size;
+    const uint8_t *payload;
+} tempo_wire_message_t;
+typedef struct tempo_wire_frame tempo_wire_frame_t;
+typedef struct tempo_wire_decoder tempo_wire_decoder_t;
+typedef struct tempo_wire_peer tempo_wire_peer_t;
+
+int tempo_wire_encode(const tempo_wire_message_t *,uint32_t limit,tempo_wire_frame_t **);
+const tempo_wire_message_t *tempo_wire_message(const tempo_wire_frame_t *);
+const uint8_t *tempo_wire_bytes(const tempo_wire_frame_t *,size_t *size);
+void tempo_wire_frame_free(tempo_wire_frame_t *);
+tempo_wire_decoder_t *tempo_wire_decoder_new(uint32_t limit);
+void tempo_wire_decoder_free(tempo_wire_decoder_t *);
+
+int tempo_wire_feed(tempo_wire_decoder_t *,const uint8_t *,size_t,
+                               size_t *consumed,tempo_wire_frame_t **);
+int tempo_wire_eof(tempo_wire_decoder_t *);
+const char *tempo_wire_decoder_error(const tempo_wire_decoder_t *);
+
+typedef struct tempo_wire_peer_config {
+    uint32_t abi_version, struct_size;
+    int fd;
+    uint32_t max_payload;
+    uint64_t max_queued_bytes;
+    const char *name;
+} tempo_wire_peer_config_t;
+int tempo_wire_peer_new(const tempo_wire_peer_config_t *,tempo_wire_peer_t **);
+void tempo_wire_peer_free(tempo_wire_peer_t *);
+
+int tempo_wire_send(tempo_wire_peer_t *,tempo_wire_frame_t *);
+
+int tempo_wire_flush(tempo_wire_peer_t *,size_t budget);
+int tempo_wire_receive(tempo_wire_peer_t *,size_t budget,tempo_wire_frame_t **);
+uint64_t tempo_wire_queued_bytes(const tempo_wire_peer_t *);
+const char *tempo_wire_peer_error(const tempo_wire_peer_t *);
+
 
 int tempo_spec_connect(tempo_federation_spec_t *, const char *, const char *,
                        const tempo_connection_config_t *, uint32_t *);
