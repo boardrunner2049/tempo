@@ -1,0 +1,24 @@
+{
+  "events": [
+    {
+      "time": "0.3s",
+      "to": "x.command",
+      "value": 1
+    }
+  ],
+  "participants": [
+    {
+      "name": "x",
+      "type": "integrator"
+    }
+  ],
+  "regions": [
+    {
+      "execution": "hybrid",
+      "step": "10ms"
+    }
+  ],
+  "runtime": {
+    "end_time": "1s"
+  }
+}

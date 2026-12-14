@@ -3,9 +3,9 @@
 These measurements describe the implemented profiles, not a before/after
 speedup. Five measured repetitions follow one warmup for every case. Raw runs,
 configuration hashes, library/input hashes and machine/build metadata are in
-[`benchmarks/results/runtime-delivery`](../benchmarks/results/runtime-delivery/)
-and [`benchmarks/results/fastdyn-coordination`](../benchmarks/results/fastdyn-coordination/).
-Tempo revision `e00cdf0`, GCC 9.5.0, C11 `debugoptimized` (`-O2`, no sanitizer),
+[`benchmarks/results/runtime-observability`](../benchmarks/results/runtime-observability/)
+and [`benchmarks/results/fastdyn-observability`](../benchmarks/results/fastdyn-observability/).
+Tempo revision `feb6d79`, GCC 9.5.0, C11 `debugoptimized` (`-O2`, no sanitizer),
 Python 3.12.3, Linux x86_64, Intel Xeon w5-3435X, 32 logical CPUs. These runs
 were sequential with respect to this task's benchmarks/tests; the shared host
 was not CPU-pinned or isolated from other users. Short timings are noisy.
@@ -52,37 +52,37 @@ indicators, not bounds on global error.
 
 | Workload | Median µs [min, max] | Endpoint error |
 |---|---:|---:|
-| `jacobi-single-100000000ns` | 8.571 [8.025, 12.140] | 0.19640955 |
-| `jacobi-single-50000000ns` | 13.961 [13.631, 18.550] | 0.10217294 |
-| `jacobi-single-25000000ns` | 24.905 [24.831, 25.055] | 0.052150486 |
-| `jacobi-single-12500000ns` | 48.292 [47.335, 48.821] | 0.02635098 |
-| `jacobi-iterative-100000000ns` | 40.906 [40.360, 41.226] | 0.23336717 |
-| `jacobi-iterative-50000000ns` | 61.396 [60.294, 100.238] | 0.111347 |
-| `jacobi-iterative-25000000ns` | 124.949 [106.668, 140.138] | 0.054439954 |
-| `jacobi-iterative-12500000ns` | 190.193 [187.450, 207.495] | 0.026923095 |
-| `gauss_seidel-single-100000000ns` | 8.575 [8.144, 13.984] | 0.11422382 |
-| `gauss_seidel-single-50000000ns` | 13.979 [13.683, 14.075] | 0.057961212 |
-| `gauss_seidel-single-25000000ns` | 46.579 [26.056, 52.545] | 0.029183547 |
-| `gauss_seidel-single-12500000ns` | 53.636 [48.586, 108.810] | 0.014641303 |
-| `gauss_seidel-iterative-100000000ns` | 27.918 [26.521, 38.613] | 0.23336717 |
-| `gauss_seidel-iterative-50000000ns` | 44.992 [43.813, 55.523] | 0.111347 |
-| `gauss_seidel-iterative-25000000ns` | 82.825 [74.120, 84.284] | 0.054439954 |
-| `gauss_seidel-iterative-12500000ns` | 267.993 [131.388, 292.399] | 0.026923095 |
-| `adaptive-jacobi-0.001` | 177.985 [171.385, 184.263] | 0.032342826 |
-| `adaptive-jacobi-0.0001` | 318.626 [301.824, 613.094] | 0.0082951494 |
-| `events-registered_events-trace-0` | 1102.104 [1069.810, 1167.048] | 0 |
-| `events-registered_events-trace-1` | 1138.914 [1079.112, 1643.946] | 0 |
-| `events-conservative-trace-0` | 3849.497 [3723.291, 3901.314] | 0 |
-| `events-conservative-trace-1` | 3755.565 [3624.229, 4860.745] | 0 |
-| `events-optimistic-trace-0` | 259065.524 [255148.726, 264663.155] | 0 |
-| `events-optimistic-trace-1` | 257324.677 [254884.171, 293809.412] | 0 |
-| `rollback-cascade` | 20.401 [19.210, 24.799] | 0 |
-| `process-root` | 444039.988 [441845.724, 447869.019] | 0 |
-| `process-hierarchy` | 659332.876 [652169.992, 662443.408] | 0 |
-| `multiple-rates` | 133.712 [130.849, 152.560] | 0 |
-| `hybrid-flat` | 50.734 [49.933, 55.907] | 4.4408921e-16 |
-| `hybrid-nested` | 66.663 [63.377, 75.563] | 4.4408921e-16 |
-| `reference-fmu-100000000ns` | 15.545 [14.484, 16.167] | 0.019201001 |
+| `jacobi-single-100000000ns` | 8.184 [7.876, 10.991] | 0.19640955 |
+| `jacobi-single-50000000ns` | 13.181 [12.626, 13.637] | 0.10217294 |
+| `jacobi-single-25000000ns` | 23.631 [23.499, 24.276] | 0.052150486 |
+| `jacobi-single-12500000ns` | 45.401 [44.096, 48.538] | 0.02635098 |
+| `jacobi-iterative-100000000ns` | 38.402 [38.181, 38.631] | 0.23336717 |
+| `jacobi-iterative-50000000ns` | 56.307 [56.090, 69.794] | 0.111347 |
+| `jacobi-iterative-25000000ns` | 106.640 [101.498, 114.594] | 0.054439954 |
+| `jacobi-iterative-12500000ns` | 172.227 [168.617, 181.358] | 0.026923095 |
+| `gauss_seidel-single-100000000ns` | 7.893 [7.578, 8.268] | 0.11422382 |
+| `gauss_seidel-single-50000000ns` | 13.404 [13.066, 16.238] | 0.057961212 |
+| `gauss_seidel-single-25000000ns` | 24.459 [24.384, 24.912] | 0.029183547 |
+| `gauss_seidel-single-12500000ns` | 46.713 [45.937, 47.116] | 0.014641303 |
+| `gauss_seidel-iterative-100000000ns` | 25.213 [25.041, 26.369] | 0.23336717 |
+| `gauss_seidel-iterative-50000000ns` | 43.052 [42.319, 58.327] | 0.111347 |
+| `gauss_seidel-iterative-25000000ns` | 71.386 [70.976, 84.308] | 0.054439954 |
+| `gauss_seidel-iterative-12500000ns` | 125.776 [124.815, 127.756] | 0.026923095 |
+| `adaptive-jacobi-0.001` | 80.366 [78.788, 83.843] | 0.032342826 |
+| `adaptive-jacobi-0.0001` | 275.513 [268.191, 280.861] | 0.0082951494 |
+| `events-registered_events-trace-0` | 1067.912 [1029.125, 1073.339] | 0 |
+| `events-registered_events-trace-1` | 1052.701 [1041.179, 1214.923] | 0 |
+| `events-conservative-trace-0` | 3730.010 [3676.185, 3764.495] | 0 |
+| `events-conservative-trace-1` | 3724.399 [3712.337, 3869.617] | 0 |
+| `events-optimistic-trace-0` | 252373.382 [250113.849, 258721.006] | 0 |
+| `events-optimistic-trace-1` | 252206.344 [249183.078, 260484.678] | 0 |
+| `rollback-cascade` | 18.658 [18.077, 22.477] | 0 |
+| `process-root` | 445789.685 [435298.470, 452487.259] | 0 |
+| `process-hierarchy` | 657053.465 [646939.668, 659133.838] | 0 |
+| `multiple-rates` | 123.869 [122.175, 126.831] | 0 |
+| `hybrid-flat` | 50.336 [49.939, 51.661] | 4.4408921e-16 |
+| `hybrid-nested` | 64.123 [62.034, 73.034] | 4.4408921e-16 |
+| `reference-fmu-100000000ns` | 14.583 [12.290, 21.140] | 0.019201001 |
 
 The 1,000-input event cases all commit the same 2,000 reactions and end at
 A=1000/B=500500. Their committed hashes agree across registered-event,
@@ -154,8 +154,7 @@ Reference-FMUs **v0.0.39**, commit
 Euler step. At one second the observed output is 0.3486784401 versus exp(-1),
 error 0.0192010011. An exploratory 0.05 s communication step returned an actual
 short boundary and was rejected with `numerical policy: early boundary requires
-supported hybrid event recovery`. The rejected configuration and diagnostic are retained in
-[`results/rejected-fmi`](../benchmarks/results/rejected-fmi/). It is not included as a successful timing row,
+supported hybrid event recovery`. It is not included as a successful timing row,
 and no requested timestamp was substituted for actual progress. The native FMU
 fixture separately validates exact event localization, short return and replay.
 
@@ -167,14 +166,15 @@ recorded and checked. Both include QMP coordination and exact stopping; startup
 is excluded from native run time and retained separately as launch/run/cleanup
 time. Tempo includes diagnostic recording. Both modes format their observed deadline lines after the measured loop. Neither is a free-running throughput baseline.
 The raw files record twelve grants in both modes and twelve Tempo advance calls;
-The instrumented follow-up counts QMP protocol messages and actual byte I/O; it does not equate stream reads with packets.
+QMP commands, decoded frames and actual byte I/O are instrumented separately;
+stream reads are not counted as packets.
 
 | Mode | Median ms | Range ms |
 |---|---:|---:|
-| Direct native budget | 9.582 | 8.518–11.968 |
-| Tempo native runtime | 10.684 | 10.429–11.384 |
+| Direct native budget | 9.263 | 8.562–12.973 |
+| Tempo native runtime | 10.959 | 10.234–24.780 |
 
-Tempo's measured median is **11.5% slower** in this run.
+Tempo's measured median is **18.3% slower** in this run.
 The ranges overlap, but this is not evidence for the historical sub-5% target.
 No speedup is claimed. The sequential process topology and optimistic reference
 policy are also substantially more expensive than the local registered-event
@@ -194,43 +194,41 @@ an accuracy comparison with V2 exact events or a speedup against old revisions.
 
 | Scenario | Wall ms [min, max] | Advances | Deliveries | Dropped diagnostic records |
 |---|---:|---:|---:|---:|
-| bare scheduler, no ports (1 parts) | 5.531 [5.242, 6.048] | 200000 | 0 | 0 |
-| bare scheduler, no ports (8 parts) | 44.915 [44.128, 46.854] | 1600000 | 0 | 0 |
-| bare scheduler, no ports (64 parts) | 1619.795 [1556.508, 2021.327] | 12800000 | 0 | 0 |
-| connected, values unchanged (8 parts) | 62.627 [62.057, 63.726] | 1600000 | 0 | 0 |
-| connected, value every window (8 parts) | 153.541 [152.916, 154.233] | 1600000 | 1399993 | 0 |
-| connected, selective trace (8 parts) | 265.388 [262.560, 268.693] | 1600000 | 1399993 | 2405690 |
-| connected, full trace (8 parts) | 268.266 [265.968, 273.352] | 1600000 | 1399993 | 2405690 |
+| bare scheduler, no ports (1 parts) | 5.617 [5.186, 5.884] | 200000 | 0 | 0 |
+| bare scheduler, no ports (8 parts) | 46.117 [45.677, 49.974] | 1600000 | 0 | 0 |
+| bare scheduler, no ports (64 parts) | 1644.115 [1554.104, 2575.685] | 12800000 | 0 | 0 |
+| connected, values unchanged (8 parts) | 62.503 [62.069, 107.332] | 1600000 | 0 | 0 |
+| connected, value every window (8 parts) | 155.064 [151.147, 198.512] | 1600000 | 1399993 | 0 |
+| connected, selective trace (8 parts) | 267.198 [264.633, 455.987] | 1600000 | 1399993 | 2405690 |
+| connected, full trace (8 parts) | 263.526 [263.198, 491.898] | 1600000 | 1399993 | 2405690 |
 
 The fixed-capacity legacy trace overwrites old diagnostics in the traced cases;
 that loss is reported explicitly. It does not remove routed simulation values.
 Raw stdout includes windows, advances, deliveries, early returns and microsteps.
 
+## Firmware coordination counters and provenance
 
-The firmware script explicitly selects the measured Tempo library using
-`LD_LIBRARY_PATH` and records the same SHA-256 as the runtime measurements.
-Earlier exploratory runs using the installed SDK library were excluded from this
-report. `TEMPO_LIB` alone controls Python CFFI loading, not a native probe's RPATH.
+Both scripts measured the same Tempo library SHA-256:
+`3277454f15e5d5548a81e6225f377a442b09238ab220cd9c75cb454f2717817e`.
+The firmware script sets `LD_LIBRARY_PATH` explicitly; `TEMPO_LIB` alone cannot
+override a native probe's installed SDK RPATH. Earlier result directories remain
+historical records, including `runtime-delivery`, `fastdyn-delivery` and
+`fastdyn-coordination`; their timings are not mixed into these tables.
 
-
-## Firmware coordination counters
-
-The follow-up `fastdyn-coordination` raw data supersedes the firmware timings
-above; the earlier `fastdyn-delivery` run is retained as historical data, not
-silently overwritten. Both native paths now count actual commands, decoded
-incoming JSON frames, and sent/received bytes. The benchmark records run-only
-deltas as well as totals including negotiation/initialization. Reading counters
-performs no QMP I/O. The source-only fixture has no modeled events, checkpoints,
-rollbacks or history; these are recorded as zeros. All twelve grants and observed
-deadlines remain unchanged.
+The native probe records run-only deltas and setup-inclusive totals. Reading
+counters performs no I/O. All twelve actual deadlines are checked in every run.
+The source-only firmware fixture has zero modeled event deliveries, checkpoints,
+rollbacks and history allocation, recorded explicitly in the raw data.
 
 | Mode | Run commands | Run incoming frames | Run sent bytes | Run received bytes |
 |---|---:|---:|---:|---:|
-| budget | 60 | 84 | 2454 | 6562 |
-| runtime | 72 | 96 | 2875 | 7593 |
+| budget | 60 | 84 | 2454 | 6538–6562 |
+| runtime | 72 | 96 | 2875 | 7569–7593 |
 
-The runtime's twelve additional queries check that no other owner advanced the
-guest clock. Incoming counts include replies and asynchronous RESUME/STOP
-messages; bytes include JSON framing. Seven-byte fragmentation in the native
-protocol test does not inflate message counts. Full setup counters and every
-measured repetition are retained in the raw files.
+The twelve additional runtime queries check that no other owner advanced the
+guest clock. Incoming frames include replies and asynchronous RESUME/STOP;
+bytes include JSON framing and variable-length host diagnostic fields; ranges
+cover all five measured repetitions. The fragmented native protocol tests independently
+count peer traffic and verify that seven-byte reads do not inflate message counts.
+The rejected external-FMU exploratory configuration is retained in
+[`results/rejected-fmi`](../benchmarks/results/rejected-fmi/).

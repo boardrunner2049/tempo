@@ -1,0 +1,274 @@
++ git rev-parse HEAD
+feb6d797827135a9bd2b54e60a2f8b3c78a5eb91
++ /data/tempo/.venv/bin/meson --version
+1.12.0
+3.12.3 (main, Nov 25 2026, 18:13:16) [GCC 13.3.0]
++ /data/tempo/.venv/bin/meson setup /tmp/tempo-observability-clean /data/tempo --buildtype=debugoptimized -Dfmi=auto -Dfmi_reference=/tmp/tempo-reference-fmus-build/temp/Dahlquist
+The Meson build system
+Version: 1.12.0
+Source dir: /data/tempo
+Build dir: /tmp/tempo-observability-clean
+Build type: native build
+Project name: tempo
+Project version: 0.1.0
+C compiler for the host machine: /usr/bin/ccache cc (gcc 9.5.0 "cc (Ubuntu 9.5.0-6ubuntu2.1) 9.5.0")
+C linker for the host machine: cc ld.bfd 2.42
+Host machine cpu family: x86_64
+Host machine cpu: x86_64
+Library m found: YES
+Compiler for C supports arguments -Wno-unused-parameter: YES 
+Compiler for C supports arguments -Wstrict-prototypes: YES 
+Compiler for C supports arguments -Wmissing-prototypes: YES 
+Compiler for C supports arguments -Wshadow: YES 
+Compiler for C supports arguments -Wpointer-arith: YES 
+Compiler for C supports arguments -Wwrite-strings: YES 
+Compiler for C supports arguments -Wvla: YES 
+Compiler for C supports arguments -fvisibility=hidden: YES 
+Found pkg-config: YES (/usr/bin/pkg-config) 1.8.1
+Found pkg-config: YES (/usr/bin/pkg-config) 1.8.1
+Run-time dependency libxml-2.0 found: YES 2.9.14
+Library dl found: YES
+Program python3 found: YES (/data/tempo/.venv/bin/python3)
+Program meson found: YES
+Build targets in project: 42
+
+tempo 0.1.0
+
+  tempo
+    C compiler   : gcc 9.5.0
+    C standard   : c11
+    build type   : debugoptimized
+    library      : shared
+
+  User defined options
+    buildtype    : debugoptimized
+    fmi          : auto
+    fmi_reference: /tmp/tempo-reference-fmus-build/temp/Dahlquist
+
+Found ninja-1.13.2.git.kitware.jobserver-pipe-1 at /data/tempo/.venv/bin/ninja
++ /data/tempo/.venv/bin/meson compile -C /tmp/tempo-observability-clean
+ninja: Entering directory `/tmp/tempo-observability-clean'
+[1/159] Compiling C object libtempo.so.0.1.0.p/src_policies_periodic.c.o
+[2/159] Compiling C object libtempo.so.0.1.0.p/src_util.c.o
+[3/159] Compiling C object libtempo.so.0.1.0.p/src_runtime_adapter_host.c.o
+[4/159] Compiling C object libtempo.so.0.1.0.p/src_time.c.o
+[5/159] Compiling C object libtempo.so.0.1.0.p/adapters_reference_reference.c.o
+[6/159] Compiling C object libtempo.so.0.1.0.p/src_base.c.o
+[7/159] Compiling C object libtempo.so.0.1.0.p/src_policies_event.c.o
+[8/159] Compiling C object libtempo.so.0.1.0.p/src_coordination_channel.c.o
+[9/159] Compiling C object libtempo.so.0.1.0.p/src_coordination_time.c.o
+[10/159] Compiling C object libtempo.so.0.1.0.p/src_runtime_results.c.o
+[11/159] Compiling C object libtempo.so.0.1.0.p/src_trace_trace.c.o
+[12/159] Compiling C object libtempo.so.0.1.0.p/src_runtime_periodic.c.o
+[13/159] Compiling C object libtempo.so.0.1.0.p/src_runtime_hybrid.c.o
+[14/159] Compiling C object libtempo.so.0.1.0.p/src_routing_delivery.c.o
+[15/159] Compiling C object libtempo.so.0.1.0.p/src_federation_graph.c.o
+[16/159] Compiling C object libtempo.so.0.1.0.p/src_policies_conservative.c.o
+[17/159] Compiling C object libtempo.so.0.1.0.p/src_federation_plan.c.o
+[18/159] Compiling C object libtempo.so.0.1.0.p/src_federation_spec.c.o
+[19/159] Compiling C object libtempo.so.0.1.0.p/src_transport_worker_records.c.o
+[20/159] Compiling C object libtempo.so.0.1.0.p/src_transport_broker.c.o
+[21/159] Compiling C object libtempo_internal.a.p/src_base.c.o
+[22/159] Compiling C object libtempo_internal.a.p/adapters_reference_reference.c.o
+[23/159] Compiling C object libtempo_internal.a.p/src_time.c.o
+[24/159] Compiling C object libtempo_internal.a.p/src_util.c.o
+[25/159] Compiling C object libtempo.so.0.1.0.p/src_state_state.c.o
+[26/159] Compiling C object libtempo.so.0.1.0.p/src_transport_request_ledger.c.o
+[27/159] Compiling C object libtempo.so.0.1.0.p/src_transport_worker_session.c.o
+[28/159] Compiling C object libtempo.so.0.1.0.p/src_transport_worker.c.o
+[29/159] Compiling C object libtempo.so.0.1.0.p/src_state_speculation.c.o
+[30/159] Compiling C object libtempo.so.0.1.0.p/src_policies_numerical.c.o
+[31/159] Compiling C object libtempo_internal.a.p/src_trace_trace.c.o
+[32/159] Compiling C object libtempo.so.0.1.0.p/src_federation_compile.c.o
+[33/159] Compiling C object libtempo_internal.a.p/src_runtime_runtime.c.o
+[34/159] Compiling C object libtempo.so.0.1.0.p/src_runtime_exchange.c.o
+[35/159] Compiling C object libtempo.so.0.1.0.p/src_runtime_numerical.c.o
+[36/159] Compiling C object libtempo.so.0.1.0.p/src_runtime_runtime.c.o
+[37/159] Compiling C object libtempo_internal.a.p/src_transport_wire.c.o
+[38/159] Compiling C object libtempo_internal.a.p/src_transport_worker.c.o
+[39/159] Compiling C object libtempo_internal.a.p/src_scheduler_scheduler.c.o
+[40/159] Compiling C object libtempo_internal.a.p/src_federation_graph.c.o
+[41/159] Compiling C object libtempo_internal.a.p/src_coordination_runtime.c.o
+[42/159] Compiling C object libtempo.so.0.1.0.p/src_scheduler_scheduler.c.o
+[43/159] Compiling C object libtempo_internal.a.p/src_transport_broker.c.o
+[44/159] Compiling C object libtempo_internal.a.p/src_federation_spec.c.o
+[45/159] Compiling C object libtempo.so.0.1.0.p/src_transport_process.c.o
+[46/159] Compiling C object libtempo_internal.a.p/src_transport_request_ledger.c.o
+[47/159] Compiling C object libtempo.so.0.1.0.p/adapters_mock_mock.c.o
+[48/159] Compiling C object libtempo_internal.a.p/src_transport_process.c.o
+[49/159] Compiling C object libtempo.so.0.1.0.p/src_policies_timewarp.c.o
+[50/159] Compiling C object libtempo_internal.a.p/src_transport_records.c.o
+[51/159] Compiling C object libtempo_internal.a.p/src_runtime_results.c.o
+[52/159] Compiling C object libtempo_internal.a.p/src_transport_worker_session.c.o
+[53/159] Compiling C object libtempo_internal.a.p/src_routing_delivery.c.o
+[54/159] Compiling C object libtempo.so.0.1.0.p/src_coordination_runtime.c.o
+[55/159] Compiling C object libtempo_internal.a.p/src_federation_compile.c.o
+[56/159] Compiling C object libtempo.so.0.1.0.p/src_composition_composite.c.o
+[57/159] Compiling C object libtempo_internal.a.p/src_runtime_exchange.c.o
+[58/159] Compiling C object libtempo_internal.a.p/src_transport_worker_records.c.o
+[59/159] Compiling C object libtempo_internal.a.p/src_runtime_adapter_host.c.o
+[60/159] Compiling C object libtempo_internal.a.p/src_state_state.c.o
+[61/159] Compiling C object libtempo.so.0.1.0.p/src_transport_wire.c.o
+[62/159] Compiling C object libtempo_internal.a.p/src_federation_plan.c.o
+[63/159] Compiling C object libtempo.so.0.1.0.p/src_transport_records.c.o
+[64/159] Compiling C object libtempo_internal.a.p/src_coordination_channel.c.o
+[65/159] Compiling C object adapters/fmi/libtempo_fmi.so.p/fmi.c.o
+[66/159] Linking target libtempo.so.0.1.0
+[67/159] Generating symbol file libtempo.so.0.1.0.p/libtempo.so.0.1.0.symbols
+[68/159] Linking target adapters/fmi/libtempo_fmi.so
+[69/159] Compiling C object libtempo_internal.a.p/src_coordination_time.c.o
+[70/159] Compiling C object libtempo_internal.a.p/src_runtime_hybrid.c.o
+[71/159] Compiling C object libtempo_internal.a.p/src_runtime_periodic.c.o
+[72/159] Compiling C object tests/test_trace.p/test_trace.c.o
+[73/159] Compiling C object tools/tempo-trace/tempo-trace.p/main.c.o
+[74/159] Compiling C object tests/test_coordination.p/test_coordination.c.o
+[75/159] Compiling C object tests/test_graph.p/test_graph.c.o
+[76/159] Compiling C object tests/test_causality.p/test_causality.c.o
+[77/159] Compiling C object libtempo_internal.a.p/src_policies_conservative.c.o
+[78/159] Compiling C object tests/test_limits.p/test_limits.c.o
+[79/159] Compiling C object libtempo_internal.a.p/adapters_mock_mock.c.o
+[80/159] Compiling C object libtempo_internal.a.p/src_policies_event.c.o
+[81/159] Compiling C object libtempo_internal.a.p/src_policies_numerical.c.o
+[82/159] Compiling C object tests/test_time.p/test_time.c.o
+[83/159] Compiling C object libtempo_internal.a.p/src_policies_timewarp.c.o
+[84/159] Compiling C object tests/test_ingress.p/test_ingress.c.o
+[85/159] Compiling C object tests/libTempoIntegrator.so.p/fmi_fixture_fixture.c.o
+[86/159] Compiling C object tests/test_compile.p/test_compile.c.o
+[87/159] Compiling C object tests/test_scopes.p/test_scopes.c.o
+[88/159] Generating symbol file adapters/fmi/libtempo_fmi.so.p/libtempo_fmi.so.symbols
+[89/159] Linking target tests/libTempoIntegrator.so
+[90/159] Linking target tools/tempo-trace/tempo-trace
+[91/159] Linking target tests/test_coordination
+[92/159] Linking target tests/test_limits
+[93/159] Linking target tests/test_ingress
+[94/159] Linking target tests/test_scopes
+[95/159] Generating tests/fmi_fixture_package with a custom command
+[96/159] Compiling C object libtempo_internal.a.p/src_policies_periodic.c.o
+[97/159] Compiling C object tests/test_results.p/test_results.c.o
+[98/159] Compiling C object tests/test_process.p/test_process.c.o
+[99/159] Compiling C object tests/test_speculation.p/test_speculation.c.o
+[100/159] Compiling C object examples/native_hybrid.p/native_hybrid.c.o
+[101/159] Compiling C object examples/native_composition.p/native_composition.c.o
+[102/159] Compiling C object examples/native_numerical.p/native_numerical.c.o
+[103/159] Compiling C object libtempo_internal.a.p/src_state_speculation.c.o
+[104/159] Compiling C object tests/test_fmi.p/test_fmi.c.o
+[105/159] Compiling C object tests/test_runtime.p/test_runtime.c.o
+[106/159] Compiling C object tests/test_worker.p/test_worker.c.o
+[107/159] Compiling C object tests/test_timewarp.p/test_timewarp.c.o
+[108/159] Compiling C object tests/test_event_composition.p/test_event_composition.c.o
+[109/159] Compiling C object examples/native_fmi.p/native_fmi.c.o
+[110/159] Compiling C object benchmarks/bench_scheduler.p/bench_scheduler.c.o
+[111/159] Linking target tests/test_results
+[112/159] Compiling C object examples/native_timewarp.p/native_timewarp.c.o
+[113/159] Compiling C object tests/test_worker_session.p/test_worker_session.c.o
+[114/159] Linking target tests/test_process
+[115/159] Compiling C object libtempo_internal.a.p/src_composition_composite.c.o
+[116/159] Linking target examples/native_hybrid
+[117/159] Compiling C object tests/test_wire_records.p/test_wire_records.c.o
+[118/159] Linking target examples/native_composition
+[119/159] Compiling C object tests/test_worker_wire.p/test_worker_wire.c.o
+[120/159] Linking target examples/native_numerical
+[121/159] Compiling C object tests/test_request_ledger.p/test_request_ledger.c.o
+[122/159] Compiling C object tests/test_scheduler.p/test_scheduler.c.o
+[123/159] Compiling C object tests/test_broker.p/test_broker.c.o
+[124/159] Compiling C object examples/native_events.p/native_events.c.o
+[125/159] Compiling C object tests/test_wire.p/test_wire.c.o
+[126/159] Compiling C object tests/test_periodic.p/test_periodic.c.o
+[127/159] Compiling C object tests/test_composition.p/test_composition.c.o
+[128/159] Linking target tests/test_worker
+[129/159] Linking target tests/test_timewarp
+[130/159] Linking target tests/test_event_composition
+[131/159] Compiling C object tests/test_numerical.p/test_numerical.c.o
+[132/159] Linking target tests/test_worker_session
+[133/159] Linking target tests/test_runtime
+[134/159] Linking target examples/native_timewarp
+[135/159] Compiling C object libtempo_internal.a.p/src_runtime_numerical.c.o
+[136/159] Linking target tests/test_wire_records
+[137/159] Linking target tests/test_worker_wire
+[138/159] Linking target tests/test_request_ledger
+[139/159] Linking static target libtempo_internal.a
+[140/159] Linking target tests/test_broker
+[141/159] Linking target examples/native_events
+[142/159] Linking target tests/test_wire
+[143/159] Linking target tests/test_composition
+[144/159] Linking target tests/test_fmi
+[145/159] Linking target tests/test_speculation
+[146/159] Linking target tests/test_trace
+[147/159] Linking target examples/native_fmi
+[148/159] Linking target tests/test_compile
+[149/159] Linking target tests/test_causality
+[150/159] Linking target tests/test_time
+[151/159] Linking target tests/test_graph
+[152/159] Linking target benchmarks/bench_scheduler
+[153/159] Linking target tests/test_numerical
+[154/159] Compiling C object examples/native_periodic.p/native_periodic.c.o
+[155/159] Linking target tests/test_scheduler
+[156/159] Linking target tests/test_periodic
+[157/159] Linking target examples/native_periodic
+[158/159] Compiling C object tests/test_hybrid.p/test_hybrid.c.o
+[159/159] Linking target tests/test_hybrid
+INFO: autodetecting backend as ninja
+INFO: calculating backend command to run: /data/tempo/.venv/bin/ninja -C /tmp/tempo-observability-clean
++ /data/tempo/.venv/bin/meson test -C /tmp/tempo-observability-clean --print-errorlogs
+ninja: Entering directory `/tmp/tempo-observability-clean'
+ninja: no work to do.
+ 1/54 tempo:time                                     OK               0.08s
+ 2/54 tempo:trace                                    OK               0.08s
+ 3/54 tempo:compile                                  OK               0.07s
+ 4/54 tempo:graph                                    OK               0.07s
+ 5/54 tempo:scheduler                                OK               0.07s
+ 6/54 tempo:causality                                OK               0.07s
+ 7/54 tempo:runtime                                  OK               0.06s
+ 8/54 tempo:coordination                             OK               0.06s
+ 9/54 tempo:numerical                                OK               0.06s
+10/54 tempo:periodic                                 OK               0.06s
+11/54 tempo:hybrid                                   OK               0.05s
+12/54 tempo:limits                                   OK               0.05s
+13/54 tempo:scopes                                   OK               0.05s
+14/54 tempo:composition                              OK               0.05s
+15/54 tempo:ingress                                  OK               0.04s
+16/54 tempo:event_composition                        OK               0.04s
+17/54 tempo:wire                                     OK               0.04s
+18/54 tempo:wire_records                             OK               0.04s
+19/54 tempo:request_ledger                           OK               0.03s
+20/54 tempo:worker                                   OK               0.03s
+21/54 tempo:worker_wire                              OK               0.03s
+22/54 tempo:speculation                              OK               0.02s
+23/54 tempo:timewarp                                 OK               0.02s
+24/54 tempo:results                                  OK               0.01s
+25/54 tempo:fmi                                      OK               0.01s
+26/54 tempo:worker_session                           OK               0.24s
+27/54 tempo:broker                                   OK               0.79s
+28/54 tempo:process                                  OK              12.62s
+29/54 tempo:python                                   OK              43.78s
+30/54 tempo:external_policy_installed                OK               0.30s
+31/54 tempo:native_events_example                    OK               0.06s
+32/54 tempo:native_conservative_example              OK               0.06s
+33/54 tempo:native_jacobi_example                    OK               0.06s
+34/54 tempo:native_gauss_seidel_example              OK               0.06s
+35/54 tempo:native_iterative_jacobi_example          OK               0.05s
+36/54 tempo:native_iterative_gauss_seidel_example    OK               0.05s
+37/54 tempo:native_adaptive_example                  OK               0.05s
+38/54 tempo:native_adaptive_iterative_example        OK               0.05s
+39/54 tempo:native_periodic_example                  OK               0.04s
+40/54 tempo:native_hybrid_example                    OK               0.04s
+41/54 tempo:native_adaptive_hybrid_example           OK               0.04s
+42/54 tempo:native_nested_hybrid_example             OK               0.04s
+43/54 tempo:native_nested_adaptive_hybrid_example    OK               0.04s
+44/54 tempo:native_composition_jacobi_example        OK               0.03s
+45/54 tempo:native_composition_gauss_seidel_example  OK               0.03s
+46/54 tempo:native_mixed_hybrid_example              OK               0.03s
+47/54 tempo:native_mixed_adaptive_hybrid_example     OK               0.03s
+48/54 tempo:native_nested_conservative_example       OK               0.02s
+49/54 tempo:native_timewarp_example                  OK               0.02s
+50/54 tempo:native_timewarp_anti_first_example       OK               0.02s
+51/54 tempo:native_timewarp_event_reference          OK               0.02s
+52/54 integration - tempo:fmi_reference              OK               0.01s
+53/54 integration - tempo:fmi_reference_replay       OK               0.01s
+54/54 integration - tempo:fmi_reference_conservative OK               0.01s
+
+Ok:                54  
+Fail:              0   
+
+Full log written to /tmp/tempo-observability-clean/meson-logs/testlog.txt
+Acceptance passed. Optional external jobs run only when explicitly supplied; see docs/acceptance.md.

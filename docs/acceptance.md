@@ -87,3 +87,8 @@ This is separate from fixed-point residual convergence. End-boundary tests
 leave exact events at `(end,0)` unexecuted while reporting continuous state at end.
 The [support matrix](support_matrix.md) records rejected combinations; none is
 silently replaced with another policy.
+
+The [section-by-section delivery audit](assignment_audit.md) also covers contracts,
+ownership, configuration and performance requirements beyond the numbered tests.
+Captured outputs and their exact scope are indexed in
+[validation/README.md](../validation/README.md).

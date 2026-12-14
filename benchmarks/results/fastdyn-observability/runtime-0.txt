@@ -1,0 +1,16 @@
+qmp_requests=72 qmp_frames_received=96 qmp_bytes_sent=2875 qmp_bytes_received=7593
+qmp_total_requests=77 qmp_total_frames_received=102 qmp_total_bytes_sent=3051 qmp_total_bytes_received=15267
+run_wall_seconds=0.010456314
+grant_ns=500000 reached_ns=500000
+grant_ns=1000000 reached_ns=1000000
+grant_ns=1500000 reached_ns=1500000
+grant_ns=2000000 reached_ns=2000000
+grant_ns=2500000 reached_ns=2500000
+grant_ns=3000000 reached_ns=3000000
+grant_ns=3500000 reached_ns=3500000
+grant_ns=4000000 reached_ns=4000000
+grant_ns=4500000 reached_ns=4500000
+grant_ns=5000000 reached_ns=5000000
+grant_ns=5500000 reached_ns=5500000
+grant_ns=6000000 reached_ns=6000000
+advance_calls=12 grants=12 capabilities=0x102c

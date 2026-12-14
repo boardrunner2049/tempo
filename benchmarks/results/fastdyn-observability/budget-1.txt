@@ -1,0 +1,15 @@
+qmp_requests=60 qmp_frames_received=84 qmp_bytes_sent=2454 qmp_bytes_received=6562
+qmp_total_requests=64 qmp_total_frames_received=89 qmp_total_bytes_sent=2596 qmp_total_bytes_received=14162
+grant_ns=500000 reached_ns=500000
+grant_ns=1000000 reached_ns=1000000
+grant_ns=1500000 reached_ns=1500000
+grant_ns=2000000 reached_ns=2000000
+grant_ns=2500000 reached_ns=2500000
+grant_ns=3000000 reached_ns=3000000
+grant_ns=3500000 reached_ns=3500000
+grant_ns=4000000 reached_ns=4000000
+grant_ns=4500000 reached_ns=4500000
+grant_ns=5000000 reached_ns=5000000
+grant_ns=5500000 reached_ns=5500000
+grant_ns=6000000 reached_ns=6000000
+run_wall_seconds=0.008561865

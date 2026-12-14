@@ -1,0 +1,559 @@
+{
+  "connections": [
+    {
+      "delay": 0,
+      "from": "A.out",
+      "kind": "event",
+      "to": "B.command"
+    }
+  ],
+  "coordination": {
+    "mode": "conservative"
+  },
+  "deployment": {
+    "brokers": [
+      {
+        "name": "root"
+      },
+      {
+        "name": "left",
+        "parent": "root"
+      },
+      {
+        "name": "right",
+        "parent": "root"
+      }
+    ],
+    "transport": "tcp",
+    "workers": {
+      "A": "left",
+      "B": "right"
+    }
+  },
+  "events": [
+    {
+      "time": 0,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 1000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 2000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 3000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 4000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 5000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 6000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 7000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 8000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 9000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 10000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 11000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 12000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 13000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 14000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 15000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 16000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 17000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 18000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 19000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 20000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 21000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 22000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 23000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 24000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 25000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 26000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 27000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 28000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 29000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 30000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 31000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 32000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 33000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 34000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 35000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 36000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 37000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 38000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 39000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 40000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 41000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 42000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 43000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 44000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 45000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 46000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 47000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 48000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 49000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 50000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 51000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 52000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 53000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 54000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 55000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 56000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 57000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 58000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 59000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 60000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 61000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 62000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 63000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 64000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 65000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 66000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 67000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 68000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 69000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 70000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 71000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 72000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 73000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 74000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 75000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 76000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 77000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 78000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 79000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 80000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 81000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 82000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 83000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 84000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 85000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 86000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 87000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 88000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 89000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 90000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 91000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 92000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 93000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 94000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 95000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 96000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 97000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 98000,
+      "to": "A.command",
+      "value": 1
+    },
+    {
+      "time": 99000,
+      "to": "A.command",
+      "value": 1
+    }
+  ],
+  "participants": [
+    {
+      "emit_events": true,
+      "name": "A",
+      "type": "counter"
+    },
+    {
+      "name": "B",
+      "type": "counter"
+    }
+  ],
+  "regions": [
+    {
+      "execution": "event"
+    }
+  ],
+  "runtime": {
+    "end_time": 101000,
+    "max_pending": 432
+  },
+  "trace": {
+    "capacity": 1632,
+    "enabled": false
+  }
+}

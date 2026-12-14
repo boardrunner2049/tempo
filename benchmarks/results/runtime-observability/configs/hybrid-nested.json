@@ -1,0 +1,50 @@
+{
+  "events": [
+    {
+      "time": "0.3s",
+      "to": "plant.command",
+      "value": 1
+    }
+  ],
+  "participants": [
+    {
+      "composition": {
+        "participants": [
+          {
+            "name": "x",
+            "type": "integrator"
+          }
+        ],
+        "regions": [
+          {
+            "execution": "hybrid",
+            "step": "10ms"
+          }
+        ],
+        "runtime": {
+          "end_time": "1s"
+        }
+      },
+      "inputs": {
+        "command": {
+          "child": "x.command",
+          "kind": "event"
+        }
+      },
+      "name": "plant",
+      "outputs": {
+        "out": "x.out"
+      },
+      "type": "composite"
+    }
+  ],
+  "regions": [
+    {
+      "execution": "hybrid",
+      "step": "100ms"
+    }
+  ],
+  "runtime": {
+    "end_time": "1s"
+  }
+}

@@ -1426,3 +1426,41 @@ correlation, then exhaust a two-slot buffer while retaining the same committed
 result. Failure/ownership paths passed the native process sanitizer test and 41
 Python runtime/process sanitizer cases. The CLI now saves requested failed-run
 traces, with nonconvergence/reject/failure evidence and no false success status.
+
+## Final delivery audit and measurements
+
+The follow-up audit closed concrete observation gaps rather than relying on the
+previous completion statement: FastDyn now reports independently verified native
+QMP command/frame/byte counters (`759cdc4`); Tempo records channel/queue/activity
+justification for grants and actual boundary phase/stop reason (`88399a9`), and
+retains nested director metadata, process origin/epoch/coverage and failed-run
+exports (`feb6d79`). Tests confirm observation does not alter committed results,
+including deliberately undersized diagnostic buffers.
+
+A fresh acceptance build at `feb6d79` passed 54/54 tests with the external reference
+FMU. FastDyn's full unit suite passed 371 with 21 skips. Focused sanitizers cover
+all changed native/Python observation paths. Captured outputs are listed under
+`validation/README.md`; original baseline and earlier milestone logs are retained.
+
+The final performance runs each use one warmup plus five measured repetitions,
+sequentially with respect to this task's tests and benchmarks. Raw data is under
+`benchmarks/results/runtime-observability` and `fastdyn-observability`. Both loaded
+Tempo SHA-256 `3277454f15e5d5548a81e6225f377a442b09238ab220cd9c75cb454f2717817e`.
+Every firmware grant reached its exact deadline; all numerical refinement and
+committed-trace checks passed. The firmware runtime median is 18.3% slower than
+the direct native budget path in this noisy shared-host run, explicitly reported
+with ranges and coordination counts. No performance improvement is claimed.
+
+`docs/assignment_audit.md` maps each substantive assignment section to mechanisms,
+behavioral tests and limitations. `docs/acceptance.md` retains the individual
+T01–T35 map. The roadmap now describes current implemented profiles and remaining
+extensions without obsolete exclusions or historical Python loops posing as the
+native integration. Distributed Time Warp and unsupported cross-profile
+combinations remain setup errors, as specified by the assignment.
+
+The final independent FMI-disabled build passed 50/50 tests. The combined
+acceptance command then passed 54/54 Tempo tests, 19/19 downstream native adapter
+cases and live firmware at all twelve exact deadlines through 6000000 ns.
+`validation/observability-with-adapters.txt` records actual reached times and
+native coordination counters. Both working repositories were clean before the
+final documentation/data commit; no external service publication was performed.

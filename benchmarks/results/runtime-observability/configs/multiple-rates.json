@@ -1,0 +1,31 @@
+{
+  "connections": [
+    {
+      "delay": 0,
+      "from": "A.out",
+      "kind": "sampled",
+      "sampling": "constant",
+      "to": "B.in"
+    }
+  ],
+  "participants": [
+    {
+      "name": "A",
+      "period": "1ms",
+      "type": "counter"
+    },
+    {
+      "name": "B",
+      "period": "4ms",
+      "type": "counter"
+    }
+  ],
+  "regions": [
+    {
+      "execution": "periodic"
+    }
+  ],
+  "runtime": {
+    "end_time": "1s"
+  }
+}

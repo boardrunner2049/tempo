@@ -1,0 +1,69 @@
+{
+  "connections": [
+    {
+      "delay": "1ms",
+      "from": "A.out",
+      "kind": "event",
+      "to": "B.command"
+    },
+    {
+      "delay": "1ms",
+      "from": "B.out",
+      "kind": "event",
+      "to": "C.command"
+    }
+  ],
+  "coordination": {
+    "delays": [
+      {
+        "destination": "A",
+        "time": "5ms",
+        "turns": 15
+      }
+    ],
+    "duplicate_negative": true,
+    "duplicate_positive": true,
+    "forward_batch": 1,
+    "mode": "optimistic"
+  },
+  "events": [
+    {
+      "time": "5ms",
+      "to": "A.command",
+      "value": 10
+    },
+    {
+      "time": "10ms",
+      "to": "A.command",
+      "value": 1
+    }
+  ],
+  "participants": [
+    {
+      "emit_events": true,
+      "name": "A",
+      "type": "counter"
+    },
+    {
+      "emit_events": true,
+      "name": "B",
+      "type": "counter"
+    },
+    {
+      "name": "C",
+      "type": "counter"
+    }
+  ],
+  "regions": [
+    {
+      "execution": "event",
+      "name": "LPs"
+    }
+  ],
+  "runtime": {
+    "end_time": "20ms"
+  },
+  "trace": {
+    "enabled": true
+  }
+}
