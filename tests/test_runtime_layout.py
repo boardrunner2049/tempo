@@ -83,3 +83,21 @@ def test_wire_public_binding():
         assert bytes(ffi.buffer(lib.tempo_wire_message(frame[0]).payload, 9)) == b"\x00\xffpayload"
     finally:
         lib.tempo_wire_frame_free(frame[0])
+
+
+def test_wire_typed_control_binding():
+    envelope = ffi.new("tempo_wire_message_t *", {
+        "abi_version": 2, "struct_size": ffi.sizeof("tempo_wire_message_t"),
+        "type": lib.TEMPO_WIRE_TIME_REQUEST, "epoch": 17, "sequence": 3,
+        "source": 4, "destination": 5, "origin": 4, "request_id": 42,
+    })
+    request = ffi.new("tempo_time_request_t *", {"request_id": 42,
+                                                "desired": {"time": 10000000, "microstep": 7}})
+    frame = ffi.new("tempo_wire_frame_t **")
+    assert lib.tempo_wire_pack_request(envelope, request, 12, frame) == 0
+    try:
+        decoded = ffi.new("tempo_time_request_t *")
+        assert lib.tempo_wire_unpack_request(frame[0], decoded) == 0
+        assert (decoded.request_id, decoded.desired.time, decoded.desired.microstep) == (42, 10000000, 7)
+    finally:
+        lib.tempo_wire_frame_free(frame[0])

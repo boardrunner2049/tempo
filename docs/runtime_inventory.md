@@ -687,3 +687,36 @@ Final verification: all 36 Meson suites pass, including the Python ABI/layout
 and wire binding checks (Python suite 40.96 s). The wire sanitizer suite,
 generated declaration check and whitespace check pass. No broker topology or
 distributed scheduler support is claimed by this increment.
+
+## M5 explicit conservative payload records
+
+Inspected `734f52c` with a clean worktree. Added installed
+`tempo/wire_records.h` and native schemas for requests, grants, reached records,
+bounds, capabilities and exact events. All fields are written individually in
+network byte order; shared private byte helpers serve envelope and payload
+encoding. Request IDs remain in the envelope. Exact records retain model IDs,
+semantic key, cause, production/receive tags, instance and original effect
+sequence independently of worker routing and frame stream identity.
+
+Validation rejects wrong lengths/types, nonfinite numeric payloads, invalid
+phases/tags, unknown flags, inconsistent epochs/request IDs, self/future covered
+prefixes, and provisional grants/events. Unknown and infinite bounds have
+distinct canonical representations. Byte views borrow decoded frames; packing
+copies their bytes. Generated CFFI and a native binding test exercise the new
+operations. No public existing descriptor layout changes are needed.
+
+The public-library `wire_records` suite checks byte-fragmented records, original
+times/microsteps, open/closed bounds, capabilities, integer extremes, IEEE float
+bits (including negative zero), byte payloads and malformed input. The real
+loopback TCP/process fixture now uses these schemas with request 42: desired
+10 ms, allowed 8 ms, reached 7.3 ms and an early-event stop reason. This verifies
+wire fidelity, not simulator execution or a safe-grant decision. Both wire
+suites pass normally and under address/undefined-behavior sanitizers.
+
+Full registration/initialization and batch payloads, native worker execution,
+broker topology and coordinator epoch/request/coverage state validation remain
+M5 work. M6–M8 and the full original assignment remain active.
+
+Final verification: all 37 Meson suites pass, including Python/CFFI (40.75 s).
+Both transport sanitizer suites, generated declaration consistency and whitespace
+checks pass. This increment does not enable distributed execution in configuration.

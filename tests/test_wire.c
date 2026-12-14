@@ -1,5 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
-#include "tempo/wire.h"
+#include "tempo/wire_records.h"
 #include "tempo_test.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -166,15 +166,17 @@ static void tcp_process(void)
     pid_t child=fork(); CHECK(child>=0); if (child<0) { close(listener); return; }
     if (!child) {
         close(listener); int fd=socket(AF_INET,SOCK_STREAM,0); if (fd<0 || connect(fd,(struct sockaddr *)&address,sizeof(address))) _exit(2);
-        tempo_wire_peer_t *p=peer(fd,"worker",8,256); if (!p) _exit(3);
-        uint8_t desired[]={0,0,0,0,0,0,0,10}; tempo_wire_message_t m=message(desired,8);
+        tempo_wire_peer_t *p=peer(fd,"worker",20,256); if (!p) _exit(3);
+        tempo_wire_message_t m=message(NULL,0);
+        tempo_time_request_t request={.request_id=42,.desired={10000000,0}};
         m.type=TEMPO_WIRE_TIME_REQUEST; m.epoch=17; m.sequence=1; m.request_id=42; m.source=m.origin=1; m.destination=0;
         tempo_wire_frame_t *f=NULL,*reply=NULL;
-        if (tempo_wire_encode(&m,8,&f)<0 || tempo_wire_send(p,f)<0 || transfer(p,fd,&reply)) _exit(4);
-        const tempo_wire_message_t *grant=tempo_wire_message(reply);
-        if (grant->type!=TEMPO_WIRE_TIME_GRANT || grant->request_id!=42 || grant->payload_size!=8 || grant->payload[7]!=8) _exit(5);
-        tempo_wire_frame_free(reply); desired[7]=7; m.type=TEMPO_WIRE_REACHED; m.sequence=2;
-        if (tempo_wire_encode(&m,8,&f)<0 || tempo_wire_send(p,f)<0) _exit(6);
+        if (tempo_wire_pack_request(&m,&request,20,&f)<0 || tempo_wire_send(p,f)<0 || transfer(p,fd,&reply)) _exit(4);
+        tempo_time_grant_t grant;
+        if (tempo_wire_unpack_grant(reply,&grant)<0 || grant.request_id!=42 || grant.allowed.time!=8000000) _exit(5);
+        tempo_wire_frame_free(reply); m.type=TEMPO_WIRE_REACHED; m.sequence=2;
+        tempo_step_result_t reached={.request_id=42,.reached={7300000,0},.phase=TEMPO_PRE_EVENT,.reason=TEMPO_EVENT};
+        if (tempo_wire_pack_reached(&m,&reached,20,&f)<0 || tempo_wire_send(p,f)<0) _exit(6);
         for (unsigned i=0;tempo_wire_queued_bytes(p) && i<10000;i++) if (tempo_wire_flush(p,3)<0) _exit(7);
         if (tempo_wire_queued_bytes(p)) _exit(8);
         tempo_wire_peer_free(p); _exit(0);
@@ -183,17 +185,18 @@ static void tcp_process(void)
     if (poll(&ready,1,5000)!=1) { CHECK(false); kill(child,SIGKILL); waitpid(child,NULL,0); close(listener); return; }
     int fd=accept(listener,NULL,NULL); close(listener); CHECK(fd>=0);
     if (fd<0) { kill(child,SIGKILL); waitpid(child,NULL,0); return; }
-    tempo_wire_peer_t *p=peer(fd,"coordinator",8,256); tempo_wire_frame_t *received=NULL;
+    tempo_wire_peer_t *p=peer(fd,"coordinator",20,256); tempo_wire_frame_t *received=NULL;
     int rc=transfer(p,fd,&received); CHECK_I(rc,0);
     if (!rc) {
-        const tempo_wire_message_t *request=tempo_wire_message(received);
-        CHECK_I(request->type,TEMPO_WIRE_TIME_REQUEST); CHECK_U64(request->epoch,17); CHECK_U64(request->request_id,42); CHECK_U64(request->payload[7],10);
-        uint8_t allowed[]={0,0,0,0,0,0,0,8}; tempo_wire_message_t m=message(allowed,8);
+        tempo_time_request_t request; OK(tempo_wire_unpack_request(received,&request));
+        CHECK_U64(tempo_wire_message(received)->epoch,17); CHECK_U64(request.request_id,42); CHECK_U64(request.desired.time,10000000);
+        tempo_time_grant_t allowed={.request_id=42,.allowed={8000000,0},.phase=TEMPO_PRE_EVENT};
+        tempo_wire_message_t m=message(NULL,0);
         m.type=TEMPO_WIRE_TIME_GRANT; m.epoch=17; m.request_id=42; m.sequence=1; m.source=m.origin=0; m.destination=1;
         tempo_wire_frame_free(received); received=NULL; tempo_wire_frame_t *grant=NULL;
-        OK(tempo_wire_encode(&m,8,&grant)); OK(tempo_wire_send(p,grant));
+        OK(tempo_wire_pack_grant(&m,&allowed,20,&grant)); OK(tempo_wire_send(p,grant));
         rc=transfer(p,fd,&received); CHECK_I(rc,0);
-        if (!rc) { const tempo_wire_message_t *reached=tempo_wire_message(received); CHECK_I(reached->type,TEMPO_WIRE_REACHED); CHECK_U64(reached->request_id,42); CHECK_U64(reached->sequence,2); CHECK_U64(reached->payload[7],7); }
+        if (!rc) { tempo_step_result_t reached; OK(tempo_wire_unpack_reached(received,&reached)); CHECK_U64(reached.request_id,42); CHECK_U64(tempo_wire_message(received)->sequence,2); CHECK_U64(reached.reached.time,7300000); CHECK_I(reached.reason,TEMPO_EVENT); }
     }
     tempo_wire_frame_free(received); tempo_wire_peer_free(p);
     if (rc) kill(child,SIGKILL);

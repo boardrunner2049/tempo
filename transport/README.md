@@ -40,7 +40,7 @@ categories, versions, header lengths or flags. Nothing guesses a compatible
 layout or silently truncates a payload.
 
 The codec validates the envelope. Message-specific payload schemas and run-state
-checks belong above this layer. In particular, it does not authorize a grant,
+checks belong above this layer; the implemented typed subset is documented below. In particular, it does not authorize a grant,
 make a bound effective, consume a stale request or deduplicate a simulation
 event. Two equal frames remain two parsed frames. A coordinator must validate
 epoch, request ID and producer coverage against its own state before acting.
@@ -96,7 +96,90 @@ A 1 MiB binary payload survives a small socket buffer without truncation.
 
 A forked native worker and parent exchange TIME_REQUEST, TIME_GRANT and REACHED
 frames over loopback TCP using 7/11-byte IO budgets. Request ID 42 retains three
-distinct payload values (requested 10, granted 8, reached 7). The parent reaps
+distinct typed times (10 ms requested, 8 ms granted, 7.3 ms reached). The parent reaps
 the worker, including bounded error cleanup. These numbers test framing only;
 they do not claim a simulator ran or that a coordinator validated the grant.
 Only one host and loopback TCP were exercised; no multi-host run is claimed.
+
+## Typed conservative payloads
+
+Installed `tempo/wire_records.h` defines pack/unpack operations for the following
+version-1 schemas. All fields use the envelope's big-endian convention. Tags
+are exactly `time_ns:u64, microstep:u32`, with no native padding. The request ID
+is carried once in the envelope; unpack reconstructs the corresponding native
+record. Pack requires matching IDs rather than silently replacing either one.
+
+| Category | Payload bytes | Fields in order |
+|---|---:|---|
+| TIME_REQUEST | 12 | Desired tag |
+| TIME_GRANT | 16 | Allowed tag, boundary phase:u32 |
+| REACHED | 20 | Reached tag, boundary phase:u32, stop reason:u32 |
+| BOUND_UPDATE | 20 | Bound tag, boundary phase:u32, known:u32 |
+| CAPABILITIES | 40 | Features:u64, period:u64, phase:u64, resolution:u64, fixed step:u64 |
+
+Boundary phase is 0 for pre-event/open and 1 for closed. REACHED reasons use the
+public 0–4 target/event/blocked/finished/error enumeration. A reached record is
+not rewritten to its requested or granted time. Finite operation tags and valid
+phases/reasons are required. A bound takes epoch/coverage from the envelope;
+its covered prefix must precede its own frame sequence. Unknown is encoded as
+`known=0, tag=(0,0), phase=0`. Infinity is accepted only as a known, closed bound
+with microstep zero. These representations distinguish unknown from infinity
+and an open boundary from a closed boundary.
+
+Capabilities carry only declared fields; the receiver constructs its native ABI
+prefix. Unknown feature bits and malformed timing values are rejected. Decoding
+a feature does not prove the worker implements it: runtime admission still must
+compare actual adapter callbacks/capabilities with the compiled policy.
+
+EVENT has a 128-byte fixed record followed by its owned byte payload:
+
+| Offset | Bytes | Field |
+|---:|---:|---|
+| 0 | 8 | Transmission instance |
+| 8 | 8 | Causal parent instance (zero when unavailable) |
+| 16 | 8 | Trial ID, must be zero in this conservative profile |
+| 24 | 8 | Original model epoch, must match envelope epoch |
+| 32 | 8 | Original model effect sequence |
+| 40,44 | 4 each | Model source and destination IDs |
+| 48,52 | 4 each | Source and destination local ports |
+| 56,60 | 4 each | Modeled connection ID and message flags |
+| 64 | 12 | Production tag |
+| 76 | 12 | Receive tag |
+| 88,92 | 4 each | Semantic source/destination ordering IDs |
+| 96 | 8 | Logical emission counter |
+| 104 | 4 | Semantic port tie-break |
+| 108 | 4 | Public payload type (bool/int64/float32/float64/bytes) |
+| 112 | 8 | Canonical scalar bits |
+| 120 | 4 | Byte-payload length |
+| 124 | 4 | Reserved, must be zero |
+| 128 | variable | Byte-payload contents |
+
+The semantic order tag equals the receive tag; it is stored once. Model IDs need
+not equal envelope routing IDs, which can address a worker or coordinator.
+Likewise the model effect counter and envelope frame sequence are distinct:
+control frames share the latter stream. Brokers must preserve both. These
+fields do not serialize process-local runtime pointers or invent a new event at
+each routing hop.
+
+For scalars the byte length is zero. Boolean bits are 0 or 1. Integers carry
+signed 64-bit two’s-complement representation. Floats carry IEEE binary32/binary64 bits, converted
+to network byte order; binary32 uses the low 32 bits of the scalar field and
+requires zero upper bits. NaN/infinity are rejected; negative zero survives.
+For bytes the scalar field is zero and the length must exactly match the frame's
+remaining payload. The envelope payload limit includes the 128-byte record.
+Provisional flags/trial IDs are rejected, not interpreted as committed work.
+
+Pack copies data. An unpacked event's byte pointer borrows its frame's lifetime;
+retain or copy the frame/data before handing it to a longer-lived service.
+Unpack zeroes its output on error. No payload decoder authorizes a grant,
+applies a bound, deduplicates input, or checks a model ID against a plan. Those
+are coordinator/worker state-machine duties. Batched effects, registration,
+initialization and failure-message payloads remain to be added; their envelope
+categories alone are not implemented worker support.
+
+The `wire_records` test uses byte-fragmented encode/decode for all these schemas,
+checks exact time/microstep and identity preservation, scalar bit patterns and
+byte payloads, and rejects malformed lengths, enums, watermarks, tags and
+nonfinite data. The native TCP test now uses typed records for request 42:
+10 ms desired, 8 ms allowed, 7.3 ms actually reported. It still tests transport
+rather than claiming a simulator executed that advance.

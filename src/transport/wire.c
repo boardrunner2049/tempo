@@ -1,4 +1,5 @@
 #include "tempo/wire.h"
+#include "bytes.h"
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -32,12 +33,6 @@ struct tempo_wire_peer {
     tempo_wire_decoder_t *decoder;
     tempo_wire_frame_t *head,*tail;
 };
-static void put16(uint8_t *p,uint16_t v) { p[0]=(uint8_t)(v>>8); p[1]=(uint8_t)v; }
-static void put32(uint8_t *p,uint32_t v) { for (unsigned i=0;i<4;i++) p[i]=(uint8_t)(v>>(24-8*i)); }
-static void put64(uint8_t *p,uint64_t v) { for (unsigned i=0;i<8;i++) p[i]=(uint8_t)(v>>(56-8*i)); }
-static uint16_t get16(const uint8_t *p) { return (uint16_t)((uint16_t)p[0]<<8|p[1]); }
-static uint32_t get32(const uint8_t *p) { uint32_t v=0; for (unsigned i=0;i<4;i++) v=v<<8|p[i]; return v; }
-static uint64_t get64(const uint8_t *p) { uint64_t v=0; for (unsigned i=0;i<8;i++) v=v<<8|p[i]; return v; }
 static bool type_valid(uint32_t type) { return type>=TEMPO_WIRE_REGISTER && type<=TEMPO_WIRE_SHUTDOWN; }
 static tempo_wire_frame_t *allocate(uint32_t payload)
 {

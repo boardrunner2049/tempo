@@ -29,6 +29,7 @@ tempo_inc = include_directories('include', 'src', 'adapters/mock')
 tempo_sources = files(
   'src/base.c',
   'src/transport/wire.c',
+  'src/transport/records.c',
   'src/time.c',
   'src/util.c',
   'src/trace/trace.c',
@@ -69,6 +70,7 @@ tempo_headers = files(
   'include/tempo/composition.h',
   'include/tempo/base.h',
   'include/tempo/wire.h',
+  'include/tempo/wire_records.h',
   'include/tempo/event.h',
   'include/tempo/federation.h',
   'include/tempo/participant.h',

@@ -77,3 +77,6 @@ test('event_composition', event_composition_test, timeout: 60)
 wire_test = executable('test_wire', 'test_wire.c',
   include_directories: include_directories('../include'), link_with: libtempo)
 test('wire', wire_test, timeout: 30)
+wire_records_test = executable('test_wire_records', 'test_wire_records.c',
+  include_directories: include_directories('../include'), link_with: libtempo)
+test('wire_records', wire_records_test, timeout: 30)

@@ -10,6 +10,7 @@
 #include "tempo/hybrid.h"
 #include "tempo/composition.h"
 #include "tempo/wire.h"
+#include "tempo/wire_records.h"
 #include "tempo/base.h"
 #include "tempo/event.h"
 #include "tempo/federation.h"

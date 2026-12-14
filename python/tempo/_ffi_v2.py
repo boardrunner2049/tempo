@@ -472,6 +472,20 @@ int tempo_wire_receive(tempo_wire_peer_t *,size_t budget,tempo_wire_frame_t **);
 uint64_t tempo_wire_queued_bytes(const tempo_wire_peer_t *);
 const char *tempo_wire_peer_error(const tempo_wire_peer_t *);
 
+int tempo_wire_pack_request(const tempo_wire_message_t *,const tempo_time_request_t *,uint32_t limit,tempo_wire_frame_t **);
+int tempo_wire_unpack_request(const tempo_wire_frame_t *,tempo_time_request_t *);
+int tempo_wire_pack_grant(const tempo_wire_message_t *,const tempo_time_grant_t *,uint32_t limit,tempo_wire_frame_t **);
+int tempo_wire_unpack_grant(const tempo_wire_frame_t *,tempo_time_grant_t *);
+int tempo_wire_pack_reached(const tempo_wire_message_t *,const tempo_step_result_t *,uint32_t limit,tempo_wire_frame_t **);
+int tempo_wire_unpack_reached(const tempo_wire_frame_t *,tempo_step_result_t *);
+int tempo_wire_pack_bound(const tempo_wire_message_t *,const tempo_bound_t *,uint32_t limit,tempo_wire_frame_t **);
+int tempo_wire_unpack_bound(const tempo_wire_frame_t *,tempo_bound_t *);
+int tempo_wire_pack_capabilities(const tempo_wire_message_t *,const tempo_capabilities_v2_t *,uint32_t limit,tempo_wire_frame_t **);
+int tempo_wire_unpack_capabilities(const tempo_wire_frame_t *,tempo_capabilities_v2_t *);
+
+int tempo_wire_pack_event(const tempo_wire_message_t *,const tempo_message_t *,uint32_t limit,tempo_wire_frame_t **);
+int tempo_wire_unpack_event(const tempo_wire_frame_t *,tempo_message_t *);
+
 
 int tempo_spec_connect(tempo_federation_spec_t *, const char *, const char *,
                        const tempo_connection_config_t *, uint32_t *);
