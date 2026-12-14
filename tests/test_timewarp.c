@@ -127,6 +127,67 @@ static void equal_tag(void)
         tempo_runtime_free(r); for(unsigned i=0;i<3;i++) CHECK_I(models[i].saved,models[i].released); tempo_plan_free(p);
     }
 }
+/* Timers created by provisional work are effects, not autonomous inputs that
+ * may survive their generating event's cancellation. */
+static int generated_timer_event(void *self,const tempo_message_t *message)
+{
+    model *p=self;
+    if(p->kind || message->value.scalar.i64>0) return event(self,message);
+    if(message->value.scalar.i64<0) {
+        p->x=-(int)message->value.scalar.i64;
+        tempo_payload_t value={.type=TEMPO_TYPE_INT64,.scalar.i64=p->x};
+        return tempo_emit(p->ctx,0,message->receive,&value);
+    }
+    p->x++;
+    tempo_payload_t timer={.type=TEMPO_TYPE_INT64,.scalar.i64=-p->x};
+    return tempo_schedule(p->ctx,0,tempo_tag(message->receive.time+1,0),&timer);
+}
+static void generated_timers(void)
+{
+    semantic expected[5]={0};
+    for(unsigned variant=0;variant<4;variant++) {
+        tempo_plan_t *p=rollback_plan(variant?"time_warp":"event"); model models[3]={0};
+        tempo_runtime_config_t cfg={TEMPO_V2_INIT(tempo_runtime_config_t),.end=20,.work_budget=1,
+            .max_microsteps=32,.max_payload=128,.max_pending=128};
+        tempo_runtime_t *r=tempo_runtime_new(p,&cfg); CHECK(r);
+        tempo_adapter_t a=adapter; a.event=generated_timer_event;
+        for(unsigned i=0;i<3;i++) { models[i].kind=i; OK(tempo_runtime_bind(r,i,&a,&models[i])); }
+        tempo_payload_t value={.type=TEMPO_TYPE_INT64,.scalar.i64=0};
+        OK(tempo_runtime_inject(r,0,0,tempo_tag(10,0),&value)); value.scalar.i64=10;
+        OK(tempo_runtime_inject(r,0,0,tempo_tag(5,0),&value));
+        tempo_timewarp_stats_t stats={0}; tempo_timewarp_config_t c=configuration(&stats);
+        tempo_timewarp_delay_t delays[]={
+            {.source=TEMPO_ID_ANY,.destination=0,.receive={5,0,0},.delay_turns=40},
+            {.source=0,.destination=0,.receive={11,0,0},.delay_turns=80},
+            {.source=TEMPO_ID_ANY,.destination=TEMPO_ID_ANY,.receive={TEMPO_TIME_NEVER,0,0},.negative=1,.delay_turns=60}};
+        c.delays=delays; c.delay_count=variant==2?2:1;
+        if(variant==3) { delays[1]=delays[2]; c.delay_count=2;c.reverse_delivery=1; }
+        c.duplicate_positive=2;c.duplicate_negative=2;
+        OK(tempo_runtime_start(r,variant?tempo_timewarp_policy():tempo_event_policy(),variant?&c:NULL));
+        int rc=TEMPO_PROGRESSED; bool provisional=false;
+        for(unsigned turn=0;turn<1500 && rc==TEMPO_PROGRESSED;turn++) {
+            rc=tempo_runtime_progress(r);
+            if(variant && !stats.cancellations && models[0].x==1 && models[1].x==1 && models[2].x==2) {
+                provisional=true; CHECK(tempo_tag_cmp(stats.gvt,tempo_tag(5,0))<=0);
+                CHECK_U64(tempo_runtime_committed_count(r),0);
+            }
+        }
+        if(rc!=TEMPO_COMPLETE) fprintf(stderr,"timer variant %u: %s\n",variant,tempo_runtime_error(r));
+        CHECK_I(rc,TEMPO_COMPLETE); CHECK_I(models[0].x,11); CHECK_I(models[1].x,11); CHECK_I(models[2].x,22);
+        CHECK_U64(tempo_runtime_committed_count(r),5); unsigned timers=0;
+        for(size_t i=0;i<5;i++) {
+            const tempo_message_t *m=tempo_runtime_committed_event(r,i);
+            if(!variant) expected[i]=(semantic){m->order,m->production,m->value.scalar.i64};
+            else { CHECK_I(tempo_semantic_key_compare(&m->order,&expected[i].order),0);
+                CHECK_I(tempo_tag_cmp(m->production,expected[i].production),0); CHECK_I(m->value.scalar.i64,expected[i].value); }
+            if(m->flags&TEMPO_MESSAGE_TIMER) { timers++; CHECK_I(m->value.scalar.i64,-11); CHECK_U64(m->receive.time,11); }
+        }
+        CHECK_U64(timers,1);
+        if(variant==2) CHECK(stats.anti_before_positive>0);
+        else if(variant) { CHECK(provisional); CHECK(tempo_runtime_statistics(r).rollbacks>=3); }
+        tempo_runtime_free(r); for(unsigned i=0;i<3;i++) CHECK_I(models[i].saved,models[i].released); tempo_plan_free(p);
+    }
+}
 static void memory_limit(void)
 {
     tempo_plan_t *p=rollback_plan("time_warp"); model models[3]={0}; tempo_runtime_t *r=runtime(p,models,false);
@@ -148,4 +209,4 @@ static void unsupported_capabilities(void)
     CHECK(strstr(tempo_runtime_error(r),"B")); CHECK(strstr(tempo_runtime_error(r),"STAGED_EFFECTS")); CHECK(!models[0].ctx);
     tempo_runtime_free(r); tempo_plan_free(p);
 }
-int main(void) { RUN(event_reference); RUN(cascade); RUN(limits); RUN(prefix_reclamation); RUN(equal_tag); RUN(memory_limit); RUN(unsupported_capabilities); return TEST_RESULT(); }
+int main(void) { RUN(event_reference); RUN(cascade); RUN(limits); RUN(prefix_reclamation); RUN(equal_tag); RUN(generated_timers); RUN(memory_limit); RUN(unsupported_capabilities); return TEST_RESULT(); }

@@ -137,13 +137,16 @@ checkpoint and rollback counts.
 `timewarp` tests cover the automatic cascade, anti-before-positive, duplicate
 frames, delayed cancellation/replacement, held-message GVT, prefix reclamation
 followed by rollback, equal-tag semantic stragglers, different LP/delivery orders,
-lead pauses, bounded memory/receipt errors, half-open termination, tracing parity
+cancellation and replacement of generated self-timers, lead pauses, bounded
+memory/receipt errors, half-open termination, tracing parity
 and reset/repeat. They compare committed semantic records with the ordinary event
 reference. `speculation` separately tests the execution/state service.
 
 Provisional assertions and FINISHED reports now use the explicit
 [model result contract](results.md), distinct from fatal callback errors. M6 is
-not yet declared complete: acceptance review is still required for canceled
-autonomous timers and all frontier violation paths.
+now includes generated-timer cancellation/replay evidence and fatal positive/
+negative frontier violations at equal physical time with an earlier microstep.
+The public history service checks these violations independently of the built-in
+policy. The final assignment-wide acceptance/support matrix remains required.
 Distributed optimism remains explicitly unsupported. M7 real adapters and M8
 configuration, external-policy demonstration and measurements remain required.

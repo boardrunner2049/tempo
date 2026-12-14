@@ -1070,3 +1070,24 @@ of speculative/model-result composite children, all four affected tests
 (`results`, `timewarp`, `event_composition`, `composition`) passed in both builds.
 This rejects the unsupported commitment boundary during binding, before child
 execution. CFFI generation and whitespace checks passed.
+
+### M6 increment: generated timers and frontier audit
+
+Starting at `edffe56`, extended the optimistic acceptance fixture with a timer
+created by provisional work. Normal, anti-before-positive and delayed-cancellation
+runs (with duplicate frames) undo that timer and its downstream chain, preserve
+new input and replay exactly one replacement timer. Their five committed records
+match the unchanged event reference. The first test draft incorrectly assumed an
+old downstream value could exist only before rollback; delayed cancellation can
+retain that value while unrelated earlier work commits. The assertion now checks
+the initial provisional chain before cancellation begins; final semantic equality
+and exact-once timer checks are unchanged.
+
+The public cancellation observation service previously left frontier validation
+entirely to the policy. It now rejects newly applied cancellations below GVT,
+with identity, tag and frontier, before changing counters. Added positive and
+negative tests below `(5,1)` at `(5,0)` after prefix checkpoint reclamation; both
+fail without changing committed output/model state. The built-in positive-arrival
+error now also reports identity and both tags. Three affected native tests passed
+in normal and address/undefined sanitizer builds. No distributed/mixed commitment
+support is implied. M7 and M8 remain outstanding.

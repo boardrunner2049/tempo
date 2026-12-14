@@ -137,8 +137,12 @@ static int receive(timewarp *s,frame *f)
     if(s->closed[m->destination] && !e->canceled && m->receive.time<tempo_runtime_limit(s->runtime))
         return finished_input(s,m);
     if(e->canceled) return TEMPO_OK;
-    if(tempo_tag_cmp(m->receive,tempo_speculation_frontier(s->runtime))<0)
-        return fail(s,TEMPO_ERR_TIME_REGRESSION,"Time Warp positive arrived below committed frontier");
+    if(tempo_tag_cmp(m->receive,tempo_speculation_frontier(s->runtime))<0) {
+        char error[256]; tempo_tag_t gvt=tempo_speculation_frontier(s->runtime);
+        snprintf(error,sizeof(error),"Time Warp positive %llu at %llu:%u precedes committed frontier %llu:%u",
+            (unsigned long long)m->instance,(unsigned long long)m->receive.time,m->receive.microstep,(unsigned long long)gvt.time,gvt.microstep);
+        return fail(s,TEMPO_ERR_TIME_REGRESSION,error);
+    }
     receipt *target=NULL;
     for(receipt *p=s->receipts;p;p=p->next) if(p->execution && p->message->destination==m->destination &&
         tempo_semantic_key_compare(&p->message->order,&m->order)>0 &&

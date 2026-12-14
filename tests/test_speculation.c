@@ -119,4 +119,27 @@ static void malformed_and_memory(void)
     tempo_message_release(m); tempo_runtime_free(r); CHECK_I(models[0].saved,models[0].released);
     config.max_bytes=1048576; tempo_plan_free(p);
 }
-int main(void) { RUN(replay); RUN(limits); RUN(same_tag_and_reset); RUN(malformed_and_memory); return TEST_RESULT(); }
+static void frontier_violations(void)
+{
+    for(unsigned negative=0;negative<2;negative++) {
+        tempo_plan_t *p=plan(); model models[3]={0}; tempo_runtime_t *r=runtime(p,models,false);
+        tempo_message_t *early=NULL,*later=NULL;
+        OK(tempo_speculation_take_initial(r,&early)); OK(tempo_speculation_take_initial(r,&later));
+        tempo_execution_t *e=execute(r,early);
+        OK(tempo_speculation_commit(r,tempo_tag(5,1)));
+        CHECK_U64(tempo_runtime_committed_count(r),1); OK(tempo_execution_release(e));
+        /* An otherwise valid new instance, not a retired duplicate, at the same
+         * physical time but an earlier microstep cannot undo committed work. */
+        early->instance=later->instance;
+        int rc=negative?tempo_speculation_note_cancellation(r,early):tempo_speculation_execute(r,early,&e);
+        CHECK_I(rc,TEMPO_ERR_TIME_REGRESSION);
+        CHECK(strstr(tempo_runtime_error(r),negative?"cancellation":"input"));
+        CHECK(strstr(tempo_runtime_error(r),"5:0")); CHECK(strstr(tempo_runtime_error(r),"frontier 5:1"));
+        CHECK_I(models[0].x,10); CHECK_U64(tempo_runtime_committed_count(r),1);
+        CHECK_U64(tempo_runtime_statistics(r).cancellations,0);
+        CHECK_I(tempo_runtime_progress(r),TEMPO_ERR_TIME_REGRESSION);
+        tempo_message_release(early);tempo_message_release(later);tempo_runtime_free(r);
+        for(unsigned i=0;i<3;i++) CHECK_I(models[i].saved,models[i].released); tempo_plan_free(p);
+    }
+}
+int main(void) { RUN(replay); RUN(limits); RUN(same_tag_and_reset); RUN(malformed_and_memory); RUN(frontier_violations); return TEST_RESULT(); }

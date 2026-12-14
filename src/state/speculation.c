@@ -245,6 +245,10 @@ int tempo_speculation_note_cancellation(tempo_runtime_t *r,const tempo_message_t
 {
     if(!idle(r) || !m || m->destination>=r->plan->n_parts) return TEMPO_ERR_INVALID_ARG;
     if(r->failure) return r->failure;
+    if(!m->instance || m->epoch!=r->epoch || tempo_tag_cmp(m->receive,m->order.tag)) return TEMPO_ERR_INVALID_ARG;
+    if(tempo_tag_cmp(m->receive,r->speculation->frontier)<0) return tempo__runtime_fail(r,TEMPO_ERR_TIME_REGRESSION,
+        "speculative cancellation %llu at %llu:%u precedes committed frontier %llu:%u",(unsigned long long)m->instance,
+        (unsigned long long)m->receive.time,m->receive.microstep,(unsigned long long)r->speculation->frontier.time,r->speculation->frontier.microstep);
     if(r->stats.cancellations==UINT64_MAX) return TEMPO_ERR_OVERFLOW;
     r->stats.cancellations++;
     tempo_observation_t o={.kind=TEMPO_OBS_CANCEL,.participant=m->destination,.tag=m->receive,.instance=m->instance};

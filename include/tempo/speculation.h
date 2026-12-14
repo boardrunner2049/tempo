@@ -24,7 +24,8 @@ typedef enum tempo_execution_state {
  * not reclaim or discard state. A limit below retained state is rejected. */
 TEMPO_API int tempo_speculation_memory_limit(tempo_runtime_t *,uint64_t bytes);
 /* Record one newly applied cancellation for common diagnostics/counters. The
- * policy owns deduplication; this does not itself undo a receiver. */
+ * policy owns deduplication; this does not itself undo a receiver. A newly
+ * applied cancellation below the committed frontier is a fatal contract error. */
 TEMPO_API int tempo_speculation_note_cancellation(tempo_runtime_t *,const tempo_message_t *);
 TEMPO_API int tempo_speculation_enable(tempo_runtime_t *,const tempo_speculation_config_t *);
 /* Transfer the least initial registered/injected event from the runtime queue.
