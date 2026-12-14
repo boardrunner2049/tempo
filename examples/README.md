@@ -31,3 +31,17 @@ trustworthy to attach them to.
 under tempo's clock, and then a real firmware driving a real physical model.
 Attaching it found three bugs in tempo and one in the adapter that no amount
 of mock testing had; its README lists them.
+
+## Native V2 exact events
+
+```
+.venv/bin/meson compile -C build
+./build/examples/native_events
+```
+
+Expected: `sink count=2, last tag=3:1, committed events=3`.
+A source timer at 3 ns emits two identical integer occurrences. Both reach the
+sink at microstep 1 without changing physical time. This uses the new public
+adapter/runtime/policy interfaces; no Python callbacks execute the run.
+See [runtime_api.md](../docs/runtime_api.md) for the implemented profile and
+remaining runtime assignment work.

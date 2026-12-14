@@ -225,6 +225,7 @@ int tempo_spec_add_connection(tempo_federation_spec_t *spec,
         return rc;
 
     c = &spec->conns[spec->n_conns];
+    memset(c, 0, sizeof(*c));
     c->from = tempo__strdup(from);
     c->to = tempo__strdup(to);
     if (!c->from || !c->to) {
@@ -251,5 +252,22 @@ int tempo_spec_subscribe(tempo_federation_spec_t *spec, const tempo_subscription
     if (rc != TEMPO_OK)
         return rc;
     spec->subs[spec->n_subs++] = *sub;
+    return TEMPO_OK;
+}
+
+int tempo_spec_connect(tempo_federation_spec_t *s, const char *from, const char *to,
+                       const tempo_connection_config_t *cfg, uint32_t *out)
+{
+    uint32_t id;
+    int rc;
+    if (!cfg || cfg->abi_version != TEMPO_ABI_V2 || cfg->struct_size != sizeof(*cfg) ||
+        cfg->delay == TEMPO_TIME_NEVER ||
+        !((cfg->kind == TEMPO_COMM_EVENT && cfg->sampling == TEMPO_SAMPLE_NONE) ||
+          (cfg->kind == TEMPO_COMM_SAMPLED && cfg->sampling == TEMPO_SAMPLE_CONSTANT)))
+        return TEMPO_ERR_CONFIG;
+    rc = tempo_spec_add_connection(s, from, to, cfg->delay, &id);
+    if (rc < 0) return rc;
+    s->conns[id].exchange = *cfg;
+    if (out) *out = id;
     return TEMPO_OK;
 }

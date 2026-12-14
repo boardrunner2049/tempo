@@ -1,0 +1,155 @@
+# Versioned native runtime: current contract
+
+The new public entry point is `tempo_runtime_new()` in `tempo/runtime.h`.
+The legacy `tempo_scheduler_*` API retains its original structure layouts and
+value-slot behavior. It rejects plans selected for a V2 policy or containing
+explicit V2 communication. Conversely, the V2 event policy rejects legacy
+value connections. There is no silent conversion between these interfaces.
+
+This is an incremental implementation, not the completed runtime assignment.
+The implemented V2 policy is the complete-registration event reference.
+Numerical input-view services, interval trials, safe opaque advancement,
+transport and speculative commitment are still required. Their capability
+names do not constitute implementations. In particular, state serialization
+is rejected until its operations and profile are supplied.
+
+## Plans and selection
+
+Use the existing federation compiler and indexed ports. Select `event` with
+`tempo_spec_set_policy()` and connect with `tempo_spec_connect()`:
+
+```c
+tempo_connection_config_t connection = {
+    TEMPO_V2_INIT(tempo_connection_config_t),
+    .kind = TEMPO_COMM_EVENT,
+    .sampling = TEMPO_SAMPLE_NONE,
+    .delay = 0
+};
+tempo_spec_connect(spec, "source.out", "sink.in", &connection, NULL);
+```
+
+Physical delay is mandatory in the V2 descriptor (`NEVER` is rejected).
+An event connection with a sample-hold rule is rejected. The compiled plan
+retains kind, rule and delay; `tempo_plan_connection_config()` and the existing
+explain output expose them. Legacy connections are explicitly labeled
+`legacy_value_compatibility`. The event policy does not accept sampled routes.
+A future numerical policy must implement their resolver before accepting them.
+
+The runtime configuration supplies a positive work budget, microstep and
+payload limits, pending-event limit, and half-open `[start,end)` interval.
+Its end must agree with the compiled plan. Bind every participant, then call
+`tempo_runtime_start(runtime, tempo_event_policy(), NULL)`. Selection must
+match the compiled policy. For independently supplied policies, explicitly
+select `external`; the runtime then validates that descriptor's requirements.
+
+## ABI and ownership
+
+All extension descriptors begin with `abi_version` and `struct_size`.
+`TEMPO_V2_INIT(type)` initializes these. Version 2 currently requires the exact
+structure size; incompatible versions/sizes are errors, not guessed layouts.
+CFFI declarations are generated from the public headers into a checked-in
+literal. Package import does not require a compiler. Layout tests compile a
+public-header probe and compare every field offset and structure size.
+
+The runtime borrows its immutable plan until `tempo_runtime_free()`. It copies
+adapter/policy descriptors. A successful bind transfers responsibility for one
+`destroy(self)` call, even after partial initialization. A failed bind does not
+transfer ownership. Callback configuration/self resources must live until that
+call. Each adapter receives a persistent borrowed context; it must not replace
+slot arrays, byte pointers or their capacities.
+
+Payloads are typed. Scalar payloads have no byte pointer or byte size. Byte
+payloads are copied by inject, schedule and emit before return. A callback's
+message and byte view are borrowed for that callback. The queue, input slots
+and committed records each have independent storage where needed. Oversize,
+missing or malformed payloads fail; nothing is truncated. Nonfinite floating
+point values fail validation.
+
+## Exact events
+
+An adapter declares `EVENT` and `REGISTERED_WORK` and implements the event
+callback. Registered work means every autonomous source of future work is
+represented by scheduled timers or injected events. It does not describe an
+opaque CPU or continuous integrator. Initialization can schedule a timer at
+start; later timers must strictly follow their callback's cause tag.
+
+`tempo_runtime_inject()` records external inputs before start and retains them
+for reset. This event profile closes external ingress at start. Live external
+input needs a separate bound/coverage protocol; it cannot enter this profile
+without such a protocol.
+
+`tempo_emit()` emits one occurrence per call. Writing a slot does not emit an
+event. Two equal payloads remain two records and cause two callbacks. Emission
+must use the current callback's production tag. Future production is expressed
+by scheduling future work, not by advancing a hidden model inside a callback.
+A zero-delay modeled connection increments the microstep; positive delay uses
+the later physical time at microstep zero. Overflow is an error.
+
+Order is `(receive tag, lexical source-name rank, logical emission counter,
+lexical destination-name rank, destination port)`. Logical counters are part of
+restorable state. Transmission instances are unique allocations outside that
+state. Host timing and registration order do not decide ties between named
+participants. Causes refer to message instances. A wrapper routing hop must
+not call emit merely to forward an existing event; hierarchy forwarding is
+still to be implemented.
+
+Callback effects stay private until the callback succeeds. Ignoring a failure
+returned by an emission operation cannot make the runtime report success.
+A failed callback's provisional effects are discarded; the run aborts because
+its model state might already have changed. Successful event callbacks are
+atomic, irreversible operations under the event-reference contract. Each
+processed occurrence appears once in the accepted semantic records.
+
+Events at end remain unexecuted. Events before end are processed in full key
+order. Repeated zero-time reactions are bounded by the configured microstep
+limit, with participant/connection/tag diagnostics.
+
+## Policy lifecycle and public services
+
+`tempo_policy_t` contains describe, validate, create, progress, reset and
+destroy. Actual initialized capabilities may narrow the advertised features;
+requirements are checked both before and after initialization. Policies receive
+an opaque runtime, inspect its public plan/capabilities/clocks, and use public
+services. `src/policies/event.c` includes only installed public headers and
+uses `tempo_runtime_dispatch()` to perform atomic event work.
+
+Progress processes at most the supplied work budget. `PROGRESSED`, `WAITING`
+and `COMPLETE` are distinct from negative errors. `tempo_runtime_run()` stops
+on WAITING rather than reporting completion or spinning. The event reference
+has fully registered, closed inputs and therefore needs no waiting state.
+
+## State and diagnostics
+
+A participant checkpoint owns an adapter token plus input/output slots,
+provenance, clocks and logical emission counter. Complete restoration requires
+save, restore and release callbacks as well as the explicit capability.
+`tempo_checkpoint_release()` releases both ownership layers. Runtime reset and
+destruction release forgotten live checkpoints before destroying adapters.
+
+Local snapshots exclude pending input records, transport identity allocation
+and diagnostic history. Those are runtime knowledge, not model state. A local
+restore cannot cross committed work, including another event at the same
+physical tag. This is not yet an optimistic rollback service. Numerical region
+snapshots must additionally cover region queues, views and policy trial state;
+that layer remains to be implemented.
+
+The diagnostic buffer is optional and bounded; dropped records are counted.
+Disabling it does not disable event delivery or change semantic results.
+Accepted records are available through `tempo_runtime_committed_event()`.
+Normalize transmission instances and numeric participant IDs when comparing
+runs; `message.order` contains the stable semantic key. The optimistic runtime
+must delay these records until GVT establishes commitment; it is not enabled.
+
+## Executable evidence
+
+```
+.venv/bin/meson test -C build runtime python --print-errorlogs
+python3 tools/generate_ffi_v2.py --check
+```
+
+`tests/test_runtime.c` links the public shared library and uses only public
+headers. It checks identical events, ordered microsteps, bounded event cycles,
+registration-order equivalence, half-open termination, reset/replay, payload
+ownership/limits, failed callback publication, partial initialization cleanup,
+checkpoint release and capability rejection. These cover parts of T04–T06,
+T31, T34 and T35; they do not establish the remaining acceptance requirements.

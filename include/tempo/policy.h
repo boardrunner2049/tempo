@@ -1,0 +1,41 @@
+#ifndef TEMPO_POLICY_H
+#define TEMPO_POLICY_H
+#include "tempo/adapter.h"
+#include "tempo/federation.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct tempo_runtime tempo_runtime_t;
+typedef enum tempo_progress {
+    TEMPO_PROGRESSED = 0, TEMPO_WAITING = 1, TEMPO_COMPLETE = 2
+} tempo_progress_t; /* Errors are negative tempo_status values. */
+
+typedef struct tempo_policy_requirements {
+    uint32_t abi_version, struct_size;
+    uint64_t participant_features;
+    uint32_t communication_kinds; /* (1 << TEMPO_COMM_*) */
+    uint32_t _reserved;
+} tempo_policy_requirements_t;
+
+/* Configuration is copied by create if retained. create failure must leave
+ * *state NULL or a destroyable object; runtime calls destroy on partial state.
+ * progress performs at most budget atomic operations; WAITING is not success
+ * or deadlock. reset is invoked only after runtime/adapter reset succeeds.
+ * Policies must use public runtime services, never private adapter state. */
+typedef struct tempo_policy {
+    uint32_t abi_version, struct_size;
+    const char *name;
+    int (*describe_requirements)(const void *, tempo_policy_requirements_t *);
+    int (*validate)(tempo_runtime_t *, const void *);
+    int (*create)(tempo_runtime_t *, const void *, void **state);
+    int (*progress)(void *state, uint32_t budget);
+    int (*reset)(void *state);
+    void (*destroy)(void *state);
+} tempo_policy_t;
+
+TEMPO_API const tempo_policy_t *tempo_event_policy(void);
+#ifdef __cplusplus
+}
+#endif
+#endif

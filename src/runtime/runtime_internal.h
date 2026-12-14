@@ -1,0 +1,51 @@
+#ifndef TEMPO_RUNTIME_INTERNAL_H
+#define TEMPO_RUNTIME_INTERNAL_H
+#include "tempo_internal.h"
+#include "tempo/runtime.h"
+#include "tempo/state.h"
+
+typedef struct tempo_runtime_part {
+    tempo_adapter_t adapter;
+    tempo_capabilities_v2_t caps;
+    tempo_adapter_context_t ctx;
+    void *self;
+    bool bound, initialized;
+    uint32_t stable_id;
+    uint64_t emission, commit_serial;
+    tempo_progress_state_t clocks;
+    tempo_slot_t *inputs, *outputs;
+    uint8_t *input_bytes, *output_bytes;
+    tempo_sample_provenance_t *provenance;
+} tempo_runtime_part_t;
+
+struct tempo_runtime {
+    const tempo_plan_t *plan;
+    tempo_runtime_config_t cfg;
+    tempo_runtime_part_t *parts;
+    tempo_delivery_queue_t queue;
+    tempo_policy_t policy;
+    void *policy_state;
+    bool started, initializing, finished, in_callback, policy_created;
+    uint32_t active;
+    tempo_tag_t callback_tag;
+    uint64_t cause, next_instance, external_sequence, epoch;
+    int failure;
+    char error[512];
+    tempo_message_t **effects, **committed, **seeds;
+    uint32_t n_effects, cap_effects, n_committed, cap_committed, n_seeds, cap_seeds;
+    tempo_observation_t *observations;
+    size_t n_observations;
+    tempo_runtime_stats_t stats;
+    tempo_checkpoint_t *checkpoints;
+};
+
+int tempo__runtime_fail(tempo_runtime_t *, int, const char *format, ...);
+int tempo__slots_new(const tempo_port_desc_t *, uint32_t, tempo_slot_t **, uint8_t **);
+void tempo__slots_copy(tempo_slot_t *, const tempo_slot_t *, uint32_t);
+int tempo__runtime_validate_outputs(tempo_runtime_t *, uint32_t);
+void tempo__runtime_clear_queue(tempo_runtime_t *);
+void tempo__runtime_clear_effects(tempo_runtime_t *);
+int tempo__runtime_publish_effects(tempo_runtime_t *);
+int tempo__runtime_enqueue(tempo_runtime_t *, tempo_message_t *);
+void tempo__runtime_release_checkpoints(tempo_runtime_t *);
+#endif

@@ -135,3 +135,41 @@ SUB_BREAK = 1 << 1
 
 ID_ANY = 0xFFFFFFFF
 TIME_NEVER = 0xFFFFFFFFFFFFFFFF
+
+
+class CommunicationKind(IntEnum):
+    LEGACY = 0
+    EVENT = 1
+    SAMPLED = 2
+
+
+class SamplingRule(IntEnum):
+    NONE = 0
+    CONSTANT = 1
+
+
+class BoundaryPhase(IntEnum):
+    PRE_EVENT = 0
+    CLOSED = 1
+
+
+class Progress(IntEnum):
+    PROGRESSED = 0
+    WAITING = 1
+    COMPLETE = 2
+
+
+class Feature(IntFlag):
+    EVENT = 1 << 0
+    REGISTERED_WORK = 1 << 1
+    PRE_EVENT = 1 << 2
+    VARIABLE_STEP = 1 << 3
+    CONSTANT_INPUT = 1 << 4
+    EARLY_RETURN = 1 << 5
+    EVALUATE = 1 << 6
+    RESTORE_COMPLETE = 1 << 7
+    SERIALIZE_STATE = 1 << 8
+    REPLAYABLE = 1 << 9
+    STAGED_EFFECTS = 1 << 10
+    RESET = 1 << 11
+    OUTPUT_BOUND = 1 << 12

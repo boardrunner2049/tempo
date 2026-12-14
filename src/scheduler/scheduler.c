@@ -1002,6 +1002,14 @@ int tempo_scheduler_init(tempo_scheduler_t *s)
     if (s->initialized)
         return sched_fail(s, TEMPO_ERR_STATE, "scheduler is already initialized");
     plan = s->plan;
+    if (strcmp(plan->policy, "conservative"))
+        return sched_fail(s, TEMPO_ERR_UNSUPPORTED,
+                          "policy '%s' requires the versioned tempo_runtime API", plan->policy);
+    for (i = 0; i < plan->n_routes; i++)
+        if (plan->exchange[i].kind != TEMPO_COMM_LEGACY)
+            return sched_fail(s, TEMPO_ERR_UNSUPPORTED,
+                              "connection %u declares event/sample semantics; use tempo_runtime, not the legacy value scheduler", i);
+
 
     for (i = 0; i < plan->n_parts; i++)
         if (!s->parts[i].bound)

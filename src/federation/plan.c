@@ -236,7 +236,7 @@ int tempo_plan_describe(const tempo_plan_t *plan, char *buf, size_t len)
         APPEND("routes (compiled):\n");
         for (i = 0; i < plan->n_routes; i++) {
             const tempo_route_t *r = &plan->routes[i];
-            APPEND("  [%u] %s.%s -> %s.%s : out[%u] -> in[%u] %s delay=%s\n",
+            APPEND("  [%u] %s.%s -> %s.%s : out[%u] -> in[%u] %s delay=%s kind=%s sampling=%s\n",
                    r->connection_id,
                    plan->parts[r->src_participant].name,
                    plan->outputs[r->src_global].name,
@@ -244,7 +244,10 @@ int tempo_plan_describe(const tempo_plan_t *plan, char *buf, size_t len)
                    plan->inputs[r->dst_global].name,
                    r->src_global, r->dst_global,
                    tempo_type_str((tempo_type_t)r->type),
-                   tempo_time_format(r->delay, t1, sizeof(t1)));
+                   tempo_time_format(r->delay, t1, sizeof(t1)),
+                   plan->exchange[i].kind == TEMPO_COMM_EVENT ? "event" :
+                     (plan->exchange[i].kind == TEMPO_COMM_SAMPLED ? "sampled" : "legacy_value_compatibility"),
+                   plan->exchange[i].sampling == TEMPO_SAMPLE_CONSTANT ? "constant" : "none");
         }
     }
 
@@ -258,3 +261,22 @@ truncated:
     return TEMPO_ERR_OVERFLOW;
 }
 #undef APPEND
+
+int tempo_plan_connection_config(const tempo_plan_t *p, uint32_t id,
+                                  tempo_connection_config_t *out)
+{
+    if (!p || !out || id >= p->n_routes) return TEMPO_ERR_INVALID_ARG;
+    *out = p->exchange[id];
+    return TEMPO_OK;
+}
+int tempo_plan_local_port(const tempo_plan_t *p, uint32_t id, tempo_port_dir_t dir,
+                    uint32_t local, tempo_port_desc_t *out)
+{
+    if (!p || !out || id >= p->n_parts) return TEMPO_ERR_INVALID_ARG;
+    if (dir == TEMPO_PORT_INPUT && local < p->parts[id].n_inputs)
+        *out = p->inputs[p->parts[id].input_base + local];
+    else if (dir == TEMPO_PORT_OUTPUT && local < p->parts[id].n_outputs)
+        *out = p->outputs[p->parts[id].output_base + local];
+    else return TEMPO_ERR_INVALID_ARG;
+    return TEMPO_OK;
+}

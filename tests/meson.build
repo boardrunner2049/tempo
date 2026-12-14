@@ -42,3 +42,8 @@ if py.found()
 else
   message('skipping Python tests: no Python installation found')
 endif
+
+# New policy/adapter tests deliberately link the public shared library.
+runtime_test = executable('test_runtime', 'test_runtime.c',
+  include_directories: include_directories('../include'), link_with: libtempo)
+test('runtime', runtime_test, timeout: 60)

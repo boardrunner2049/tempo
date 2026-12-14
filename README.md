@@ -41,6 +41,14 @@ causal chain recoverable from the trace. That is the configuration the design
 document opens with. FMI is the next adapter. See
 [`docs/roadmap.md`](docs/roadmap.md) for what is and is not there.
 
+The runtime implementation assignment is in progress. A versioned native
+exact-event runtime now preserves repeated occurrences, enforces causal
+microsteps, and exposes a public policy lifecycle and owned local checkpoints.
+Run `build/examples/native_events` after building. See
+[the current API contract](docs/runtime_api.md) and
+[the milestone inventory](docs/runtime_inventory.md) for implemented evidence
+and remaining work; numerical and optimistic policies are not yet delivered.
+
 ## Build
 
 Needs a C11 compiler, Meson, Ninja, and Python 3.11+.

@@ -20,6 +20,7 @@
 #define TEMPO_FEDERATION_H
 
 #include "tempo/analysis.h"
+#include "tempo/exchange.h"
 #include "tempo/base.h"
 #include "tempo/port.h"
 #include "tempo/time.h"
@@ -92,6 +93,16 @@ TEMPO_API int tempo_spec_add_connection(tempo_federation_spec_t *spec,
                                         const char   *to,
                                         tempo_time_t  delay,
                                         uint32_t     *out_connection_id);
+
+/* V2 requires an explicit communication kind and physical delay. Event
+ * routes must use SAMPLE_NONE; sampled routes must use CONSTANT. */
+TEMPO_API int tempo_spec_connect(tempo_federation_spec_t *, const char *from,
+                                const char *to, const tempo_connection_config_t *,
+                                uint32_t *connection_id);
+TEMPO_API int tempo_plan_connection_config(const tempo_plan_t *, uint32_t,
+                                           tempo_connection_config_t *);
+TEMPO_API int tempo_plan_local_port(const tempo_plan_t *, uint32_t participant,
+                              tempo_port_dir_t, uint32_t local, tempo_port_desc_t *);
 
 TEMPO_API int tempo_spec_subscribe(tempo_federation_spec_t *spec,
                                    const tempo_subscription_t *sub);

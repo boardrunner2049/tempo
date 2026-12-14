@@ -28,6 +28,8 @@ inside the scheduler's loop.
 | Path | What lives there |
 | --- | --- |
 | `include/tempo/` | The public C API. Nothing outside this directory is part of the ABI. |
+| `src/runtime/`, `src/policies/` | Versioned registry/exchange services and public-only event policy; see [runtime_api.md](runtime_api.md). |
+| `src/state/`, `src/coordination/` | Owned local checkpoints and checked tag/bound contracts; interval/transport coordination remains in progress. |
 | `src/scheduler/` | The scheduler: windows, horizons, communication points, microsteps. |
 | `src/federation/` | The federation compiler: spec → validation → plan, plus dependency analysis. |
 | `src/routing/` | The delivery queue: values in flight between participants. |
@@ -42,7 +44,7 @@ inside the scheduler's loop.
 
 ## The abstraction boundaries
 
-The scheduler understands logical time, participants, dependencies,
+The legacy scheduler understands logical time, participants, dependencies,
 communication points, events, ordering, and synchronization. It does **not**
 understand QEMU, firmware, FMI, physical modelling, or Modelica. It sees only
 
@@ -86,10 +88,10 @@ the run, with a location the front end can point at.
 ## Slots are plain memory
 
 A participant reads and writes `tempo_slot_t` arrays directly. There is no
-function call per value. The layout is deliberately ABI-stable and free of
-pointers into scheduler internals, so the same code works for an in-process
-participant today and for a shared-memory segment mapped into another process
-later.
+function call per value. The legacy layout remains ABI-stable. Its byte pointers are process-local;
+raw slots cannot be serialized or copied between processes. A transport must
+encode payload fields and construct local views, or use explicit shared-memory
+offsets with ownership tracking.
 
 `tempo_slot_t::generation` is the participant-visible signal that an input
 carries a new value: detecting a changed input costs one integer compare, not
@@ -102,3 +104,11 @@ a callback.
 - [`adapters.md`](adapters.md) — writing a participant
 - [`configuration.md`](configuration.md) — the Python and TOML surfaces
 - [`roadmap.md`](roadmap.md) — what is built and what is next
+
+## Versioned extension work
+
+The V2 adapter, exchange, runtime, policy, coordination and state headers are
+additive. They do not reinterpret the legacy ABI. See
+[runtime_api.md](runtime_api.md) for current operations, ownership, implemented
+profiles and explicit limitations. New policies use public runtime services;
+the compiler and delivery heap are shared with the legacy implementation.

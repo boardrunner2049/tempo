@@ -41,12 +41,19 @@ static int dq_cmp(const tempo_delivery_queue_t *q,
 
     if (a->time != b->time)
         return a->time < b->time ? -1 : 1;
-    ca = q->routes[a->route].connection_id;
-    cb = q->routes[b->route].connection_id;
+    if (a->_pad != b->_pad)
+        return a->_pad < b->_pad ? -1 : 1;
+    ca = q->routes ? q->routes[a->route].connection_id : a->route;
+    cb = q->routes ? q->routes[b->route].connection_id : b->route;
     if (ca != cb)
         return ca < cb ? -1 : 1;
     if (a->seq != b->seq)
         return a->seq < b->seq ? -1 : 1;
+    if (!q->routes && a->record && b->record) {
+        /* The V2 key's final tie-break is destination rank. */
+        const tempo_message_t *ma = a->record, *mb = b->record;
+        return tempo_semantic_key_compare(&ma->order, &mb->order);
+    }
     return 0;
 }
 
@@ -56,6 +63,8 @@ int tempo__dq_push(tempo_delivery_queue_t *q, tempo_delivery_t *d,
     uint32_t i, parent;
     int rc;
 
+    if (q->n == UINT32_MAX || (q->n && payload_len > UINT32_MAX - q->arena_len) ||
+        (payload_len && !payload)) return TEMPO_ERR_OVERFLOW;
     rc = TEMPO_RESERVE(&q->items, &q->cap, q->n + 1, tempo_delivery_t);
     if (rc != TEMPO_OK)
         return rc;

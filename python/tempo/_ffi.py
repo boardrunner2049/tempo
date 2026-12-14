@@ -368,6 +368,9 @@ def _load():
     )
 
 
+from ._ffi_v2 import declare as _declare_v2
+
+_declare_v2(ffi)
 lib = _load()
 
 __all__ = ["ffi", "lib"]

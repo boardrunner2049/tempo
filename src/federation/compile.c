@@ -163,7 +163,8 @@ static int build_routes(struct tempo_plan *plan, const tempo_federation_spec_t *
 
     if (spec->n_conns) {
         plan->routes = (tempo_route_t *)calloc(spec->n_conns, sizeof(tempo_route_t));
-        if (!plan->routes) {
+        plan->exchange = calloc(spec->n_conns, sizeof(*plan->exchange));
+        if (!plan->routes || !plan->exchange) {
             diag_set(diag, TEMPO_ERR_NO_MEMORY, "connections", "out of memory");
             return TEMPO_ERR_NO_MEMORY;
         }
@@ -229,6 +230,11 @@ static int build_routes(struct tempo_plan *plan, const tempo_federation_spec_t *
             return TEMPO_ERR_CONFIG;
         }
 
+        plan->exchange[plan->n_routes] = c->exchange;
+        plan->exchange[plan->n_routes].abi_version = TEMPO_ABI_V2;
+        plan->exchange[plan->n_routes].struct_size = sizeof(tempo_connection_config_t);
+        plan->exchange[plan->n_routes].delay = c->delay == TEMPO_TIME_NEVER
+                                                 ? plan->default_delay : c->delay;
         r->src_participant = src_id;
         r->dst_participant = dst_id;
         r->src_global = plan->parts[src_id].output_base + src_local;
@@ -441,9 +447,10 @@ tempo_plan_t *tempo_compile(const tempo_federation_spec_t *spec, tempo_diagnosti
                  "end_time must be greater than zero");
         return NULL;
     }
-    if (strcmp(spec->policy, "conservative") != 0) {
+    if (strcmp(spec->policy, "conservative") != 0 &&
+        strcmp(spec->policy, "event") != 0 && strcmp(spec->policy, "external") != 0) {
         diag_set(diag, TEMPO_ERR_CONFIG, "scheduler.policy",
-                 "unknown policy '%s' (this version implements 'conservative')",
+                 "unknown policy '%s' (available: conservative, event, external)",
                  spec->policy);
         return NULL;
     }
@@ -525,6 +532,7 @@ void tempo_plan_free(tempo_plan_t *plan)
     free(plan->inputs);
     free(plan->outputs);
     free(plan->routes);
+    free(plan->exchange);
     free(plan->input_writer);
     free(plan->out_route_off);
     free(plan->out_route_idx);

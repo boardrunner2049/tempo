@@ -57,8 +57,8 @@ layout tests together with that migration.
 | Milestone | Planned implementation locations | Evidence/status |
 |---|---|---|
 | M0 | `src/scheduler/scheduler.c`, `tests/test_causality.c` | Three numeric outcomes and reversed registrations pass; opaque cycle diagnoses lack of progress. Legacy scheduler tests pass. |
-| M1 | `include/tempo/{participant,policy,coordination,state}.h`, `src/routing/`, Python bindings | Pending versioned contracts and exchange migration. |
-| M2 | `src/policies/`, `src/coordination/` | Pending exact-event engine, validated open/closed grants and providers. |
+| M1 | `include/tempo/{participant,policy,coordination,state}.h`, `src/routing/`, Python bindings | In progress: V2 descriptors, owned event exchange, policy lifecycle and local checkpoint ownership pass tests; interval/grant services remain. |
+| M2 | `src/policies/`, `src/coordination/` | Event reference passes occurrence/microstep tests; validated open/closed grants, bound providers and coverage remain. |
 | M3 | `src/state/`, `src/policies/`, native numerical fixtures | Pending numerical, periodic, adaptive and hybrid policies. |
 | M4 | `src/composition/` | Pending composite director and state. |
 | M5 | `transport/`, native worker/broker tools | Pending framing, coverage and process coordination. |
@@ -86,3 +86,31 @@ Final M0 check: `.venv/bin/meson test -C build --print-errorlogs` passed
 all seven registered suites (six native executables and the Python suite).
 `git diff --check` passed. The complete assignment acceptance suite does not
 yet exist; these results are not a claim that T04–T35 pass.
+
+## V2 contracts and exact-event exchange increment
+
+Added ABI/version-size descriptors, explicit event/sample connection metadata,
+owned exact-message records, checked tag arithmetic, public runtime registry,
+policy lifecycle, diagnostic/semantic records and releaseable participant state.
+The reference event policy uses public headers/services only. The compiler and
+delivery heap are shared with the legacy scheduler. Legacy layouts remain
+unchanged and accidental V2/legacy execution is rejected.
+
+The public-only native runtime tests demonstrate T04/T05/T06 event behavior,
+registration-order equivalence, half-open end handling, reset, byte ownership,
+callback failure isolation and checkpoint cleanup. CFFI generation and compiled
+field-offset probes cover all new public structures. A separate address/undefined
+sanitizer build passes the runtime tests.
+
+M1 remains in progress: numerical input views, full region trials and public
+validated advancement/grant services are still required. M2's complete event
+reference exists, but its conservative bound-provider/coverage services and
+opaque advancement tests remain outstanding. This does not advance M3–M8.
+See `docs/runtime_api.md` for the exact implemented profile.
+
+Validation for this increment: all nine normal Meson tests pass, including the
+Python layout probe and `native_events_example`. The example prints
+`sink count=2, last tag=3:1, committed events=3`. A separate build made with
+`meson setup /tmp/tempo-v2-asan --buildtype=debug -Db_sanitize=address,undefined`
+passes `meson test -C /tmp/tempo-v2-asan runtime native_events_example`.
+`python3 tools/generate_ffi_v2.py --check` and `git diff --check` pass.

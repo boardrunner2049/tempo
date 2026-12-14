@@ -1,0 +1,77 @@
+#ifndef TEMPO_ADAPTER_H
+#define TEMPO_ADAPTER_H
+#include "tempo/coordination.h"
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define TEMPO_FEATURE_EVENT             (UINT64_C(1) << 0)
+#define TEMPO_FEATURE_REGISTERED_WORK   (UINT64_C(1) << 1)
+#define TEMPO_FEATURE_PRE_EVENT         (UINT64_C(1) << 2)
+#define TEMPO_FEATURE_VARIABLE_STEP     (UINT64_C(1) << 3)
+#define TEMPO_FEATURE_CONSTANT_INPUT    (UINT64_C(1) << 4)
+#define TEMPO_FEATURE_EARLY_RETURN      (UINT64_C(1) << 5)
+#define TEMPO_FEATURE_EVALUATE          (UINT64_C(1) << 6)
+#define TEMPO_FEATURE_RESTORE_COMPLETE  (UINT64_C(1) << 7)
+#define TEMPO_FEATURE_SERIALIZE_STATE   (UINT64_C(1) << 8)
+#define TEMPO_FEATURE_REPLAYABLE        (UINT64_C(1) << 9)
+#define TEMPO_FEATURE_STAGED_EFFECTS    (UINT64_C(1) << 10)
+#define TEMPO_FEATURE_RESET             (UINT64_C(1) << 11)
+#define TEMPO_FEATURE_OUTPUT_BOUND      (UINT64_C(1) << 12)
+
+typedef struct tempo_capabilities_v2 {
+    uint32_t abi_version, struct_size;
+    uint64_t features;
+    tempo_time_t period, phase, resolution, fixed_step;
+} tempo_capabilities_v2_t;
+
+typedef struct tempo_adapter_context {
+    uint32_t abi_version, struct_size;
+    uint32_t participant_id, n_inputs, n_outputs, _reserved;
+    const char *name;
+    const tempo_port_desc_t *input_desc, *output_desc;
+    const tempo_slot_t *inputs;
+    tempo_slot_t *outputs; /* Candidate sampled values, never an event queue. */
+    const tempo_sample_provenance_t *input_provenance;
+    void *host; /* Opaque; use only with public services below. */
+} tempo_adapter_context_t;
+
+/* Copied at bind. Successful binding transfers responsibility for exactly one
+ * destroy(self), including partial initialization. Callback contexts and plan
+ * remain alive until runtime_free. No callback calls another adapter.
+ * initialize may narrow advertised capabilities, never expand them.
+ * event consumes one occurrence; no batching/zero-duration advance substitute.
+ * evaluate changes only candidates/disposable caches, not clocks or events.
+ * snapshot returns an adapter-owned token; release_state releases it once.
+ * Complete restoration includes timers/modes/RNG/device state. Serialized
+ * state is a distinct capability and is not inferred from snapshot support. */
+typedef struct tempo_adapter {
+    uint32_t abi_version, struct_size;
+    const char *name;
+    tempo_capabilities_v2_t capabilities;
+    int (*initialize)(void *, const tempo_adapter_context_t *, tempo_capabilities_v2_t *actual);
+    int (*event)(void *, const tempo_message_t *);
+    int (*advance)(void *, const tempo_time_grant_t *, tempo_step_result_t *);
+    int (*evaluate)(void *);
+    int (*output_bound)(void *, tempo_bound_t *);
+    int (*save_state)(void *, void **token, size_t *bytes);
+    int (*restore_state)(void *, const void *token);
+    void (*release_state)(void *, void *token);
+    int (*reset)(void *);
+    void (*destroy)(void *);
+} tempo_adapter_t;
+
+/* Valid only during this participant's initialize/event/advance callback.
+ * Inputs must have the declared port type. Bytes are copied before return.
+ * A failure must be returned by the callback; it also poisons the runtime so
+ * an adapter cannot ignore an emission error and report a successful run. */
+TEMPO_API int tempo_emit(const tempo_adapter_context_t *, uint32_t output,
+                        tempo_tag_t production, const tempo_payload_t *);
+/* Register autonomous work at a local input port. At initialization tag may
+ * equal start; in a callback it must strictly follow the current cause tag. */
+TEMPO_API int tempo_schedule(const tempo_adapter_context_t *, uint32_t input,
+                            tempo_tag_t receive, const tempo_payload_t *);
+#ifdef __cplusplus
+}
+#endif
+#endif

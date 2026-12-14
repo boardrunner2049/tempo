@@ -1,0 +1,280 @@
+#include "runtime_internal.h"
+#include <math.h>
+
+static int payload_valid(tempo_runtime_t *r, const tempo_port_desc_t *d, const tempo_payload_t *v)
+{
+    if (!v || v->type != d->type)
+        return tempo__runtime_fail(r, TEMPO_ERR_TYPE_MISMATCH, "participant '%s' port '%s': payload type mismatch", r->plan->parts[d->participant_id].name, d->name);
+    if (v->type == TEMPO_TYPE_BYTES) {
+        if (v->size > d->max_bytes || v->size > r->cfg.max_payload || (v->size && !v->bytes))
+            return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "participant '%s' port '%s': payload exceeds limit or has missing bytes", r->plan->parts[d->participant_id].name, d->name);
+    } else if (v->size || v->bytes ||
+               (v->type == TEMPO_TYPE_FLOAT64 && !isfinite(v->scalar.f64)) ||
+               (v->type == TEMPO_TYPE_FLOAT32 && !isfinite(v->scalar.f32)))
+        return tempo__runtime_fail(r, TEMPO_ERR_PARTICIPANT, "participant '%s' port '%s': malformed/nonfinite scalar payload", r->plan->parts[d->participant_id].name, d->name);
+    return TEMPO_OK;
+}
+
+static tempo_message_t *copy_message(const tempo_message_t *m)
+{
+    tempo_message_t *copy = malloc(sizeof(*copy) + m->value.size);
+    if (!copy) return NULL;
+    *copy = *m;
+    copy->value.bytes = NULL;
+    if (m->value.size) {
+        copy->value.bytes = (const uint8_t *)(copy + 1);
+        memcpy((void *)copy->value.bytes, m->value.bytes, m->value.size);
+    }
+    return copy;
+}
+
+static int identity(tempo_runtime_t *r, tempo_message_t *m, uint32_t source)
+{
+    if (r->next_instance == UINT64_MAX)
+        return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "transmission instance space exhausted");
+    m->instance = r->next_instance++;
+    m->source = source;
+    m->cause = r->in_callback ? r->cause : 0;
+    if (source == TEMPO_ID_ANY) {
+        if (r->external_sequence == UINT64_MAX) return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "external logical emission overflow");
+        m->order.source = TEMPO_ID_ANY;
+        m->order.emission = r->external_sequence++;
+    } else {
+        if (r->parts[source].emission == UINT64_MAX) return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "participant '%s': logical emission overflow", r->parts[source].ctx.name);
+        m->order.source = r->parts[source].stable_id;
+        m->order.emission = r->parts[source].emission++;
+    }
+    return TEMPO_OK;
+}
+
+int tempo__runtime_enqueue(tempo_runtime_t *r, tempo_message_t *m)
+{
+    tempo_delivery_t d = {0};
+    if (r->queue.n >= r->cfg.max_pending)
+        return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "pending event limit %u exceeded at %llu:%u", r->cfg.max_pending, (unsigned long long)m->receive.time, m->receive.microstep);
+    d.time = m->receive.time; d._pad = m->receive.microstep;
+    d.route = m->order.source; d.seq = m->order.emission; d.record = m;
+    int rc = tempo__dq_push(&r->queue, &d, NULL, 0);
+    if (rc < 0) return tempo__runtime_fail(r, rc, "cannot allocate event queue");
+    if (r->queue.n > r->stats.pending_peak) r->stats.pending_peak = r->queue.n;
+    return TEMPO_OK;
+}
+static int stage(tempo_runtime_t *r, const tempo_message_t *message)
+{
+    tempo_message_t *m;
+    if (r->n_effects >= r->cfg.max_pending || r->queue.n > r->cfg.max_pending - r->n_effects - 1)
+        return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "pending effects exceed event limit");
+    int rc = TEMPO_RESERVE(&r->effects, &r->cap_effects, r->n_effects + 1, tempo_message_t *);
+    if (rc < 0 || !(m = copy_message(message))) return tempo__runtime_fail(r, TEMPO_ERR_NO_MEMORY, "cannot copy staged event");
+    r->effects[r->n_effects++] = m;
+    return TEMPO_OK;
+}
+int tempo__runtime_publish_effects(tempo_runtime_t *r)
+{
+    for (uint32_t i = 0; i < r->n_effects; i++) {
+        int rc = tempo__runtime_enqueue(r, r->effects[i]);
+        if (rc < 0) {
+            for (uint32_t j = i; j < r->n_effects; j++) free(r->effects[j]);
+            r->n_effects = 0;
+            return rc;
+        }
+    }
+    r->n_effects = 0;
+    return TEMPO_OK;
+}
+
+static tempo_runtime_t *callback_runtime(const tempo_adapter_context_t *ctx)
+{
+    if (!ctx || ctx->abi_version != TEMPO_ABI_V2 || ctx->struct_size != sizeof(*ctx)) return NULL;
+    tempo_runtime_t *r = ctx->host;
+    if (!r || !r->in_callback || r->active != ctx->participant_id ||
+        r->active >= r->plan->n_parts || ctx != &r->parts[r->active].ctx) return NULL;
+    return r;
+}
+
+int tempo_emit(const tempo_adapter_context_t *ctx, uint32_t output,
+               tempo_tag_t production, const tempo_payload_t *value)
+{
+    tempo_runtime_t *r = callback_runtime(ctx);
+    tempo_port_desc_t port;
+    if (!r) return TEMPO_ERR_STATE;
+    if (r->failure) return r->failure;
+    if (tempo_plan_local_port(r->plan, r->active, TEMPO_PORT_OUTPUT, output, &port) < 0)
+        return tempo__runtime_fail(r, TEMPO_ERR_INVALID_ARG, "participant '%s': invalid emission output %u", ctx->name, output);
+    if (tempo_tag_cmp(production, r->callback_tag) != 0)
+        return tempo__runtime_fail(r, TEMPO_ERR_PARTICIPANT, "participant '%s': event production must equal callback tag; register future work as timers", ctx->name);
+    int rc = payload_valid(r, &port, value);
+    if (rc < 0) return rc;
+    tempo_message_t m = { .source_port = output, .production = production, .value = *value };
+    rc = identity(r, &m, r->active);
+    if (rc < 0) return rc;
+    const tempo_plan_t *plan = r->plan;
+    for (uint32_t k = plan->out_route_off[port.global_index]; k < plan->out_route_off[port.global_index + 1]; k++) {
+        uint32_t i = plan->out_route_idx[k];
+        const tempo_route_t *route = &plan->routes[i];
+        if (plan->exchange[i].kind != TEMPO_COMM_EVENT)
+            return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s' output '%s': exact emission on non-event connection %u", ctx->name, port.name, i);
+        if ((rc = tempo_tag_after(production, route->delay, &m.receive)) < 0)
+            return tempo__runtime_fail(r, rc, "connection %u: receive tag overflow", i);
+        m.destination = route->dst_participant;
+        m.destination_port = plan->inputs[route->dst_global].local_index;
+        m.connection = i; m.order.tag = m.receive; m.order.port = m.destination_port;
+        m.order.destination = r->parts[m.destination].stable_id;
+        /* Each transmission has a distinct identity, even multicast copies. */
+        if (k != plan->out_route_off[port.global_index]) {
+            if (r->next_instance == UINT64_MAX) return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "transmission instance space exhausted");
+            m.instance = r->next_instance++;
+        }
+        if ((rc = stage(r, &m)) < 0) return rc;
+    }
+    return TEMPO_OK;
+}
+int tempo_schedule(const tempo_adapter_context_t *ctx, uint32_t input,
+                   tempo_tag_t receive, const tempo_payload_t *value)
+{
+    tempo_runtime_t *r = callback_runtime(ctx);
+    tempo_port_desc_t port;
+    if (!r) return TEMPO_ERR_STATE;
+    if (r->failure) return r->failure;
+    if (tempo_plan_local_port(r->plan, r->active, TEMPO_PORT_INPUT, input, &port) < 0)
+        return tempo__runtime_fail(r, TEMPO_ERR_INVALID_ARG, "participant '%s': invalid timer input %u", ctx->name, input);
+    if (receive.time == TEMPO_TIME_NEVER || tempo_tag_cmp(receive, r->callback_tag) < (r->initializing ? 0 : 1))
+        return tempo__runtime_fail(r, TEMPO_ERR_TIME_REGRESSION, "participant '%s': timer must follow its cause tag", ctx->name);
+    int rc = payload_valid(r, &port, value);
+    if (rc < 0) return rc;
+    tempo_message_t m = { .source_port = TEMPO_ID_ANY, .destination = r->active,
+        .destination_port = input, .connection = TEMPO_ID_ANY, .production = r->callback_tag,
+        .receive = receive, .value = *value, .flags = TEMPO_MESSAGE_TIMER };
+    if ((rc = identity(r, &m, r->active)) < 0) return rc;
+    m.order.tag = receive; m.order.port = input; m.order.destination = r->parts[r->active].stable_id;
+    return stage(r, &m);
+}
+int tempo_runtime_inject(tempo_runtime_t *r, uint32_t destination, uint32_t input,
+                         tempo_tag_t receive, const tempo_payload_t *value)
+{
+    tempo_port_desc_t port;
+    if (!r) return TEMPO_ERR_INVALID_ARG;
+    if (r->failure) return r->failure;
+    if (r->started || r->initializing || r->in_callback) return TEMPO_ERR_STATE;
+    if (tempo_plan_local_port(r->plan, destination, TEMPO_PORT_INPUT, input, &port) < 0)
+        return tempo__runtime_fail(r, TEMPO_ERR_INVALID_ARG, "invalid ingress destination %u port %u", destination, input);
+    if (receive.time < r->cfg.start || receive.time == TEMPO_TIME_NEVER)
+        return tempo__runtime_fail(r, TEMPO_ERR_INVALID_ARG, "ingress tag outside valid time domain");
+    int rc = payload_valid(r, &port, value);
+    if (rc < 0) return rc;
+    tempo_message_t m = { .source_port = TEMPO_ID_ANY, .destination = destination,
+        .destination_port = input, .connection = TEMPO_ID_ANY,
+        .production = receive, .receive = receive, .value = *value };
+    if ((rc = identity(r, &m, TEMPO_ID_ANY)) < 0) return rc;
+    m.order.tag = receive; m.order.port = input; m.order.destination = r->parts[destination].stable_id;
+    rc = TEMPO_RESERVE(&r->seeds, &r->cap_seeds, r->n_seeds + 1, tempo_message_t *);
+    if (rc < 0) return tempo__runtime_fail(r, rc, "cannot retain external ingress");
+    tempo_message_t *seed = copy_message(&m), *pending = copy_message(&m);
+    if (!seed || !pending) { free(seed); free(pending); return tempo__runtime_fail(r, TEMPO_ERR_NO_MEMORY, "cannot copy ingress"); }
+    if ((rc = tempo__runtime_enqueue(r, pending)) < 0) { free(seed); free(pending); return rc; }
+    r->seeds[r->n_seeds++] = seed;
+    return TEMPO_OK;
+}
+const tempo_message_t *tempo_runtime_peek(const tempo_runtime_t *r)
+{
+    const tempo_delivery_t *d = r ? tempo__dq_peek(&r->queue) : NULL;
+    return d ? d->record : NULL;
+}
+
+int tempo_runtime_dispatch(tempo_runtime_t *r)
+{
+    tempo_delivery_t d;
+    const tempo_message_t *peek;
+    int rc;
+    if (!r) return TEMPO_ERR_INVALID_ARG;
+    if (r->failure) return r->failure;
+    if (!r->started || r->in_callback) return TEMPO_ERR_STATE;
+    peek = tempo_runtime_peek(r);
+    if (!peek || peek->receive.time >= r->cfg.end) return TEMPO_COMPLETE;
+    if (peek->receive.microstep > r->cfg.max_microsteps)
+        return tempo__runtime_fail(r, TEMPO_ERR_NON_CONVERGENT, "event cycle at %llu:%u exceeds microstep limit %u; '%s' -> '%s' connection %u", (unsigned long long)peek->receive.time, peek->receive.microstep, r->cfg.max_microsteps, peek->source == TEMPO_ID_ANY ? "external" : r->parts[peek->source].ctx.name, r->parts[peek->destination].ctx.name, peek->connection);
+    tempo_runtime_part_t *p = &r->parts[peek->destination];
+    if (!(p->caps.features & TEMPO_FEATURE_EVENT)) return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s' cannot process exact events", p->ctx.name);
+    if (tempo_tag_cmp(peek->receive, p->clocks.reached.reached) < 0)
+        return tempo__runtime_fail(r, TEMPO_ERR_TIME_REGRESSION, "participant '%s': late event %llu at %llu:%u after %llu:%u", p->ctx.name, (unsigned long long)peek->instance, (unsigned long long)peek->receive.time, peek->receive.microstep, (unsigned long long)p->clocks.reached.reached.time, p->clocks.reached.reached.microstep);
+    if (r->n_committed == UINT32_MAX || p->commit_serial == UINT64_MAX)
+        return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "committed event counter exhausted");
+    rc = TEMPO_RESERVE(&r->committed, &r->cap_committed, r->n_committed + 1, tempo_message_t *);
+    if (rc < 0) return tempo__runtime_fail(r, rc, "cannot reserve semantic trace");
+    tempo__dq_pop(&r->queue, &d);
+    tempo_message_t *m = d.record;
+    tempo_slot_t *input = &p->inputs[m->destination_port];
+    if (input->generation == UINT64_MAX) { free(m); return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "input generation overflow"); }
+    input->generation++;
+    memcpy(&input->scalar, &m->value.scalar, sizeof(input->scalar));
+    input->len = m->value.size;
+    if (input->len) memcpy(input->bytes, m->value.bytes, input->len);
+    r->active = m->destination; r->callback_tag = m->receive; r->cause = m->instance;
+    r->in_callback = true;
+    rc = p->adapter.event(p->self, m);
+    r->in_callback = false;
+    if (rc == TEMPO_OK && !r->failure) rc = tempo__runtime_validate_outputs(r, m->destination);
+    if (rc != TEMPO_OK || r->failure) {
+        tempo__runtime_clear_effects(r); free(m);
+        return tempo__runtime_fail(r, rc, "participant '%s': event callback failed", p->ctx.name);
+    }
+    if ((rc = tempo__runtime_publish_effects(r)) < 0) { free(m); return rc; }
+    p->clocks.reached.reached = p->clocks.speculative = p->clocks.committed = m->receive;
+    p->clocks.reached.phase = TEMPO_CLOSED_BOUNDARY;
+    p->clocks.reached.reason = TEMPO_EVENT;
+    r->committed[r->n_committed++] = m;
+    p->commit_serial++;
+    r->stats.events++; r->stats.committed++;
+    tempo_observation_t o = { .kind = TEMPO_OBS_EVENT, .participant = m->destination, .tag = m->receive, .instance = m->instance };
+    tempo_runtime_observe(r, &o);
+    r->active = TEMPO_ID_ANY; r->cause = 0;
+    return TEMPO_PROGRESSED;
+}
+
+int tempo_runtime_reset(tempo_runtime_t *r)
+{
+    if (!r || !r->started || r->in_callback) return TEMPO_ERR_STATE;
+    for (uint32_t i = 0; i < r->plan->n_parts; i++)
+        if (!(r->parts[i].caps.features & TEMPO_FEATURE_RESET))
+            return tempo__runtime_fail(r, TEMPO_ERR_UNSUPPORTED, "participant '%s' lacks RESET", r->parts[i].ctx.name);
+    if (r->epoch == UINT64_MAX) return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "run epoch exhausted");
+    tempo__runtime_release_checkpoints(r);
+    tempo__runtime_clear_queue(r); tempo__runtime_clear_effects(r);
+    for (uint32_t i = 0; i < r->n_committed; i++) free(r->committed[i]);
+    r->n_committed = 0; r->n_observations = 0; r->failure = 0; r->error[0] = 0;
+    r->finished = false; r->epoch++;
+    memset(&r->stats, 0, sizeof(r->stats));
+    /* Reset callbacks may register initial timers via their retained context. */
+    r->initializing = true;
+    for (uint32_t i = 0; i < r->plan->n_parts; i++) {
+        tempo_runtime_part_t *p = &r->parts[i];
+        p->emission = p->commit_serial = 0; memset(&p->clocks, 0, sizeof(p->clocks));
+        p->clocks.reached.reached = p->clocks.speculative = p->clocks.committed = tempo_tag(r->cfg.start, 0);
+        for (uint32_t j = 0; j < p->ctx.n_inputs; j++) {
+            p->inputs[j].generation = p->inputs[j].len = 0; p->inputs[j].scalar.raw = 0;
+            if (p->inputs[j].capacity) memset(p->inputs[j].bytes, 0, p->inputs[j].capacity);
+        }
+        for (uint32_t j = 0; j < p->ctx.n_outputs; j++) {
+            p->outputs[j].generation = p->outputs[j].len = 0; p->outputs[j].scalar.raw = 0;
+            if (p->outputs[j].capacity) memset(p->outputs[j].bytes, 0, p->outputs[j].capacity);
+        }
+        if (p->ctx.n_inputs) memset(p->provenance, 0, p->ctx.n_inputs * sizeof(*p->provenance));
+        r->active = i; r->callback_tag = tempo_tag(r->cfg.start, 0); r->cause = 0; r->in_callback = true;
+        int rc = p->adapter.reset(p->self);
+        r->in_callback = false;
+        if (rc != TEMPO_OK || r->failure) return tempo__runtime_fail(r, rc, "participant '%s': reset failed", p->ctx.name);
+        if ((rc = tempo__runtime_validate_outputs(r, i)) < 0 || (rc = tempo__runtime_publish_effects(r)) < 0) return rc;
+    }
+    r->initializing = false; r->active = TEMPO_ID_ANY;
+    for (uint32_t i = 0; i < r->n_seeds; i++) {
+        if (r->next_instance == UINT64_MAX) return tempo__runtime_fail(r, TEMPO_ERR_OVERFLOW, "transmission instance space exhausted");
+        tempo_message_t *m = copy_message(r->seeds[i]);
+        if (!m) return tempo__runtime_fail(r, TEMPO_ERR_NO_MEMORY, "cannot replay ingress");
+        m->instance = r->next_instance++;
+        int rc = tempo__runtime_enqueue(r, m);
+        if (rc < 0) { free(m); return rc; }
+    }
+    int rc = r->policy.reset(r->policy_state);
+    if (rc != TEMPO_OK) return tempo__runtime_fail(r, rc, "policy '%s': reset failed", r->policy.name);
+    return TEMPO_OK;
+}

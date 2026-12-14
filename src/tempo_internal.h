@@ -50,6 +50,7 @@ typedef struct {
     char        *from;
     char        *to;
     tempo_time_t delay;   /* TEMPO_TIME_NEVER = use the spec default */
+    tempo_connection_config_t exchange;
 } spec_conn_t;
 
 struct tempo_federation_spec {
@@ -89,6 +90,7 @@ struct tempo_plan {
     uint32_t           n_output_slots;
 
     tempo_route_t *routes;
+    tempo_connection_config_t *exchange;
     uint32_t       n_routes;
     bool           has_zero_delay;
 
@@ -135,8 +137,8 @@ int tempo__compute_components(struct tempo_plan *plan);
 /* A value in flight: written by its source at `time - route.delay`, made
  * visible at `time`.
  *
- * This struct is copied on every heap sift, so it stays small: 40 bytes, with
- * scalar values inline. A BYTES payload lives in the queue's arena instead,
+ * This compact record is copied on every heap sift, with legacy scalar
+ * values inline. V2 adds one pointer to separately owned message metadata. A BYTES payload lives in the queue's arena instead,
  * because making every delivery as large as the largest possible message
  * would put a multi-kilobyte memcpy on the routing path. */
 typedef struct {
@@ -150,7 +152,8 @@ typedef struct {
     uint32_t     route;
     uint32_t     len;          /* BYTES: payload length */
     uint32_t     payload;      /* BYTES: offset into the queue arena */
-    uint32_t     _pad;
+    uint32_t     _pad;          /* V2 receive microstep; legacy always zero. */
+    void        *record;        /* Optional owned V2 event; heap borrows it. */
     union {
         bool     b;
         int64_t  i64;

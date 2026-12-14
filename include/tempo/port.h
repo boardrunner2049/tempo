@@ -1,9 +1,9 @@
 /* tempo/port.h -- typed communication ports and value slots.
  *
  * Participants never call each other. They read and write typed slots that
- * the scheduler owns (S18). A slot array is plain memory, so the same layout
- * works for an in-process participant and, later, for a shared-memory
- * segment mapped into another process (S19).
+ * the scheduler owns (S18). Slot arrays are process-local plain memory.
+ * Byte pointers must be encoded as payloads or offsets for transport; raw
+ * structures are not a cross-process representation.
  *
  * The scheduler decides *when* a written value becomes logically visible;
  * writing a slot is not itself a synchronizing act.

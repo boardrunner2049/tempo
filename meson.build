@@ -36,11 +36,22 @@ tempo_sources = files(
   'src/federation/plan.c',
   'src/federation/graph.c',
   'src/scheduler/scheduler.c',
+  'src/coordination/time.c',
+  'src/runtime/runtime.c',
+  'src/runtime/exchange.c',
+  'src/state/state.c',
+  'src/policies/event.c',
   'adapters/mock/mock.c',
 )
 
 tempo_headers = files(
   'include/tempo/analysis.h',
+  'include/tempo/exchange.h',
+  'include/tempo/coordination.h',
+  'include/tempo/adapter.h',
+  'include/tempo/policy.h',
+  'include/tempo/runtime.h',
+  'include/tempo/state.h',
   'include/tempo/base.h',
   'include/tempo/event.h',
   'include/tempo/federation.h',
@@ -85,11 +96,12 @@ pkg = import('pkgconfig')
 pkg.generate(libtempo,
   name: 'tempo',
   description: 'High-performance co-simulation scheduler',
-  subdirs: 'tempo')
+  subdirs: '.')
 
 subdir('tools/tempo-trace')
 subdir('tests')
 subdir('benchmarks')
+subdir('examples')
 
 summary({
   'C compiler': cc.get_id() + ' ' + cc.version(),
