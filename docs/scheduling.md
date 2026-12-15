@@ -237,3 +237,28 @@ Numerical, event, periodic, adaptive, hybrid and optimistic policies are
 required by the current runtime assignment but are not implemented by this
 legacy scheduler. Its single advance callback is insufficient for those
 contracts. The versioned runtime implements those families through public operations; see [the support matrix](support_matrix.md) and [configuration](runtime_configuration.md).
+
+## December repair regression follow-up
+
+The legacy scheduler's same-instant budget now survives successive `step()`
+calls even when every call queues another output. Queuing an effect does not
+reset the no-progress counter; only advancing physical time does. The microstep
+index also continues across repeated boundary closures. This prevents a repeated
+early return at one physical instant from evading the convergence limit.
+
+Before slot publication the receiver must be exactly at the delivery time and
+still live. A violation reports source, destination, connection, production,
+delivery, reached time and last grant. Notification outputs are harvested at
+the same boundary before continuing; predictions are refreshed after notification.
+No scheduling quantum or physical delay is changed.
+
+`tests/test_repair.c` independently integrates expected piecewise-constant
+histories. It covers the off-boundary pulse, mixed fan-out, zero/mixed/positive
+chains, independent sources, positive-delay feedback, prediction invalidation,
+finished source, inclusive legacy end boundary, split runs, reset and bounded
+same-instant repetition. Every trajectory runs in both registration orders with
+trace disabled, selective and default collection, comparing advance-call counts
+as well as states and delivery histories. The existing `causality` cases retain
+all three original integrals, misleading/violated predictions and unknown-cycle
+rejection before positive-time advancement. V2 event runs retain their separately
+documented half-open end convention.

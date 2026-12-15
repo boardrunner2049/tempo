@@ -70,7 +70,11 @@ TEMPO_API void tempo_trace_set_participant_filter(tempo_trace_t *tr,
  * notably a value match, which is how "MMIO writes to 0x40012000" is
  * expressed. With no list installed, the masks alone decide.
  *
- * The list is copied. Pass NULL to remove it. */
+ * The list is copied and indexed by participant/type at setup. Pass NULL to
+ * remove it. The checked API reports invalid masks/types, unsupported BREAK
+ * and allocation failure; on failure filtering is closed (no records). The
+ * legacy void wrapper has the same fail-closed behavior. */
+TEMPO_API int tempo_trace_configure_subscriptions(tempo_trace_t *, const tempo_subscription_t *, uint32_t);
 TEMPO_API void tempo_trace_set_subscriptions(tempo_trace_t *tr,
                                              const tempo_subscription_t *subs,
                                              uint32_t n);

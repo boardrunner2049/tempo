@@ -22,7 +22,9 @@
      (1ULL << TEMPO_EV_PARTICIPANT_RUN) | (1ULL << TEMPO_EV_PARTICIPANT_STOP) |\
      (1ULL << TEMPO_EV_TIME_GRANT) | (1ULL << TEMPO_EV_SYNC_POINT) |           \
      (1ULL << TEMPO_EV_MICROSTEP) | (1ULL << TEMPO_EV_PORT_WRITE) |            \
-     (1ULL << TEMPO_EV_ROUTE_DELIVER) | (1ULL << TEMPO_EV_RESET))
+     (1ULL << TEMPO_EV_ROUTE_DELIVER) | (1ULL << TEMPO_EV_RESET) |           \
+     (1ULL << TEMPO_EV_INPUT_BATCH) | (1ULL << TEMPO_EV_BATCH_MEMBER) |        \
+     (1ULL << TEMPO_EV_REACTION))
 
 static void diag_set(tempo_diagnostics_t *d, int status,
                      const char *location, const char *fmt, ...)
@@ -385,6 +387,13 @@ static int build_subscriptions(struct tempo_plan *plan,
             diag_set(diag, TEMPO_ERR_NOT_FOUND, loc, "no participant with id %u",
                      s->participant_id);
             return TEMPO_ERR_NOT_FOUND;
+        }
+        if ((s->type != TEMPO_ID_ANY && s->type > UINT16_MAX) ||
+            (s->arg_mask && (s->arg_value & ~s->arg_mask)) || s->_pad ||
+            (s->flags & ~(TEMPO_SUB_OBSERVE | TEMPO_SUB_BREAK))) {
+            diag_set(diag, TEMPO_ERR_INVALID_ARG, loc,
+                     "invalid event type, argument mask/value or subscription flags");
+            return TEMPO_ERR_INVALID_ARG;
         }
         if (s->flags & TEMPO_SUB_BREAK) {
             /* Declared in the API and not implemented. Stopping a participant

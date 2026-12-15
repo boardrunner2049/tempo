@@ -92,6 +92,9 @@ class EventType(IntEnum):
     WORLD_SET = 16
     RESET = 17
     USER_EVENT = 18
+    INPUT_BATCH = 19
+    BATCH_MEMBER = 20
+    REACTION = 21
 
     @classmethod
     def parse(cls, value: "EventType | str | int") -> int:

@@ -22,7 +22,9 @@ typedef struct {
     /* Inputs made visible at the current communication point. */
     uint32_t *changed_list;
     uint8_t  *changed_flag;
-    uint32_t  n_changed;
+    uint32_t  n_changed, n_delivered;
+    uint64_t batch_cause, delivery_cause, reaction_cause;
+    tempo_time_t granted;
 } sched_participant_t;
 
 struct tempo_scheduler {
@@ -286,7 +288,8 @@ int tempo_scheduler_set_trace(tempo_scheduler_t *s, tempo_trace_t *tr)
         tempo_trace_set_participant_filter(tr, s->plan->trace_participants,
                                            s->plan->n_parts);
         /* The masks are only a pre-filter; these carry the value matches. */
-        tempo_trace_set_subscriptions(tr, s->plan->subs, s->plan->n_subs);
+        int rc=tempo_trace_configure_subscriptions(tr, s->plan->subs, s->plan->n_subs);
+        if(rc<0)return sched_fail(s,rc,"cannot compile trace subscription index");
     }
     return TEMPO_OK;
 }
@@ -372,9 +375,9 @@ static int harvest(tempo_scheduler_t *s, uint32_t id, tempo_time_t at)
         }
 
         cause = emit_at(s, at, s->now.microstep, id, TEMPO_EV_PORT_WRITE,
-                        TEMPO_EVF_OBSERVE, g,
-                        d->type == TEMPO_TYPE_BYTES ? cur->len
-                                                    : scalar_bits(d->type, cur), 0);
+                        TEMPO_EVF_OBSERVE | (s->parts[id].reaction_cause!=TEMPO_SEQUENCE_NONE?TEMPO_EVF_HAS_CAUSE:0), g,
+                        d->type == TEMPO_TYPE_BYTES ? cur->len : scalar_bits(d->type, cur),
+                        s->parts[id].reaction_cause!=TEMPO_SEQUENCE_NONE?s->parts[id].reaction_cause:0);
 
         for (k = plan->out_route_off[g]; k < plan->out_route_off[g + 1]; k++) {
             int rc = enqueue_route(s, plan->out_route_idx[k], at, cur, cause);
@@ -406,7 +409,8 @@ static void clear_changed(tempo_scheduler_t *s)
         sched_participant_t *p = &s->parts[i];
         for (j = 0; j < p->n_changed; j++)
             p->changed_flag[p->changed_list[j]] = 0;
-        p->n_changed = 0;
+        p->n_changed = 0; p->n_delivered=0;
+        p->batch_cause=p->delivery_cause=p->reaction_cause=TEMPO_SEQUENCE_NONE;
     }
 }
 
@@ -434,12 +438,21 @@ static void apply_delivery(tempo_scheduler_t *s, const tempo_delivery_t *d)
 
     /* HAS_CAUSE distinguishes "the parent is record 0" from "no parent
      * known", which a bare zero cannot. */
-    emit_at(s, s->now.time, s->now.microstep, r->dst_participant,
+    uint64_t delivery=emit_at(s, s->now.time, s->now.microstep, r->dst_participant,
             TEMPO_EV_ROUTE_DELIVER,
             (uint16_t)(TEMPO_EVF_OBSERVE |
                        (d->cause != TEMPO_SEQUENCE_NONE ? TEMPO_EVF_HAS_CAUSE : 0)),
             r->connection_id, bits,
             d->cause != TEMPO_SEQUENCE_NONE ? d->cause : 0);
+    sched_participant_t *p=&s->parts[r->dst_participant];
+    if(!p->n_delivered++) p->batch_cause=emit_at(s,s->now.time,s->now.microstep,r->dst_participant,
+        TEMPO_EV_INPUT_BATCH,TEMPO_EVF_OBSERVE,0,0,0);
+    p->delivery_cause=delivery;
+    /* Membership is explicit: cause=delivery, arg1=batch identity. If either
+     * record is missing, omit the link rather than inventing a parent. */
+    if(p->batch_cause!=TEMPO_SEQUENCE_NONE && delivery!=TEMPO_SEQUENCE_NONE)
+        emit_at(s,s->now.time,s->now.microstep,r->dst_participant,TEMPO_EV_BATCH_MEMBER,
+                TEMPO_EVF_OBSERVE|TEMPO_EVF_HAS_CAUSE,local,p->batch_cause,delivery);
 }
 
 static int notify_changed(tempo_scheduler_t *s)
@@ -449,12 +462,17 @@ static int notify_changed(tempo_scheduler_t *s)
     for (i = 0; i < s->plan->n_parts; i++) {
         uint32_t id = s->plan->order[i];
         sched_participant_t *p = &s->parts[id];
-        if (!p->n_changed || !p->vt->inputs_changed)
-            continue;
-        if (p->vt->inputs_changed(p->self, p->changed_list, p->n_changed) < 0)
+        if (!p->n_changed) continue;
+        uint64_t parent=p->n_delivered==1?p->delivery_cause:p->batch_cause;
+        p->reaction_cause=emit_at(s,s->now.time,s->now.microstep,id,TEMPO_EV_REACTION,
+            TEMPO_EVF_OBSERVE|(parent!=TEMPO_SEQUENCE_NONE?TEMPO_EVF_HAS_CAUSE:0),p->n_delivered,0,
+            parent!=TEMPO_SEQUENCE_NONE?parent:0);
+        if (p->vt->inputs_changed && p->vt->inputs_changed(p->self, p->changed_list, p->n_changed) < 0)
             return sched_fail(s, TEMPO_ERR_PARTICIPANT,
                               "'%s' failed handling new inputs",
                               s->plan->parts[id].name);
+        int rc=harvest(s,id,p->time); if(rc<0)return rc;
+        if(p->caps.flags&(TEMPO_CAP_PREDICT_NEXT|TEMPO_CAP_AUTONOMOUS_BOUND))p->next_event=p->vt->next_event_time(p->self);
     }
     return TEMPO_OK;
 }
@@ -507,7 +525,7 @@ static int react_same_time(tempo_scheduler_t *s)
  * same-time propagation is quiescent. */
 static int sync_point(tempo_scheduler_t *s)
 {
-    uint32_t round = 0;
+    uint32_t round = s->now.microstep;
     int rc;
 
     for (;;) {
@@ -517,12 +535,15 @@ static int sync_point(tempo_scheduler_t *s)
 
         while ((top = tempo__dq_peek(&s->dq)) != NULL && top->time <= s->now.time) {
             uint32_t dst = s->plan->routes[top->route].dst_participant;
-            if (s->parts[dst].time > top->time)
-                return sched_fail(s, TEMPO_ERR_STATE,
-                                  "late input for '%s': delivery %llu ns, reached %llu ns",
-                                  s->plan->parts[dst].name,
-                                  (unsigned long long)top->time,
-                                  (unsigned long long)s->parts[dst].time);
+            if (s->parts[dst].time != top->time || s->parts[dst].finished) {
+                const tempo_route_t *route=&s->plan->routes[top->route];
+                return sched_fail(s,TEMPO_ERR_STATE,
+                    "input boundary violation: connection %u '%s' -> '%s', produced %llu, delivery %llu, receiver %llu, grant %llu ns%s",
+                    route->connection_id,s->plan->parts[route->src_participant].name,s->plan->parts[dst].name,
+                    (unsigned long long)(top->time-route->delay),(unsigned long long)top->time,
+                    (unsigned long long)s->parts[dst].time,(unsigned long long)s->parts[dst].granted,
+                    s->parts[dst].finished?" (receiver finished)":"");
+            }
             tempo__dq_pop(&s->dq, &d);
             apply_delivery(s, &d);
             n++;
@@ -545,14 +566,13 @@ static int sync_point(tempo_scheduler_t *s)
             break;
         }
 
-        round++;
-        if (round > s->plan->max_microsteps) {
+        if (round >= s->plan->max_microsteps) {
             clear_changed(s);
             return sched_fail(s, TEMPO_ERR_NON_CONVERGENT,
                               "zero-delay cycle did not converge within %u microsteps at %llu ns",
                               s->plan->max_microsteps, (unsigned long long)s->now.time);
         }
-        s->now.microstep = round;
+        s->now.microstep = ++round;
         s->stats.microsteps++;
         if (round > s->stats.max_microstep)
             s->stats.max_microstep = round;
@@ -686,6 +706,8 @@ static int advance_frontier(tempo_scheduler_t *s, tempo_time_t bound)
         res.reached_time = p->time;
         res.reason = TEMPO_TARGET_REACHED;
         res._pad = 0;
+        p->granted=horizon;
+        p->reaction_cause=TEMPO_SEQUENCE_NONE;
         rc = p->vt->advance_to(p->self, horizon, &res);
         s->stats.advance_calls++;
 
@@ -861,7 +883,6 @@ int tempo_scheduler_step(tempo_scheduler_t *s)
          * federation that never progresses must be reported rather than spun
          * on forever, so allow at most max_microsteps such windows. */
         const tempo_delivery_t *top = tempo__dq_peek(&s->dq);
-        bool due = top && top->time <= s->now.time;
         bool queued = s->enqueue_seq != seq_before;
         bool pending = top != NULL;
         bool all_blocked = true;
@@ -893,9 +914,9 @@ int tempo_scheduler_step(tempo_scheduler_t *s)
             return 1;
         }
 
-        if (due || queued)
-            s->stall = 0;
-        else if (++s->stall > s->plan->max_microsteps) {
+        /* Queuing another effect at this instant is not physical progress.
+         * Reset this budget only when simulated physical time advances. */
+        if (++s->stall > s->plan->max_microsteps) {
             for (i = 0; i < s->plan->n_routes; i++) {
                 const tempo_route_t *r = &s->plan->routes[i];
                 if (!s->parts[r->dst_participant].finished)
@@ -1038,6 +1059,8 @@ int tempo_scheduler_init(tempo_scheduler_t *s)
 
         p->time = 0;
         p->production_bound = 0;
+        p->batch_cause=p->delivery_cause=p->reaction_cause=TEMPO_SEQUENCE_NONE;
+        p->n_delivered=0;p->granted=0;
         p->finished = false;
         p->blocked = false;
         if (p->vt->initialize && p->vt->initialize(p->self, ctx) < 0)
@@ -1087,6 +1110,8 @@ int tempo_scheduler_reset(tempo_scheduler_t *s)
                               plan->parts[i].name);
         p->time = 0;
         p->production_bound = 0;
+        p->batch_cause=p->delivery_cause=p->reaction_cause=TEMPO_SEQUENCE_NONE;
+        p->n_delivered=0;p->granted=0;
         p->finished = false;
         p->blocked = false;
         p->next_event = (p->caps.flags & (TEMPO_CAP_PREDICT_NEXT | TEMPO_CAP_AUTONOMOUS_BOUND))

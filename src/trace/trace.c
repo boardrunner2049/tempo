@@ -28,6 +28,7 @@ struct tempo_trace {
     uint32_t       n_subs;
     bool           enabled;
     bool           overwrite;
+    bool           invalid_subs;
 };
 
 static size_t round_pow2(size_t n)
@@ -101,32 +102,43 @@ void tempo_trace_set_participant_filter(tempo_trace_t *tr, const uint8_t *enable
     tr->n_participants = n;
 }
 
-void tempo_trace_set_subscriptions(tempo_trace_t *tr,
-                                   const tempo_subscription_t *subs,
-                                   uint32_t n)
+static int subscription_order(const void *left,const void *right)
 {
-    if (!tr)
-        return;
-    free(tr->subs);
-    tr->subs = NULL;
-    tr->n_subs = 0;
-    if (!subs || n == 0)
-        return;
-    tr->subs = (tempo_subscription_t *)malloc((size_t)n * sizeof(*subs));
-    if (!tr->subs)
-        return;
-    memcpy(tr->subs, subs, (size_t)n * sizeof(*subs));
-    tr->n_subs = n;
+    const tempo_subscription_t *a=left,*b=right;
+    if(a->participant_id!=b->participant_id) return a->participant_id<b->participant_id?-1:1;
+    return (a->type>b->type)-(a->type<b->type);
 }
+int tempo_trace_configure_subscriptions(tempo_trace_t *tr,const tempo_subscription_t *subs,uint32_t n)
+{
+    if(!tr) return TEMPO_ERR_INVALID_ARG;
+    free(tr->subs); tr->subs=NULL;tr->n_subs=0;tr->invalid_subs=true;
+    if(n && !subs)return TEMPO_ERR_INVALID_ARG;
+    for(uint32_t i=0;i<n;i++) {
+        const tempo_subscription_t *s=&subs[i];
+        if((s->type!=TEMPO_ID_ANY && s->type>UINT16_MAX) ||
+           (s->arg_mask && (s->arg_value&~s->arg_mask)) || s->_pad ||
+           (s->flags&~(TEMPO_SUB_OBSERVE|TEMPO_SUB_BREAK))) return TEMPO_ERR_INVALID_ARG;
+        if(s->flags&TEMPO_SUB_BREAK) return TEMPO_ERR_UNSUPPORTED;
+    }
+    if(n) {
+        if((uint64_t)n*sizeof(*subs)>SIZE_MAX) return TEMPO_ERR_OVERFLOW;
+        tr->subs=malloc((size_t)n*sizeof(*subs));if(!tr->subs)return TEMPO_ERR_NO_MEMORY;
+        memcpy(tr->subs,subs,(size_t)n*sizeof(*subs));
+        qsort(tr->subs,n,sizeof(*subs),subscription_order);
+    }
+    tr->n_subs=n;tr->invalid_subs=false;return TEMPO_OK;
+}
+void tempo_trace_set_subscriptions(tempo_trace_t *tr,const tempo_subscription_t *subs,uint32_t n)
+{ (void)tempo_trace_configure_subscriptions(tr,subs,subs?n:0); }
 
 bool tempo_trace_wants(const tempo_trace_t *tr, uint16_t type, uint32_t participant_id)
 {
     uint16_t ns;
 
-    if (!tr || !tr->enabled)
+    if (!tr || !tr->enabled || tr->invalid_subs)
         return false;
-    if (tr->participants && participant_id < tr->n_participants &&
-        !tr->participants[participant_id])
+    if (tr->participants && participant_id!=TEMPO_ID_ANY &&
+        (participant_id>=tr->n_participants || !tr->participants[participant_id]))
         return false;
 
     if (type < 64)
@@ -147,23 +159,20 @@ bool tempo_trace_accepts(const tempo_trace_t *tr, uint16_t type,
     if (!tr->subs)
         return true;
 
-    for (i = 0; i < tr->n_subs; i++) {
-        const tempo_subscription_t *sub = &tr->subs[i];
-
-        /* Only an observing subscription causes a record. One that merely
-         * intervenes is not a request to write anything down. */
-        if (!(sub->flags & TEMPO_SUB_OBSERVE))
-            continue;
-        if (sub->participant_id != TEMPO_ID_ANY &&
-            sub->participant_id != participant_id)
-            continue;
-        if (sub->type != TEMPO_ID_ANY && (uint16_t)sub->type != type)
-            continue;
-        /* An arg_mask of zero matches any value, so a subscription that does
-         * not care about the payload behaves exactly as before. */
-        if (sub->arg_mask && (arg1 & sub->arg_mask) != sub->arg_value)
-            continue;
-        return true;
+    /* At most four exact (participant,type) buckets, including wildcards.
+     * Binary lookup avoids scanning unrelated clauses; masks are only prefilters. */
+    for(i=0;i<4;i++) {
+        uint32_t pid=(i&1)?TEMPO_ID_ANY:participant_id;
+        uint32_t event_type=(i&2)?TEMPO_ID_ANY:type;
+        tempo_subscription_t key={.participant_id=pid,.type=event_type};
+        uint32_t lo=0,hi=tr->n_subs;
+        while(lo<hi) { uint32_t mid=lo+(hi-lo)/2;
+            if(subscription_order(&tr->subs[mid],&key)<0)lo=mid+1;else hi=mid; }
+        while(lo<tr->n_subs && subscription_order(&tr->subs[lo],&key)==0) {
+            const tempo_subscription_t *sub=&tr->subs[lo++];
+            if((sub->flags&TEMPO_SUB_OBSERVE) &&
+               (!sub->arg_mask || (arg1&sub->arg_mask)==sub->arg_value)) return true;
+        }
     }
     return false;
 }

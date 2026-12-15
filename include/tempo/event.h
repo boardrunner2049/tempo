@@ -50,7 +50,10 @@ typedef enum tempo_event_type {
     TEMPO_EV_WORLD_SET        = 16,
     TEMPO_EV_RESET            = 17,
     TEMPO_EV_USER_EVENT       = 18,
-    TEMPO_EV__CORE_COUNT      = 19
+    TEMPO_EV_INPUT_BATCH      = 19,
+    TEMPO_EV_BATCH_MEMBER     = 20,
+    TEMPO_EV_REACTION         = 21,
+    TEMPO_EV__CORE_COUNT      = 22
 } tempo_event_type_t;
 
 /* Flags. */

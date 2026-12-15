@@ -279,3 +279,38 @@ runtime exists still produce the configuration diagnostic rather than a fake
 execution trace. The native numerical nonconvergence CLI regression checks
 that the failed trial has no committed effects and its reject/failure records
 survive export.
+
+## Indexed clauses and receiving-reaction provenance
+
+Subscription setup sorts complete clauses into `(participant,type)` buckets.
+An event searches at most four relevant keys: exact/exact, wildcard/exact,
+exact/wildcard and wildcard/wildcard. Only those clauses' argument predicates
+are evaluated. Namespace masks remain coarse prefilters and cannot authorize a
+cross-clause or namespace-alias match. The compiler rejects out-of-range event
+types, impossible nonzero mask/value pairs, reserved fields and unknown flags.
+Scheduler-generated `TEMPO_ID_ANY` records require a participant wildcard.
+
+`tempo_trace_configure_subscriptions` is the checked setup entry point. It
+copies/indexes the list and returns allocation/configuration errors. Failed
+setup disables acceptance rather than silently widening the trace. The old
+void setter remains as a compatibility wrapper with fail-closed behavior.
+BREAK remains rejected, including by this checked setup API.
+
+Three append-only core event codes extend the existing 48-byte v1 record:
+`input_batch` (19), `batch_member` (20), and `reaction` (21). No layout or file
+header changes are made. A single-input reaction names its delivery as parent.
+A multi-input reaction names an input-batch record; each membership record names
+its delivery in `cause` and that batch's sequence in `arg1`. A write produced by
+input notification or the corresponding same-time evaluation names the reaction.
+This records a reaction's input context, not dynamic taint or a claim that only
+the last input mattered. Ordinary future advancement does not inherit that
+single reaction as a falsely precise cause.
+
+All parent fields require `HAS_CAUSE`. Filtered/dropped parents are represented
+as unknown, never inferred from record counts. Membership is omitted when its
+batch or delivery was not stored. Overwritten parents retain unique old IDs,
+so a lookup finds absence rather than an unrelated replacement. Clearing a trace
+preserves the sequence allocator; a fresh trace starts a fresh identity domain.
+Reset comparisons normalize both parent and batch-membership IDs when retaining
+a trace across reset. Trace insertion order remains execution order and is not
+promised to be globally sorted by logical time.

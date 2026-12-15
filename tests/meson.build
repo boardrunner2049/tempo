@@ -5,6 +5,7 @@ tempo_tests = [
   ['graph',      'test_graph.c'],
   ['scheduler',  'test_scheduler.c'],
   ['causality',  'test_causality.c'],
+  ['repair',     'test_repair.c'],
 ]
 
 foreach t : tempo_tests

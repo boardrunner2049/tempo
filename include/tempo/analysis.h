@@ -33,7 +33,7 @@ extern "C" {
 typedef struct tempo_subscription {
     /* Participant to match, or TEMPO_ID_ANY. */
     uint32_t participant_id;
-    /* Event type to match, or TEMPO_ID_ANY (low 16 bits used). */
+    /* Event type to match, or TEMPO_ID_ANY (otherwise must fit in 16 bits). */
     uint32_t type;
     /* Optional match on the event's arg1, used for things like an MMIO
      * address: the event matches when (arg1 & arg_mask) == arg_value.

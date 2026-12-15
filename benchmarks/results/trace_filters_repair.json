@@ -1,0 +1,226 @@
+{
+  "baseline_revision": "46919db03bd2360e1e9881a82ba0af21e9bb6f4f",
+  "cases": {
+    "after": {
+      "rows": [
+        {
+          "clauses": 1,
+          "median_seconds": 0.00042983,
+          "range_seconds": [
+            0.000418173,
+            0.000479741
+          ],
+          "runs": [
+            {
+              "clauses": 1,
+              "dropped": 49984,
+              "events": 50000,
+              "retained": 16,
+              "run_seconds": 0.000418173,
+              "setup_seconds": 6.27e-07
+            },
+            {
+              "clauses": 1,
+              "dropped": 49984,
+              "events": 50000,
+              "retained": 16,
+              "run_seconds": 0.000479741,
+              "setup_seconds": 4.93e-07
+            },
+            {
+              "clauses": 1,
+              "dropped": 49984,
+              "events": 50000,
+              "retained": 16,
+              "run_seconds": 0.00042983,
+              "setup_seconds": 3.67e-07
+            }
+          ]
+        },
+        {
+          "clauses": 100,
+          "median_seconds": 0.000610344,
+          "range_seconds": [
+            0.000596124,
+            0.000902124
+          ],
+          "runs": [
+            {
+              "clauses": 100,
+              "dropped": 49984,
+              "events": 50000,
+              "retained": 16,
+              "run_seconds": 0.000610344,
+              "setup_seconds": 8.03e-06
+            },
+            {
+              "clauses": 100,
+              "dropped": 49984,
+              "events": 50000,
+              "retained": 16,
+              "run_seconds": 0.000902124,
+              "setup_seconds": 1.0192e-05
+            },
+            {
+              "clauses": 100,
+              "dropped": 49984,
+              "events": 50000,
+              "retained": 16,
+              "run_seconds": 0.000596124,
+              "setup_seconds": 7.887e-06
+            }
+          ]
+        },
+        {
+          "clauses": 10000,
+          "median_seconds": 0.001050787,
+          "range_seconds": [
+            0.000962458,
+            0.001124044
+          ],
+          "runs": [
+            {
+              "clauses": 10000,
+              "dropped": 49984,
+              "events": 50000,
+              "retained": 16,
+              "run_seconds": 0.001050787,
+              "setup_seconds": 0.000517712
+            },
+            {
+              "clauses": 10000,
+              "dropped": 49984,
+              "events": 50000,
+              "retained": 16,
+              "run_seconds": 0.001124044,
+              "setup_seconds": 0.000741058
+            },
+            {
+              "clauses": 10000,
+              "dropped": 49984,
+              "events": 50000,
+              "retained": 16,
+              "run_seconds": 0.000962458,
+              "setup_seconds": 0.000707644
+            }
+          ]
+        }
+      ],
+      "trace_source_sha256": "960a0719de4494abb907702d18d79d9a79e45911ffd789d417a550f493f8a17a"
+    },
+    "before": {
+      "rows": [
+        {
+          "clauses": 1,
+          "median_seconds": 0.000359306,
+          "range_seconds": [
+            0.000312591,
+            0.000801773
+          ],
+          "runs": [
+            {
+              "clauses": 1,
+              "dropped": 49984,
+              "events": 50000,
+              "retained": 16,
+              "run_seconds": 0.000359306,
+              "setup_seconds": 4.92e-07
+            },
+            {
+              "clauses": 1,
+              "dropped": 49984,
+              "events": 50000,
+              "retained": 16,
+              "run_seconds": 0.000801773,
+              "setup_seconds": 3.86e-07
+            },
+            {
+              "clauses": 1,
+              "dropped": 49984,
+              "events": 50000,
+              "retained": 16,
+              "run_seconds": 0.000312591,
+              "setup_seconds": 2.36e-07
+            }
+          ]
+        },
+        {
+          "clauses": 100,
+          "median_seconds": 0.004251201,
+          "range_seconds": [
+            0.003952979,
+            0.004310307
+          ],
+          "runs": [
+            {
+              "clauses": 100,
+              "dropped": 49984,
+              "events": 50000,
+              "retained": 16,
+              "run_seconds": 0.004310307,
+              "setup_seconds": 4.63e-07
+            },
+            {
+              "clauses": 100,
+              "dropped": 49984,
+              "events": 50000,
+              "retained": 16,
+              "run_seconds": 0.004251201,
+              "setup_seconds": 7.33e-07
+            },
+            {
+              "clauses": 100,
+              "dropped": 49984,
+              "events": 50000,
+              "retained": 16,
+              "run_seconds": 0.003952979,
+              "setup_seconds": 4.55e-07
+            }
+          ]
+        },
+        {
+          "clauses": 10000,
+          "median_seconds": 0.251747654,
+          "range_seconds": [
+            0.249014381,
+            0.254577796
+          ],
+          "runs": [
+            {
+              "clauses": 10000,
+              "dropped": 49984,
+              "events": 50000,
+              "retained": 16,
+              "run_seconds": 0.254577796,
+              "setup_seconds": 0.000107993
+            },
+            {
+              "clauses": 10000,
+              "dropped": 49984,
+              "events": 50000,
+              "retained": 16,
+              "run_seconds": 0.249014381,
+              "setup_seconds": 0.000101753
+            },
+            {
+              "clauses": 10000,
+              "dropped": 49984,
+              "events": 50000,
+              "retained": 16,
+              "run_seconds": 0.251747654,
+              "setup_seconds": 0.000166431
+            }
+          ]
+        }
+      ],
+      "trace_source_sha256": "dc5535832e2be464cab19b58e4706ea62d81877ff277ba5b0431a503f2300d3b"
+    }
+  },
+  "compiler": "cc (Ubuntu 9.5.0-6ubuntu2.1) 9.5.0",
+  "flags": [
+    "-std=c11",
+    "-O2"
+  ],
+  "machine": "Linux-6.17.0-1033-oem-x86_64-with-glibc2.39",
+  "repetitions": 3
+}

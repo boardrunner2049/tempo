@@ -191,6 +191,8 @@ ffi.cdef(
         uint32_t flags;
         uint32_t _pad;
     } tempo_subscription_t;
+    int tempo_trace_configure_subscriptions(tempo_trace_t *, const tempo_subscription_t *, uint32_t);
+
 
     /* --- federation ------------------------------------------------------ */
     typedef struct tempo_federation_spec tempo_federation_spec_t;

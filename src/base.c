@@ -88,7 +88,7 @@ static const char *const core_event_names[TEMPO_EV__CORE_COUNT] = {
     "time_grant", "sync_point", "microstep", "port_write", "port_read",
     "route_deliver", "message_send", "message_receive", "mmio_read",
     "mmio_write", "interrupt", "world_get", "world_set", "reset",
-    "user_event"
+    "user_event", "input_batch", "batch_member", "reaction"
 };
 
 const char *tempo_event_type_str(uint16_t type)

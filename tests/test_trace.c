@@ -242,8 +242,33 @@ static void test_record_layout(void)
     CHECK_STR(tempo_event_type_str(TEMPO_EV_NS_USER + 1), "user");
 }
 
+static void test_correlated_buckets(void)
+{
+    tempo_trace_t *tr=make(32,false);
+    tempo_subscription_t subs[]={
+        {.participant_id=0,.type=0x101,.flags=TEMPO_SUB_OBSERVE},
+        {.participant_id=1,.type=0x102,.flags=TEMPO_SUB_OBSERVE},
+        {.participant_id=TEMPO_ID_ANY,.type=0x8101,.arg_mask=0xf0,.arg_value=0xa0,.flags=TEMPO_SUB_OBSERVE}};
+    CHECK_I(tempo_trace_configure_subscriptions(tr,subs,3),TEMPO_OK);
+    CHECK(tempo_trace_accepts(tr,0x101,0,0));CHECK(tempo_trace_accepts(tr,0x102,1,0));
+    CHECK(!tempo_trace_accepts(tr,0x101,1,0));CHECK(!tempo_trace_accepts(tr,0x102,0,0));
+    CHECK(!tempo_trace_accepts(tr,0x2101,0,0)); /* namespace mask alias */
+    CHECK(!tempo_trace_accepts(tr,0x101,TEMPO_ID_ANY,0));
+    CHECK(tempo_trace_accepts(tr,0x8101,TEMPO_ID_ANY,0xa3));CHECK(!tempo_trace_accepts(tr,0x8101,0,0xb3));
+    tempo_trace_set_enabled(tr,false);
+    CHECK_U64(tempo_trace_emit(tr,0,0,0,0x101,TEMPO_EVF_OBSERVE,0,0,0),TEMPO_SEQUENCE_NONE);
+    tempo_trace_set_enabled(tr,true);subs[0].type=65536;
+    CHECK_I(tempo_trace_configure_subscriptions(tr,subs,1),TEMPO_ERR_INVALID_ARG);
+    CHECK(!tempo_trace_accepts(tr,0,0,0)); /* invalid setup fails closed */
+    subs[0].type=1;subs[0].arg_mask=1;subs[0].arg_value=2;
+    CHECK_I(tempo_trace_configure_subscriptions(tr,subs,1),TEMPO_ERR_INVALID_ARG);
+    subs[0].arg_mask=0;subs[0].flags=TEMPO_SUB_BREAK;
+    CHECK_I(tempo_trace_configure_subscriptions(tr,subs,1),TEMPO_ERR_UNSUPPORTED);
+    tempo_trace_free(tr);
+}
 int main(void)
 {
+    RUN(test_correlated_buckets);
     RUN(test_sequence_and_order);
     RUN(test_drop_when_full);
     RUN(test_overwrite_keeps_newest);

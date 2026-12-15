@@ -90,9 +90,17 @@ def test_run_until_then_continue():
 
 
 def test_reset_reproduces_the_run():
+    def normalized(trace):
+        records = list(trace)
+        base = records[0].sequence
+        return [(e.sequence-base, e.time, e.microstep, e.participant, e.type, e.flags,
+                 e.arg0, e.arg1-base if e.type == tempo.EventType.BATCH_MEMBER else e.arg1,
+                 e.cause-base if e.flags & int(tempo.EventFlag.HAS_CAUSE) else None)
+                for e in records]
+
     with basic(trace=True) as sim:
         sim.run()
-        first = [str(e) for e in sim.trace]
+        first = normalized(sim.trace)
         assert first
 
         sim.reset()
@@ -103,10 +111,9 @@ def test_reset_reproduces_the_run():
 
         sim.trace.clear()
         sim.run()
-        # Sequence numbers keep counting across a clear, so compare the parts
-        # that describe behaviour rather than the record index.
-        second = [str(e).split(maxsplit=1)[1] for e in sim.trace]
-        assert second == [line.split(maxsplit=1)[1] for line in first]
+        # Clear never reuses identities. Normalize both sequence and parent/
+        # membership references, retaining every semantic field and graph edge.
+        assert normalized(sim.trace) == first
 
 
 def test_early_return_is_visible_in_the_stats():

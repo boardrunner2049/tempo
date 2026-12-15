@@ -91,6 +91,7 @@ static void run_case(tempo_time_t delay, unsigned reverse, unsigned cycle, unsig
         } else if (cycle) {
             CHECK(rc < 0);
             CHECK(strstr(tempo_scheduler_error(s), "progress") != NULL);
+            CHECK_U64(source.time,0);CHECK_U64(destination.time,0);
         } else {
             CHECK_I(rc, TEMPO_OK);
             CHECK_U64(destination.deliveries, 1);
