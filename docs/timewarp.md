@@ -1,4 +1,4 @@
-# Local Time Warp policy
+# Time Warp policy
 
 Tempo now has a native optimistic event policy selected explicitly by the
 compiled name `time_warp` and `tempo_timewarp_policy()`. It uses installed public
@@ -6,13 +6,14 @@ runtime/history interfaces only. Every participant is one logical process (LP).
 The same registered native event adapter can run under the event reference,
 conservative policy, or Time Warp when its capabilities satisfy that policy.
 
-The first profile runs within one operating-system process. Participants must
+The local profile runs within one operating-system process. Participants must
 register all autonomous work, support complete local restoration and replay, and
 stage irreversible effects. All connections are exact events. External inputs
-must be injected before start. Continuous/numerical participants, remote workers,
-composite LPs, and optimistic/conservative mixed boundaries are not supported.
-The native worker profile withholds restoration and cannot pass Time Warp's
-requirements; no distributed GVT protocol is claimed.
+must be injected before start. Continuous/numerical participants, composite LPs,
+and optimistic/conservative mixed boundaries are not supported.
+The [distributed event profile](distributed_timewarp.md) runs model callbacks and
+restoration in native workers under one authority and acknowledges global
+commitment across all workers before publishing results.
 
 ## Native setup and example
 
@@ -144,4 +145,4 @@ Provisional assertions and FINISHED reports now use the explicit
 includes generated-timer cancellation/replay evidence and fatal positive/
 negative frontier violations at equal physical time with an earlier microstep.
 The public history service checks these violations independently of the built-in
-policy. See the [acceptance map](acceptance.md), [support matrix](support_matrix.md) and [measurements](benchmarks.md) for final evidence. Distributed optimism remains explicitly unsupported.
+policy. See the [acceptance map](acceptance.md), [support matrix](support_matrix.md) and [measurements](benchmarks.md) for final evidence. Distributed support is limited to the coordinator-driven event profile documented above.

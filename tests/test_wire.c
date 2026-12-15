@@ -22,7 +22,7 @@ static void golden_and_fragmentation(void)
     uint8_t payload[]={0,255,127}; tempo_wire_message_t m=message(payload,3);
     tempo_wire_frame_t *f=NULL; OK(tempo_wire_encode(&m,3,&f)); if (!f) return;
     const uint8_t expected[]={
-        'T','M','P','1',0,1,0,64,0,0,0,3,0,10,0,0,
+        'T','M','P','1',0,2,0,64,0,0,0,3,0,10,0,0,
         0x11,0x12,0x13,0x14,0x15,0x16,0x17,0x18,
         1,2,3,4,5,6,7,8,9,10,11,12,0,0,0,0,
         0x21,0x22,0x23,0x24,0x25,0x26,0x27,0x28,
@@ -71,7 +71,7 @@ static void validation_and_eof(void)
     uint8_t payload[]={1,2,3}; tempo_wire_message_t m=message(payload,3); tempo_wire_frame_t *f=NULL;
     CHECK_I(tempo_wire_encode(&m,2,&f),TEMPO_ERR_OVERFLOW); CHECK(!f);
     m.payload=NULL; CHECK_I(tempo_wire_encode(&m,3,&f),TEMPO_ERR_INVALID_ARG); m.payload=payload;
-    m.type=(tempo_wire_type_t)256; CHECK_I(tempo_wire_encode(&m,3,&f),TEMPO_ERR_UNSUPPORTED); m.type=TEMPO_WIRE_EVENT;
+    m.type=(tempo_wire_type_t)264; CHECK_I(tempo_wire_encode(&m,3,&f),TEMPO_ERR_UNSUPPORTED); m.type=TEMPO_WIRE_EVENT;
     m.sequence=0; CHECK_I(tempo_wire_encode(&m,3,&f),TEMPO_ERR_INVALID_ARG); m.sequence=1;
     OK(tempo_wire_encode(&m,3,&f)); if (!f) return;
     size_t size; const uint8_t *bytes=tempo_wire_bytes(f,&size);

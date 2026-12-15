@@ -218,6 +218,14 @@ class WireMessageType(IntEnum):
     FAILURE = 12
     FINISHED = 13
     SHUTDOWN = 14
+    TW_SAVE = 256
+    TW_RESTORE = 257
+    TW_RELEASE = 258
+    TW_PREPARE = 259
+    TW_COMMIT = 260
+    TW_STATE = 261
+    TW_ACK = 262
+    TW_EVENT = 263
 
 
 class BrokerPeerRole(IntEnum):

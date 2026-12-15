@@ -12,7 +12,7 @@ STRUCTS = [
     "tempo_fmi_config_t",
     "tempo_model_result_t",
     "tempo_timewarp_config_t", "tempo_timewarp_delay_t", "tempo_timewarp_stats_t",
-    "tempo_speculation_config_t",
+    "tempo_speculation_config_t", "tempo_commit_protocol_t",
     "tempo_process_config_t", "tempo_process_observation_t",
     "tempo_worker_session_config_t",
     "tempo_worker_config_t", "tempo_worker_effect_t",
@@ -88,7 +88,7 @@ def test_wire_public_binding():
     try:
         size = ffi.new("size_t *")
         data = lib.tempo_wire_bytes(frame[0], size)
-        assert bytes(ffi.buffer(data, size[0]))[:8] == b"TMP1\x00\x01\x00\x40"
+        assert bytes(ffi.buffer(data, size[0]))[:8] == b"TMP1\x00\x02\x00\x40"
         assert size[0] == 73
         assert bytes(ffi.buffer(lib.tempo_wire_message(frame[0]).payload, 9)) == b"\x00\xffpayload"
     finally:

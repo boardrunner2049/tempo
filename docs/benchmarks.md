@@ -232,3 +232,49 @@ cover all five measured repetitions. The fragmented native protocol tests indepe
 count peer traffic and verify that seven-byte reads do not inflate message counts.
 The rejected external-FMU exploratory configuration is retained in
 [`results/rejected-fmi`](../benchmarks/results/rejected-fmi/).
+
+## Distributed event Time Warp follow-up
+
+Run `TEMPO_LIB=$PWD/build/libtempo.so .venv/bin/python benchmarks/run_distributed_timewarp.py`
+with the debugoptimized build. Raw metadata, input hash, three repetitions,
+statistics and committed-trace hashes are in
+[`results/distributed_timewarp.json`](../benchmarks/results/distributed_timewarp.json).
+This tiny fixture measures **configuration, process launch, execution and cleanup**
+for the same 20 ms workload, trace enabled, duplicate messages and held early input.
+TCP uses the example's deliberately fragmented 7-byte IO budget and three brokers.
+
+| Execution | Median wall seconds | Min–max seconds |
+|---|---:|---:|
+| In process | 0.000432 | 0.000349–0.057456 |
+| TCP worker processes | 0.850150 | 0.849462–0.862329 |
+
+Both produced identical committed records and counter outputs `(11,21,31)`,
+eight provisional events/checkpoints, two rollbacks/cancellations and six
+committed events. TCP forwarded 360 broker frames, reclaimed all eight model
+checkpoints and shut down all three brokers. This additive-counter fixture is
+separate from the native set/store cascade asserting `(11,11,22)`.
+The first local repetition includes library-loading overhead; all raw timings
+are retained. No parallel speedup or large-federation scaling claim follows
+from this process-isolation fixture. Peak tracked history was 3007 local versus
+3695 remote bytes; transport receipt storage has its own limits.
+
+## Legacy trace predicate repair
+
+`benchmarks/run_trace_filters.py` builds the trace implementation from commit
+`46919db` and the working-tree repair with identical `cc -std=c11 -O2` options.
+It emits 50,000 selected records against 1, 100 and 10,000 correlated clauses,
+retaining 16 and explicitly counting 49,984 overwritten records in each case.
+Three repetitions include setup and execution separately in
+[`trace_filters_repair.json`](../benchmarks/results/trace_filters_repair.json).
+
+| Clauses | Prior median seconds (range) | Indexed median seconds (range) |
+|---:|---:|---:|
+| 1 | 0.000359 (0.000313–0.000802) | 0.000430 (0.000418–0.000480) |
+| 100 | 0.004251 (0.003953–0.004310) | 0.000610 (0.000596–0.000902) |
+| 10,000 | 0.251748 (0.249014–0.254578) | 0.001051 (0.000962–0.001124) |
+
+The single-clause median is slower. The large-clause improvement measures avoiding
+unrelated predicate scans, not end-to-end simulation speed or the real firmware
+5% target. The workload's selected-record count and retained payloads are checked
+by the benchmark executable; setup allocation/sorting costs remain in the raw
+results. Compiler/OS metadata and both source hashes are recorded.

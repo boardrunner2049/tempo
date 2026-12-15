@@ -4,11 +4,11 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-#define TEMPO_WIRE_VERSION 1u
+#define TEMPO_WIRE_VERSION 2u
 #define TEMPO_WIRE_HEADER_SIZE 64u
 #define TEMPO_WIRE_MAX_PAYLOAD 16777216u
-/* 0x100..0x1ff are reserved for future state/cancellation/commit extensions.
- * Version 1 rejects those codes; their reservation does not enable Time Warp. */
+/* Wire v2 adds coordinator-driven event Time Warp messages 0x100..0x107.
+ * Other extension codes and older wire versions are rejected explicitly. */
 typedef enum tempo_wire_type {
     TEMPO_WIRE_REGISTER=1, TEMPO_WIRE_CAPABILITIES=2,
     TEMPO_WIRE_INITIALIZE=3, TEMPO_WIRE_READY=4,
@@ -16,7 +16,11 @@ typedef enum tempo_wire_type {
     TEMPO_WIRE_TIME_GRANT=7, TEMPO_WIRE_INPUT_BATCH=8,
     TEMPO_WIRE_OUTPUT_BATCH=9, TEMPO_WIRE_EVENT=10,
     TEMPO_WIRE_REACHED=11, TEMPO_WIRE_FAILURE=12,
-    TEMPO_WIRE_FINISHED=13, TEMPO_WIRE_SHUTDOWN=14
+    TEMPO_WIRE_FINISHED=13, TEMPO_WIRE_SHUTDOWN=14,
+    TEMPO_WIRE_TW_SAVE=256, TEMPO_WIRE_TW_RESTORE=257,
+    TEMPO_WIRE_TW_RELEASE=258, TEMPO_WIRE_TW_PREPARE=259,
+    TEMPO_WIRE_TW_COMMIT=260, TEMPO_WIRE_TW_STATE=261,
+    TEMPO_WIRE_TW_ACK=262, TEMPO_WIRE_TW_EVENT=263
 } tempo_wire_type_t;
 /* Host descriptor, never serialized as a raw structure. Payload is borrowed
  * for encode; it is copied. Epoch and origin sequence must be nonzero.

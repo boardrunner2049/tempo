@@ -160,6 +160,7 @@ and checkpoint machinery. A public policy can execute a private event, inspect
 owned emitted effects, restore an LP suffix and publish records below a proven
 frontier. Receipt/cancellation knowledge belongs outside snapshots. The native
 [Time Warp policy](timewarp.md) now uses this service for automatic local LP
-dispatch, queued cancellation, held-message GVT and commitment. Distributed
-optimism remains unsupported. [Model results](results.md) now distinguish
+dispatch, queued cancellation, held-message GVT and commitment. The
+[distributed profile](distributed_timewarp.md) executes LP callbacks and restores
+in native workers, with all-worker acknowledged commitment. [Model results](results.md) now distinguish
 provisional assertions/FINISHED from immediate callback failures.

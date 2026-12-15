@@ -336,6 +336,13 @@ typedef struct tempo_speculation_config {
     uint32_t max_records, _reserved;
     uint64_t max_bytes;
 } tempo_speculation_config_t;
+
+typedef struct tempo_commit_protocol {
+    uint32_t abi_version,struct_size;
+    void *context;
+    int (*commit)(void *,tempo_tag_t);
+} tempo_commit_protocol_t;
+int tempo_speculation_set_commit_protocol(tempo_runtime_t *,const tempo_commit_protocol_t *);
 typedef struct tempo_execution tempo_execution_t;
 typedef enum tempo_execution_state {
     TEMPO_EXECUTION_PROVISIONAL=0, TEMPO_EXECUTION_UNDONE=1, TEMPO_EXECUTION_COMMITTED=2
@@ -516,7 +523,11 @@ typedef enum tempo_wire_type {
     TEMPO_WIRE_TIME_GRANT=7, TEMPO_WIRE_INPUT_BATCH=8,
     TEMPO_WIRE_OUTPUT_BATCH=9, TEMPO_WIRE_EVENT=10,
     TEMPO_WIRE_REACHED=11, TEMPO_WIRE_FAILURE=12,
-    TEMPO_WIRE_FINISHED=13, TEMPO_WIRE_SHUTDOWN=14
+    TEMPO_WIRE_FINISHED=13, TEMPO_WIRE_SHUTDOWN=14,
+    TEMPO_WIRE_TW_SAVE=256, TEMPO_WIRE_TW_RESTORE=257,
+    TEMPO_WIRE_TW_RELEASE=258, TEMPO_WIRE_TW_PREPARE=259,
+    TEMPO_WIRE_TW_COMMIT=260, TEMPO_WIRE_TW_STATE=261,
+    TEMPO_WIRE_TW_ACK=262, TEMPO_WIRE_TW_EVENT=263
 } tempo_wire_type_t;
 
 typedef struct tempo_wire_message {
@@ -627,6 +638,13 @@ const tempo_plan_t *tempo_worker_plan(const tempo_worker_t *);
 tempo_worker_config_t tempo_worker_configuration(const tempo_worker_t *);
 int tempo_worker_start(tempo_worker_t *);
 
+int tempo_worker_enable_speculation(tempo_worker_t *,uint32_t max_records,uint64_t max_bytes);
+bool tempo_worker_is_speculative(const tempo_worker_t *);
+int tempo_worker_save(tempo_worker_t *,uint64_t *token,uint64_t *bytes);
+int tempo_worker_restore(tempo_worker_t *,uint64_t token);
+int tempo_worker_release(tempo_worker_t *,uint64_t token);
+int tempo_worker_commit(tempo_worker_t *,tempo_tag_t frontier,bool prepare);
+
 int tempo_worker_capabilities(const tempo_worker_t *,tempo_capabilities_v2_t *);
 int tempo_worker_advance(tempo_worker_t *,const tempo_time_grant_t *,tempo_step_result_t *);
 
@@ -724,6 +742,8 @@ void tempo_process_free(tempo_process_t *);
 int tempo_process_add_worker(tempo_process_t *,uint32_t participant,uint32_t endpoint);
 
 int tempo_process_bind(tempo_process_t *);
+
+int tempo_process_enable_timewarp(tempo_process_t *);
 
 int tempo_process_close(tempo_process_t *,const uint32_t *brokers,uint32_t count);
 const char *tempo_process_error(const tempo_process_t *);

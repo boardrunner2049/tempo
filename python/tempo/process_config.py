@@ -163,6 +163,8 @@ class ProcessDeployment:
         if not self.process:
             lib.tempo_wire_peer_free(peer[0])
             raise TempoError("cannot create authoritative process coordinator")
+        if sim.policy == "time_warp":
+            check(lib.tempo_process_enable_timewarp(self.process), "distributed Time Warp commitment protocol")
         for pid in sim.ids.values(): check(lib.tempo_process_add_worker(self.process, pid, pid+1), "worker mapping")
         result = lib.tempo_process_bind(self.process)
         if result < 0: raise TempoError(ffi.string(lib.tempo_process_error(self.process)).decode()+"; "+self.errors(), result)
@@ -257,6 +259,10 @@ def _endpoint(manifest, ident):
         worker = lib.tempo_worker_new(sim._plan, config, lib.tempo_reference_adapter(model[0]), model[0])
         if not worker: raise TempoError("worker rejected native participant contract")
         model[0] = ffi.NULL
+        if sim.policy == "time_warp":
+            coordination = sim.configuration.get("coordination", {})
+            check(lib.tempo_worker_enable_speculation(worker, int(coordination.get("max_records", 4096)),
+                int(coordination.get("max_bytes", 16*1024*1024))), "worker Time Warp restoration contract")
         config, encoded = _peer(node["peers"][0]["fd"], "authoritative coordinator", settings)
         pointer = ffi.new("tempo_wire_peer_t **")
         check(lib.tempo_wire_peer_new(config, pointer), "worker stream")

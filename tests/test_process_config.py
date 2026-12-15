@@ -80,8 +80,8 @@ def test_process_config_topology_validation():
     with pytest.raises(ConfigError, match="root|cycle"):
         from_dict(raw)
     raw["deployment"] = deployment()
-    raw["coordination"]["mode"] = "optimistic"
-    with pytest.raises(ConfigError, match="distributed Time Warp"):
+    raw["regions"][0]["execution"] = "time_stepped"
+    with pytest.raises(ConfigError, match="event"):
         from_dict(raw)
 
 

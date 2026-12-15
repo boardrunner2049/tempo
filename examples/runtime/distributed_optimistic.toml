@@ -1,0 +1,61 @@
+[runtime]
+end_time = "20ms"
+[[regions]]
+name = "LPs"
+execution = "event"
+[coordination]
+mode = "optimistic"
+forward_batch = 1
+duplicate_positive = true
+duplicate_negative = true
+[[coordination.delays]]
+destination = "A"
+time = "5ms"
+turns = 60
+[trace]
+enabled = true
+[[participants]]
+name = "A"
+type = "counter"
+emit_events = true
+[[participants]]
+name = "B"
+type = "counter"
+emit_events = true
+[[participants]]
+name = "C"
+type = "counter"
+[[connections]]
+from = "A.out"
+to = "B.command"
+kind = "event"
+delay = "1ms"
+[[connections]]
+from = "B.out"
+to = "C.command"
+kind = "event"
+delay = "1ms"
+[[events]]
+to = "A.command"
+time = "5ms"
+value = 10
+[[events]]
+to = "A.command"
+time = "10ms"
+value = 1
+
+[deployment]
+transport = "tcp"
+io_budget = 7
+[[deployment.brokers]]
+name = "root"
+[[deployment.brokers]]
+name = "left"
+parent = "root"
+[[deployment.brokers]]
+name = "right"
+parent = "root"
+[deployment.workers]
+A = "left"
+B = "right"
+C = "right"

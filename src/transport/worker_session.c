@@ -12,7 +12,7 @@ struct tempo_worker_session {
     tempo_worker_session_config_t cfg;
     tempo_wire_frame_t **receipts,*responses[6];
     uint32_t count,n_responses,next_response;
-    uint64_t receipt_bytes,last_sequence,retired,out_sequence,request_id,event_id;
+    uint64_t receipt_bytes,last_sequence,retired,out_sequence,request_id,event_id,state_id;
     tempo_time_t end;
     bool initialized,outstanding,stopping;
     int failure,io_failure;
@@ -130,7 +130,29 @@ static int command(tempo_worker_session_t *s,const tempo_wire_frame_t *f)
         if (rc==TEMPO_OK) rc=raw(s,TEMPO_WIRE_READY,id,NULL,0);
         if (rc==TEMPO_OK) rc=request_time(s);
     } else if (!s->initialized) return fail(s,TEMPO_ERR_STATE,id,"operation before INITIALIZE",false);
-    else if (m->type==TEMPO_WIRE_EVENT) {
+    else if (m->type>=TEMPO_WIRE_TW_SAVE && m->type<=TEMPO_WIRE_TW_COMMIT) {
+        if(!tempo_worker_is_speculative(s->worker) || id<=s->state_id)
+            return fail(s,TEMPO_ERR_STATE,id,"unsupported or stale speculative state operation",false);
+        s->state_id=id;
+        if(m->type==TEMPO_WIRE_TW_SAVE) {
+            uint64_t token=0,bytes=0; uint8_t data[16];
+            if(m->payload_size) rc=TEMPO_ERR_IO;
+            else rc=tempo_worker_save(s->worker,&token,&bytes);
+            put64(data,token); put64(data+8,bytes);
+            if(rc==TEMPO_OK) rc=raw(s,TEMPO_WIRE_TW_STATE,id,data,sizeof(data));
+        } else {
+            if(m->type==TEMPO_WIRE_TW_RESTORE || m->type==TEMPO_WIRE_TW_RELEASE) {
+                if(m->payload_size!=8) rc=TEMPO_ERR_IO;
+                else rc=m->type==TEMPO_WIRE_TW_RESTORE?tempo_worker_restore(s->worker,get64(m->payload)):tempo_worker_release(s->worker,get64(m->payload));
+            } else {
+                if(m->payload_size!=12) rc=TEMPO_ERR_IO;
+                else rc=tempo_worker_commit(s->worker,tempo_tag(get64(m->payload),get32(m->payload+8)),m->type==TEMPO_WIRE_TW_PREPARE);
+            }
+            if(rc==TEMPO_OK) rc=raw(s,TEMPO_WIRE_TW_ACK,id,m->payload,m->payload_size);
+        }
+    } else if (m->type==TEMPO_WIRE_EVENT || m->type==TEMPO_WIRE_TW_EVENT) {
+        if((m->type==TEMPO_WIRE_TW_EVENT)!=tempo_worker_is_speculative(s->worker))
+            return fail(s,TEMPO_ERR_UNSUPPORTED,id,"event category does not match negotiated execution profile",false);
         if (id<=s->event_id) return fail(s,TEMPO_ERR_STATE,id,"stale event operation ID",false);
         tempo_message_t e; rc=tempo_wire_unpack_event(f,&e);
         if (rc==TEMPO_OK) rc=tempo_worker_event(s->worker,&e);
@@ -190,7 +212,7 @@ tempo_worker_session_t *tempo_worker_session_new(tempo_worker_t *worker,tempo_wi
     tempo_worker_session_t *s=calloc(1,sizeof(*s)); if (!s) return NULL;
     s->receipts=calloc(cfg->max_receipts,sizeof(*s->receipts)); if (!s->receipts) { free(s); return NULL; }
     s->worker=worker; s->peer=peer; s->cfg=*cfg; s->end=tempo_plan_end_time(tempo_worker_plan(worker));
-    tempo_worker_config_t c=tempo_worker_configuration(worker); uint8_t registration[8]; put32(registration,c.participant); put32(registration+4,2);
+    tempo_worker_config_t c=tempo_worker_configuration(worker); uint8_t registration[8]; put32(registration,c.participant); put32(registration+4,tempo_worker_is_speculative(worker)?3:2);
     if (raw(s,TEMPO_WIRE_REGISTER,0,registration,sizeof(registration))<0 || capabilities(s,0)<0) {
         clear_responses(s); free(s->receipts); free(s); return NULL;
     }

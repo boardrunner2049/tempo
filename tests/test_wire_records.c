@@ -142,4 +142,13 @@ static void exact_events(void)
     e.value.type=TEMPO_TYPE_BYTES; e.value.bytes=data; e.value.size=5; CHECK_I(tempo_wire_pack_event(&m,&e,132,&f),TEMPO_ERR_OVERFLOW);
     e.value.bytes=NULL; CHECK_I(tempo_wire_pack_event(&m,&e,133,&f),TEMPO_ERR_INVALID_ARG);
 }
-int main(void) { RUN(time_controls); RUN(bounds_and_capabilities); RUN(exact_events); return TEST_RESULT(); }
+static void provisional_events(void)
+{
+    tempo_message_t e=event_record(),decoded; e.trial=42; e.flags|=TEMPO_MESSAGE_PROVISIONAL;
+    tempo_wire_message_t m=envelope(TEMPO_WIRE_EVENT); tempo_wire_frame_t *f=NULL;
+    CHECK_I(tempo_wire_pack_event(&m,&e,4096,&f),TEMPO_ERR_UNSUPPORTED); CHECK(!f);
+    m.type=TEMPO_WIRE_TW_EVENT; OK(tempo_wire_pack_event(&m,&e,4096,&f));
+    f=transmit(f); OK(tempo_wire_unpack_event(f,&decoded)); compare_event(&e,&decoded); CHECK_U64(decoded.trial,42);
+    tempo_wire_frame_free(f);
+}
+int main(void) { RUN(time_controls); RUN(bounds_and_capabilities); RUN(exact_events); RUN(provisional_events); return TEST_RESULT(); }

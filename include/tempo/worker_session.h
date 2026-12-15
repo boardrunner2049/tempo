@@ -4,12 +4,12 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* Preconfigured native leaf session, reliable ordered stream profile 2.
+/* Preconfigured native leaf session, reliable ordered stream profiles 2/3.
  * The caller provisions a matching compiled plan and unstarted worker before connecting;
  * no remote code loading or Python execution. Successful new owns both worker
  * and peer; failure leaves both with caller. Neither may be used independently.
  * All incoming commands must be from the configured authoritative endpoint.
- * New emits REGISTER(participant ID, profile=2) then offered CAPABILITIES.
+ * New emits REGISTER(participant ID, profile=2 or 3) then offered CAPABILITIES.
  * INITIALIZE carries configured start/end ns (two big-endian u64 values).
  * EVENT carries an identified safe event. TIME_GRANT answers the worker's
  * outstanding TIME_REQUEST. SHUTDOWN is an empty orderly-close command.
@@ -19,7 +19,8 @@ extern "C" {
  * always precede the corresponding completion. Coverage counts original worker
  * frames, including control, not broker-hop sequence numbers.
  * This profile withholds KNOWN_ACTIVITY (no prediction message yet), and rejects
- * distributed optimistic/numerical execution. Reset uses a fresh session/epoch.
+ * numerical execution. Profile 3 uses TW_EVENT and native checkpoint/commit
+ * RPCs; see transport/README.md. Reset uses a fresh session/epoch.
  */
 typedef struct tempo_worker_session_config {
     uint32_t abi_version,struct_size;

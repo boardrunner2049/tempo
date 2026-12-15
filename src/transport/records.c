@@ -111,35 +111,35 @@ int tempo_wire_unpack_capabilities(const tempo_wire_frame_t *f,tempo_capabilitie
     if (!caps_valid(&value)) return TEMPO_ERR_IO;
     *c=value; return TEMPO_OK;
 }
-static int event_valid(const tempo_message_t *e)
+static int event_valid(const tempo_message_t *e,bool speculative)
 {
-    if (e->trial || (e->flags&TEMPO_MESSAGE_PROVISIONAL)) return TEMPO_ERR_UNSUPPORTED;
+    if (!speculative && (e->trial || (e->flags&TEMPO_MESSAGE_PROVISIONAL))) return TEMPO_ERR_UNSUPPORTED;
     if (!e->instance || !e->epoch || !e->origin_sequence || !finite_tag(e->production) || !finite_tag(e->receive) ||
         tempo_tag_cmp(e->production,e->receive)>0 || tempo_tag_cmp(e->order.tag,e->receive) || e->order.tag._pad || e->order._reserved ||
-        (e->flags&~(TEMPO_MESSAGE_TIMER|TEMPO_MESSAGE_ACTIVATION|TEMPO_MESSAGE_ROUTED)) || e->value.type<TEMPO_TYPE_BOOL || e->value.type>TEMPO_TYPE_BYTES)
+        (e->flags&~(TEMPO_MESSAGE_TIMER|TEMPO_MESSAGE_ACTIVATION|TEMPO_MESSAGE_ROUTED|(speculative?TEMPO_MESSAGE_PROVISIONAL:0))) || e->value.type<TEMPO_TYPE_BOOL || e->value.type>TEMPO_TYPE_BYTES)
         return TEMPO_ERR_INVALID_ARG;
     return payload_valid(&e->value)?TEMPO_OK:TEMPO_ERR_INVALID_ARG;
 }
 int tempo_wire_pack_event(const tempo_wire_message_t *envelope,const tempo_message_t *e,uint32_t limit,tempo_wire_frame_t **out)
 {
-    PACK_BEGIN(e); int rc=event_valid(e); if (rc<0) return rc;
+    PACK_BEGIN(e); int rc=event_valid(e,envelope->type==TEMPO_WIRE_TW_EVENT); if (rc<0) return rc;
     if (e->epoch!=envelope->epoch) return TEMPO_ERR_INVALID_ARG;
     if (limit>TEMPO_WIRE_MAX_PAYLOAD) return TEMPO_ERR_INVALID_ARG;
     if (limit<128 || e->value.size>limit-128) return TEMPO_ERR_OVERFLOW;
     uint32_t size=128+e->value.size; uint8_t *bytes=calloc(1,size); if (!bytes) return TEMPO_ERR_NO_MEMORY;
-    put64(bytes,e->instance); put64(bytes+8,e->cause); /* trial bytes 16..23 remain zero */
+    put64(bytes,e->instance); put64(bytes+8,e->cause); put64(bytes+16,e->trial);
     put64(bytes+24,e->epoch); put64(bytes+32,e->origin_sequence);
     put32(bytes+40,e->source); put32(bytes+44,e->destination); put32(bytes+48,e->source_port); put32(bytes+52,e->destination_port);
     put32(bytes+56,e->connection); put32(bytes+60,e->flags); put_tag(bytes+64,e->production); put_tag(bytes+76,e->receive);
     put32(bytes+88,e->order.source); put32(bytes+92,e->order.destination); put64(bytes+96,e->order.emission); put32(bytes+104,e->order.port);
     put32(bytes+108,e->value.type); put64(bytes+112,payload_bits(&e->value)); put32(bytes+120,e->value.size);
     if (e->value.size) memcpy(bytes+128,e->value.bytes,e->value.size);
-    rc=pack(envelope,TEMPO_WIRE_EVENT,bytes,size,limit,out); free(bytes); return rc;
+    rc=pack(envelope,envelope->type==TEMPO_WIRE_TW_EVENT?TEMPO_WIRE_TW_EVENT:TEMPO_WIRE_EVENT,bytes,size,limit,out); free(bytes); return rc;
 }
 int tempo_wire_unpack_event(const tempo_wire_frame_t *f,tempo_message_t *e)
 {
     UNPACK_BEGIN(e); const tempo_wire_message_t *m=tempo_wire_message(f); if (!m) return TEMPO_ERR_INVALID_ARG;
-    if (m->type!=TEMPO_WIRE_EVENT) return TEMPO_ERR_TYPE_MISMATCH;
+    if (m->type!=TEMPO_WIRE_EVENT && m->type!=TEMPO_WIRE_TW_EVENT) return TEMPO_ERR_TYPE_MISMATCH;
     if (m->payload_size<128) return TEMPO_ERR_IO;
     const uint8_t *p=m->payload; uint32_t count=get32(p+120),type=get32(p+108); uint64_t bits=get64(p+112);
     if (count!=m->payload_size-128 || get32(p+124) || type>TEMPO_TYPE_BYTES) return TEMPO_ERR_IO;
@@ -150,6 +150,6 @@ int tempo_wire_unpack_event(const tempo_wire_frame_t *f,tempo_message_t *e)
         .value={.type=(tempo_type_t)type,.size=count}};
     if (value.epoch!=m->epoch) return TEMPO_ERR_IO;
     if (payload_decode(type,bits,count,p+128,&value.value)<0) return TEMPO_ERR_IO;
-    int rc=event_valid(&value); if (rc<0) return rc==TEMPO_ERR_UNSUPPORTED?rc:TEMPO_ERR_IO;
+    int rc=event_valid(&value,m->type==TEMPO_WIRE_TW_EVENT); if (rc<0) return rc==TEMPO_ERR_UNSUPPORTED?rc:TEMPO_ERR_IO;
     *e=value; return TEMPO_OK;
 }

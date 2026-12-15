@@ -5,12 +5,13 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
-/* Authoritative native bridge for preconfigured worker-session profile 2.
+/* Authoritative native bridge for preconfigured worker-session profiles 2 and 3.
  * One broker stream multiplexes workers. The borrowed runtime owns every model
  * clock, connection, queue and safe grant. Remote adapters only execute those
  * operations; this bridge does not implement a second scheduling algorithm.
  * Use the event/conservative policy with compatible leaf capabilities.
- * Numerical, optimistic, remote composite and in-place reset are unavailable.
+ * Opt-in profile 3 supports event Time Warp and acknowledged commitment.
+ * Numerical, remote composite and in-place reset remain unavailable.
  * Create before injected work when selecting a non-default epoch. Success owns
  * peer, failure leaves it with caller. Add mappings, bind, then runtime_start.
  * Coordinator must outlive the runtime: runtime_free first, coordinator_free
@@ -48,6 +49,12 @@ TEMPO_API int tempo_process_add_worker(tempo_process_t *,uint32_t participant,ui
  * initialization effects before policy validation. Partial failure is terminal;
  * runtime_free releases each successful binding exactly once. */
 TEMPO_API int tempo_process_bind(tempo_process_t *);
+/* Select profile 3 before bind, covering every LP in the runtime. Synchronous
+ * covered callbacks keep all other workers quiescent. Each advancing GVT uses
+ * PREPARE then COMMIT acknowledgments from every worker before publication.
+ * The registered-event Time Warp policy owns pending/held positives and antis;
+ * workers cannot generate autonomous work outside requested atomic callbacks. */
+TEMPO_API int tempo_process_enable_timewarp(tempo_process_t *);
 /* Normal close requires runtime completion and fully accounted callback results.
  * Shut down workers and await their replies, then send SHUTDOWN to brokers in
  * caller-provided child-before-parent order. No broker completion is inferred

@@ -92,3 +92,21 @@ The [section-by-section delivery audit](assignment_audit.md) also covers contrac
 ownership, configuration and performance requirements beyond the numbered tests.
 Captured outputs and their exact scope are indexed in
 [validation/README.md](../validation/README.md).
+
+## Distributed Time Warp follow-up
+
+The normal runner additionally registers `distributed_timewarp` and
+`test_distributed_timewarp.py`. These cover the exact three-worker cascade,
+anti-before-positive, delayed cancellation, duplicate frames, GVT with held
+messages, reclaimed-prefix replay, checkpoint ownership/budgets, failed
+commitment publication, broker-tree equivalence and worker cleanup.
+See [the implemented distributed profile](distributed_timewarp.md); autonomous
+concurrent worker dispatch and crash recovery are not claimed.
+
+The separate December repair handoff now has a `repair` target: analytic pulse,
+fan-out/chains, independent sources, positive feedback, input-invalidated prediction,
+finished output, inclusive legacy end, split/reset and observation parity. It
+also detects repeated same-instant emissions across scheduler calls, validates
+correlated filter setup, and checks single/multiple-input causal provenance.
+See [P0–P4 status](repair_handoff_status.md) for real-integration gates that are
+not implied by these core tests.

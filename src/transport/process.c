@@ -1,13 +1,14 @@
 #define _POSIX_C_SOURCE 200809L
 #include "tempo/process.h"
 #include "tempo/request_ledger.h"
+#include "tempo/speculation.h"
 #include "bytes.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
-typedef enum { REG,CAPS,IDLE,INIT_CAPS,OUTPUT,BOUND,COMPLETION,NEXT_REQUEST,FINISHED_REPLY,CLOSING,CLOSED } phase;
-typedef enum { OP_NONE,OP_INIT,OP_EVENT,OP_ADVANCE,OP_CLOSE } operation;
+typedef enum { REG,CAPS,IDLE,INIT_CAPS,OUTPUT,BOUND,COMPLETION,NEXT_REQUEST,FINISHED_REPLY,CLOSING,CLOSED,STATE_REPLY } phase;
+typedef enum { OP_NONE,OP_INIT,OP_EVENT,OP_ADVANCE,OP_CLOSE,OP_STATE } operation;
 typedef struct remote {
     struct tempo_process *owner;
     uint32_t participant,endpoint;
@@ -22,6 +23,10 @@ typedef struct remote {
     tempo_tag_t value_tag,expected_tag;
     uint32_t n_values;
     uint64_t operation_id,event_id,local_request;
+    uint64_t snapshot_id,snapshot_bytes;
+    uint8_t state_payload[12];
+    uint32_t state_size;
+    tempo_wire_type_t state_type;
     bool bound_to_runtime,admitted,has_request,pending_accept,got_bound,done,finished;
 } remote;
 struct tempo_process {
@@ -31,7 +36,7 @@ struct tempo_process {
     remote *workers,*active;
     uint32_t count;
     uint64_t sequence;
-    bool binding,closed;
+    bool binding,closed,timewarp;
     tempo_process_observation_t *observations;
     uint32_t observation_capacity,n_observations;
     uint64_t observations_dropped;
@@ -139,7 +144,7 @@ static int received(tempo_process_t *c,tempo_wire_frame_t *frame)
         memcpy(reason,m->payload+4,n); reason[n]=0; return fail(c,w,code<0?code:TEMPO_ERR_PARTICIPANT,reason);
     }
     if(w->phase==REG) {
-        if(m->type!=TEMPO_WIRE_REGISTER || m->request_id || m->payload_size!=8 || get32(m->payload)!=w->participant || get32(m->payload+4)!=2)
+        if(m->type!=TEMPO_WIRE_REGISTER || m->request_id || m->payload_size!=8 || get32(m->payload)!=w->participant || get32(m->payload+4)!=(c->timewarp?3u:2u))
             return fail(c,w,TEMPO_ERR_CONFIG,"REGISTER does not match provisioned participant/profile");
         if((rc=account(c,w,frame))<0) return rc;
         w->phase=CAPS; return TEMPO_OK;
@@ -150,7 +155,10 @@ static int received(tempo_process_t *c,tempo_wire_frame_t *frame)
             return fail(c,w,TEMPO_ERR_STATE,"expected matching worker CAPABILITIES");
         uint64_t allowed=TEMPO_FEATURE_EVENT|TEMPO_FEATURE_REGISTERED_WORK|TEMPO_FEATURE_PRE_EVENT|TEMPO_FEATURE_VARIABLE_STEP|
             TEMPO_FEATURE_EARLY_RETURN|TEMPO_FEATURE_REPLAYABLE|TEMPO_FEATURE_STAGED_EFFECTS|TEMPO_FEATURE_OUTPUT_BOUND;
-        if(caps.features&~allowed || caps.period || caps.phase) return fail(c,w,TEMPO_ERR_UNSUPPORTED,"capabilities exceed conservative leaf transport profile");
+        if(c->timewarp) allowed|=TEMPO_FEATURE_RESTORE_COMPLETE;
+        if(c->timewarp && ((caps.features&(TEMPO_FEATURE_EVENT|TEMPO_FEATURE_REGISTERED_WORK|TEMPO_FEATURE_RESTORE_COMPLETE|TEMPO_FEATURE_REPLAYABLE|TEMPO_FEATURE_STAGED_EFFECTS))!=(TEMPO_FEATURE_EVENT|TEMPO_FEATURE_REGISTERED_WORK|TEMPO_FEATURE_RESTORE_COMPLETE|TEMPO_FEATURE_REPLAYABLE|TEMPO_FEATURE_STAGED_EFFECTS) || (caps.features&TEMPO_FEATURE_VARIABLE_STEP) || caps.fixed_step))
+            return fail(c,w,TEMPO_ERR_UNSUPPORTED,"distributed Time Warp worker lacks complete registered event-only restoration/replay");
+        if(caps.features&~allowed || caps.period || caps.phase) return fail(c,w,TEMPO_ERR_UNSUPPORTED,"capabilities exceed selected leaf transport profile");
         if(w->phase==INIT_CAPS && (caps.features&~w->caps.features)) return fail(c,w,TEMPO_ERR_PARTICIPANT,"actual capabilities expand offered features");
         if((rc=account(c,w,frame))<0) return rc;
         bool offered=w->phase==CAPS; w->caps=caps; w->phase=offered?IDLE:OUTPUT; w->admitted=true; return TEMPO_OK;
@@ -178,6 +186,16 @@ static int received(tempo_process_t *c,tempo_wire_frame_t *frame)
         w->phase=CLOSED; return TEMPO_OK;
     }
     if(m->request_id!=w->operation_id) return fail(c,w,TEMPO_ERR_STATE,"response does not match active operation ID");
+    if(w->phase==STATE_REPLY) {
+        if(w->state_type==TEMPO_WIRE_TW_SAVE) {
+            if(m->type!=TEMPO_WIRE_TW_STATE || m->payload_size!=16 || !get64(m->payload))
+                return fail(c,w,TEMPO_ERR_IO,"invalid checkpoint token response");
+            w->snapshot_id=get64(m->payload); w->snapshot_bytes=get64(m->payload+8);
+        } else if(m->type!=TEMPO_WIRE_TW_ACK || m->payload_size!=w->state_size || memcmp(m->payload,w->state_payload,w->state_size))
+            return fail(c,w,TEMPO_ERR_STATE,"state/commit acknowledgment differs from requested token/frontier");
+        if((rc=account(c,w,frame))<0) return rc;
+        w->done=true; w->phase=IDLE; return TEMPO_OK;
+    }
     if(w->phase==OUTPUT) {
         if(m->type!=TEMPO_WIRE_OUTPUT_BATCH) return fail(c,w,TEMPO_ERR_STATE,"expected OUTPUT_BATCH before progress");
         if((rc=publish(c,w,frame))<0) return rc;
@@ -299,12 +317,76 @@ static int event(void *self,const tempo_message_t *input)
     int rc=wait_for(c,w,2); if(rc<0) goto done;
     if(w->event_id==UINT64_MAX) { rc=fail(c,w,TEMPO_ERR_OVERFLOW,"event operation ID exhausted"); goto done; }
     w->expected_tag=input->receive; begin(w,OP_EVENT,++w->event_id,OUTPUT);
-    tempo_wire_message_t m=envelope(c,w->endpoint,TEMPO_WIRE_EVENT,w->operation_id); tempo_wire_frame_t *frame=NULL;
+    tempo_wire_message_t m=envelope(c,w->endpoint,c->timewarp?TEMPO_WIRE_TW_EVENT:TEMPO_WIRE_EVENT,w->operation_id); tempo_wire_frame_t *frame=NULL;
     rc=tempo_wire_pack_event(&m,input,c->cfg.max_payload,&frame);
     if(rc==TEMPO_OK) rc=send(c,w,frame); else rc=fail(c,w,rc,"cannot encode exact runtime event");
     if(rc==TEMPO_OK) rc=wait_for(c,w,1);
 done:
     c->active=NULL; return rc;
+}
+typedef struct { remote *worker; uint64_t id; } remote_snapshot;
+static int state_operation(remote *w,tempo_wire_type_t type,const uint8_t *data,uint32_t size)
+{
+    tempo_process_t *c=w->owner;
+    if(c->closed || c->failure) return c->failure?c->failure:TEMPO_ERR_STATE;
+    int rc=wait_for(c,w,2); if(rc<0) return rc;
+    if(w->event_id==UINT64_MAX || size>sizeof(w->state_payload)) return fail(c,w,TEMPO_ERR_OVERFLOW,"state operation identity/size exhausted");
+    w->state_type=type; w->state_size=size;
+    if(size) memcpy(w->state_payload,data,size);
+    begin(w,OP_STATE,++w->event_id,STATE_REPLY);
+    rc=raw(c,w,w->endpoint,type,w->operation_id,data,size);
+    if(rc==TEMPO_OK) rc=wait_for(c,w,1);
+    c->active=NULL; return rc;
+}
+static int save_state(void *self,void **token,size_t *bytes)
+{
+    remote *w=self; *token=NULL; *bytes=0;
+    remote_snapshot *s=malloc(sizeof(*s)); if(!s) return TEMPO_ERR_NO_MEMORY;
+    int rc=state_operation(w,TEMPO_WIRE_TW_SAVE,NULL,0);
+    if(rc!=TEMPO_OK) { free(s); return rc; }
+    if(w->snapshot_bytes>SIZE_MAX-sizeof(*s)) { free(s); return fail(w->owner,w,TEMPO_ERR_OVERFLOW,"remote checkpoint size overflow"); }
+    *s=(remote_snapshot){w,w->snapshot_id}; *bytes=(size_t)w->snapshot_bytes+sizeof(*s); *token=s; return TEMPO_OK;
+}
+static int restore_state(void *self,const void *token)
+{
+    remote *w=self; const remote_snapshot *s=token;
+    if(!s || s->worker!=w) return TEMPO_ERR_STATE;
+    uint8_t payload[8]; put64(payload,s->id);
+    return state_operation(w,TEMPO_WIRE_TW_RESTORE,payload,sizeof(payload));
+}
+static void release_state(void *self,void *token)
+{
+    remote *w=self; remote_snapshot *s=token;
+    if(!s) return;
+    if(s->worker==w && !w->owner->failure && !w->owner->closed) {
+        uint8_t payload[8]; put64(payload,s->id);
+        state_operation(w,TEMPO_WIRE_TW_RELEASE,payload,sizeof(payload));
+    }
+    free(s);
+}
+static int distributed_commit(void *context,tempo_tag_t frontier)
+{
+    tempo_process_t *c=context;
+    if(!c->timewarp || c->active || c->closed) return TEMPO_ERR_STATE;
+    uint8_t payload[12]; put64(payload,frontier.time); put32(payload+8,frontier.microstep);
+    /* No forward callback can run during this barrier. Every prior callback has
+     * returned its complete output prefix, validated by received(). PREPARE
+     * freezes every worker, then COMMIT records the identical global frontier.
+     * No local result is published until ALL decision acknowledgments arrive. */
+    for(unsigned round=0;round<2;round++) for(uint32_t i=0;i<c->count;i++) {
+        int rc=state_operation(&c->workers[i],round?TEMPO_WIRE_TW_COMMIT:TEMPO_WIRE_TW_PREPARE,payload,sizeof(payload));
+        if(rc!=TEMPO_OK) return rc;
+    }
+    return TEMPO_OK;
+}
+int tempo_process_enable_timewarp(tempo_process_t *c)
+{
+    if(!c || c->binding || c->timewarp) return TEMPO_ERR_STATE;
+    if(strcmp(tempo_plan_policy(tempo_runtime_plan(c->runtime)),"time_warp")) return TEMPO_ERR_UNSUPPORTED;
+    tempo_commit_protocol_t p={TEMPO_V2_INIT(tempo_commit_protocol_t),.context=c,.commit=distributed_commit};
+    int rc=tempo_speculation_set_commit_protocol(c->runtime,&p);
+    if(rc==TEMPO_OK) c->timewarp=true;
+    return rc;
 }
 static int output_bound(void *self,tempo_bound_t *out)
 { remote *w=self; if(w->owner->failure) return w->owner->failure; *out=w->bound; return TEMPO_OK; }
@@ -361,6 +443,8 @@ int tempo_process_bind(tempo_process_t *c)
     if(!c || !c->count || c->binding) return TEMPO_ERR_INVALID_ARG;
     if(c->failure) return c->failure;
     if(tempo_runtime_epoch(c->runtime)!=c->cfg.epoch) return fail(c,NULL,TEMPO_ERR_STATE,"runtime epoch changed after coordinator setup");
+    if(c->timewarp && c->count!=tempo_plan_n_participants(tempo_runtime_plan(c->runtime)))
+        return fail(c,NULL,TEMPO_ERR_UNSUPPORTED,"distributed Time Warp requires all LPs to use the quiescent worker profile");
     c->binding=true; qsort(c->workers,c->count,sizeof(*c->workers),compare);
     int rc=wait_for(c,NULL,0); if(rc<0) return rc;
     for(uint32_t i=0;i<c->count;i++) {
@@ -369,6 +453,7 @@ int tempo_process_bind(tempo_process_t *c)
             .initialize=initialize,.event=(w->caps.features&TEMPO_FEATURE_EVENT)?event:NULL,
             .advance=((w->caps.features&TEMPO_FEATURE_VARIABLE_STEP)||w->caps.fixed_step)?advance:NULL,
             .output_bound=(w->caps.features&TEMPO_FEATURE_OUTPUT_BOUND)?output_bound:NULL,.destroy=destroy};
+        if(c->timewarp) { a.save_state=save_state; a.restore_state=restore_state; a.release_state=release_state; }
         rc=tempo_runtime_bind(c->runtime,w->participant,&a,w); if(rc<0) return fail(c,w,rc,"cannot bind worker to native runtime");
         w->bound_to_runtime=true;
     }

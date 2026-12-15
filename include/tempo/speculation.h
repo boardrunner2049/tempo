@@ -7,14 +7,25 @@ extern "C" {
 #endif
 /* Local event-LP execution/history mechanism, not a synchronization algorithm.
  * Enable during policy creation. Requires registered, replayable, completely
- * restorable event leaves with staged effects. No advancing/transport/composite
- * or mixed irrevocable regions. Caller policy owns positive/negative receipt,
+ * restorable event leaves with staged effects. No advancing/composite or mixed
+ * irrevocable regions. Remote leaves require an installed commitment protocol. Caller policy owns positive/negative receipt,
  * deduplication, transport and pending-input ledgers OUTSIDE these snapshots. */
 typedef struct tempo_speculation_config {
     uint32_t abi_version, struct_size;
     uint32_t max_records, _reserved;
     uint64_t max_bytes;
 } tempo_speculation_config_t;
+/* Optional native distributed commitment protocol, copied before start.
+ * The context is borrowed through runtime_free. Called between atomic callbacks
+ * before publishing any newly committed result. It must establish quiescence,
+ * register all covered effects and acknowledge the global decision at every
+ * worker. Failure aborts without publishing this round's results. */
+typedef struct tempo_commit_protocol {
+    uint32_t abi_version,struct_size;
+    void *context;
+    int (*commit)(void *,tempo_tag_t);
+} tempo_commit_protocol_t;
+TEMPO_API int tempo_speculation_set_commit_protocol(tempo_runtime_t *,const tempo_commit_protocol_t *);
 typedef struct tempo_execution tempo_execution_t;
 typedef enum tempo_execution_state {
     TEMPO_EXECUTION_PROVISIONAL=0, TEMPO_EXECUTION_UNDONE=1, TEMPO_EXECUTION_COMMITTED=2

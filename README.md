@@ -49,7 +49,9 @@ Run `build/examples/native_events` after building. See
 [the current API contract](docs/runtime_api.md) and
 [the milestone inventory](docs/runtime_inventory.md) for implemented evidence
 and capability limits. Native numerical, adaptive, periodic, hybrid, composite,
-conservative process and local Time Warp profiles now have executable tests.
+conservative process and local/distributed event Time Warp profiles now have executable tests.
+Distributed Time Warp uses a serialized authority and acknowledged commitment;
+see [its execution and failure contract](docs/distributed_timewarp.md).
 The [V2 configuration profile](docs/runtime_configuration.md) provides runnable
 Python/TOML examples. The [support matrix](docs/support_matrix.md),
 [T01–T35 acceptance map](docs/acceptance.md), and [measurements](docs/benchmarks.md)

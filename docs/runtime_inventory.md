@@ -1501,3 +1501,83 @@ The live scale run used independent participants and does not claim new FastDyn
 GPIO or restoration support. The coupled FMU test separately checks numerical
 wiring. Shared-host disk I/O throttling caused a diagnosed repeat-run timeout;
 the final verifier used the explicitly configurable `/dev/shm` scratch root.
+
+### Distributed Time Warp follow-up (2026-12-14)
+
+Starting revision: `46919db03bd2360e1e9881a82ba0af21e9bb6f4f` on
+`tempo-runtime-policies`. Existing managed-fleet and simulator integration work
+was retained. Compiler: Ubuntu GCC 9.5.0; Python 3.12.3. The implementation uses
+existing public Time Warp/history services rather than a second scheduler.
+
+Added worker profile 3, native remote checkpoint/restore/release operations,
+provisional event frames and all-worker PREPARE/COMMIT acknowledgment before
+semantic publication. All LP model state lives in workers; the single authority
+owns message/cancellation ledgers and runs one callback at a time. This permits
+a complete quiescent GVT cut including held messages. It does not claim autonomous
+parallel workers, fault recovery, distributed numerical execution or optimistic
+FMI/FastDyn capability. See `docs/distributed_timewarp.md` for the proof boundary.
+
+Public changes are additive ABI-v2 descriptors/functions; existing struct
+layouts stay intact. Wire version changes from 1 to 2, with profile negotiation
+and explicit rejection of old peers. CFFI declarations, enums and layout/wire
+tests were updated together. TOML `coordination.mode="optimistic"` now combines
+with `deployment.transport="tcp"` for compatible registered event workers;
+unsupported continuous adapters fail before launch.
+
+Validation commands:
+
+```sh
+.venv/bin/python tools/generate_ffi_v2.py
+.venv/bin/meson compile -C build
+.venv/bin/meson test -C build --print-errorlogs
+.venv/bin/meson setup /tmp/tempo-dtw-sanitize --buildtype=debug \
+  -Db_sanitize=address,undefined -Db_lundef=false -Dfmi=disabled
+.venv/bin/meson compile -C /tmp/tempo-dtw-sanitize
+ASAN_OPTIONS=detect_leaks=1 .venv/bin/meson test -C /tmp/tempo-dtw-sanitize \
+  distributed_timewarp timewarp speculation wire wire_records worker worker_session --print-errorlogs
+TEMPO_LIB=$PWD/build/libtempo.so .venv/bin/python benchmarks/run_distributed_timewarp.py
+```
+
+The normal suite passed all 55 targets, including the Python aggregate,
+installed external policy and configured Reference-FMUs integration. The seven
+focused sanitizer targets passed. Initial full-suite failures were stale v1
+wire-byte expectations; these were explicitly migrated to v2, retaining
+unknown-version/category rejection. The new native distributed test proves the
+exact `(11,11,22)` cascade, commitment withholding and reclaimed-prefix replay.
+Python tests cover broker hierarchy, committed trace parity, worker death,
+budget failure and child cleanup. The benchmark script/raw data and fidelity
+comparison are linked in `docs/benchmarks.md`; no speedup is claimed.
+Only loopback TCP was exercised. FastDyn/QEMU were not rebuilt for this change.
+
+### December correctness-handoff follow-up
+
+The original acyclic timing fixture remained correct. A new public-API matrix
+(`tests/test_repair.c`) added independent analytic histories for pulse, fan-out,
+chains, independent sources, positive feedback, prediction invalidation, finish,
+endpoints, split runs and reset in both registration orders and three observation
+modes. Its same-instant repetition case failed on the starting implementation:
+queued outputs reset the legacy stall counter indefinitely. The repaired counter
+and microstep closure persist until physical time advances. No delay or quantum
+was changed. Receiver/delivery equality and rich input-boundary diagnostics now
+protect slot publication; notification outputs are harvested immediately.
+
+P1 now indexes correlated subscription clauses, rejects impossible types/masks,
+provides fail-closed checked setup and records receiving reactions with explicit
+multi-input membership. Public additions are one checked trace configuration
+function and append-only event codes 19–21; layouts and the trace-file version
+remain unchanged. CFFI and Python enums/tests were updated. A reset test was
+strengthened to normalize sequence, parent and batch references together.
+
+Validation: all 56 Meson targets passed (including Python, installed external
+policy and configured FMI reference cases). Address/undefined sanitizers passed
+`repair`, `trace`, `compile`, `scheduler` and `causality`, with leak detection.
+`git diff --check` passed. Trace predicate before/after measurements are recorded
+in `benchmarks/results/trace_filters_repair.json`, including the slower small case.
+
+The full P0–P4 handoff is not represented as complete: the source-only FastDyn
+profile does not demonstrate a separately owned plant feeding a receiving guest.
+The pinned world submodule was fetched and inspected; a separate generic native
+interaction-boundary request was prepared in
+`integrations/fastdyn/interaction_request.md` under FastDyn's maintainer convention.
+No maintainer message was sent, and no firmware-input/optimistic capability was
+advertised without implementation. See `docs/repair_handoff_status.md`.

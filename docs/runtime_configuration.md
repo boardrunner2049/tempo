@@ -42,7 +42,7 @@ error-estimate tolerance fields map directly to the native director. `algebraic`
 uses the distinct same-time evaluation interface and requires fixed-point iteration.
 
 `[coordination].mode` selects `registered_events` (complete-registration event
-reference), `conservative` (default), or `optimistic` (local Time Warp). The latter
+reference), `conservative` (default), or `optimistic` (local or coordinator-driven distributed Time Warp). The latter
 two event modes use native bounds/grants or state/history services respectively.
 Numerical/hybrid execution requires conservative mode and complete restoration;
 no mixed optimistic numerical boundary is implied. Conservative event settings
@@ -51,11 +51,11 @@ are `window` and `stall_limit`. Optimistic settings include `max_records`,
 and deterministic transport delay/duplicate options shown in the example.
 Delay `turns` counts host dispatch operations, never simulated time.
 
-`[deployment].transport` selects `in_process` or the native conservative `tcp`
+`[deployment].transport` selects `in_process` or the native `tcp`
 profile described below. Director hierarchy and broker topology are independent. Multiple root regions in one director and undeclared adapter types are rejected
-here rather than flattened or replaced. Numerical, optimistic and composite
-process boundaries remain rejected by the initial transport profile. Native FMI declarations
-are supported below; the FastDyn-owned adapter retains its separate setup path. Distributed Time Warp remains unsupported. The supported combinations are listed in the support matrix.
+here rather than flattened or replaced. Numerical and composite
+process boundaries remain rejected. Event-only optimistic workers use profile 3. Native FMI declarations
+are supported below; the FastDyn-owned adapter retains its separate setup path. See [distributed Time Warp](distributed_timewarp.md) for commitment and limits. The supported combinations are listed in the support matrix.
 
 `[runtime]` defines `start_time`, required `end_time`, `time_unit="ns"`, work,
 microstep, pending-message and payload limits. Durations are strings or integer
@@ -194,8 +194,9 @@ use the root. All reference counter/integrator leaves become workers in this
 profile. Real-adapter and composite worker configuration remains unavailable;
 worker-session protocol support does not imply every adapter can cross it.
 `execution="event"` may use registered-event or conservative coordination;
-advancing leaves require conservative coordination. Periodic/numerical/optimistic
-process execution is rejected before launch, as are sampled remote routes.
+advancing leaves require conservative coordination. Optimistic coordination supports restorable registered event-only leaves
+(reference counters in this configuration factory). Periodic/numerical process
+execution is rejected before launch, as are sampled remote routes.
 
 Python allocates connected sockets, writes a private setup manifest, launches
 processes, binds the native authority and later reaps processes. Every endpoint

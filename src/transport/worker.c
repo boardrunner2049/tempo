@@ -4,6 +4,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+typedef struct worker_snapshot {
+    struct worker_snapshot *next;
+    uint64_t id,bytes;
+    void *model;
+    tempo_slot_t *inputs,*outputs;
+    uint8_t *input_bytes,*output_bytes;
+    tempo_sample_provenance_t *provenance;
+    tempo_tag_t reached;
+    tempo_semantic_key_t last_event;
+    bool has_event,finished;
+} worker_snapshot;
 struct tempo_worker {
     tempo_adapter_host_t host;
     const tempo_plan_t *plan;
@@ -23,6 +34,11 @@ struct tempo_worker {
     tempo_time_grant_t grant;
     tempo_semantic_key_t last_event;
     bool started,active,initializing,advancing,awaiting,finished,has_event,owns_self;
+    bool speculative,prepared;
+    uint32_t snapshot_count,max_snapshots;
+    uint64_t snapshot_bytes,max_snapshot_bytes,next_snapshot;
+    tempo_tag_t committed,prepared_frontier;
+    worker_snapshot *snapshots;
     int failure;
     char error[384];
 };
@@ -129,6 +145,7 @@ error:
 void tempo_worker_free(tempo_worker_t *w)
 {
     if (!w) return;
+    while(w->snapshots) tempo_worker_release(w,w->snapshots->id);
     if (w->owns_self && w->adapter.destroy) w->adapter.destroy(w->self);
     for (uint32_t i=0;i<w->count;i++) free(w->effects[i]);
     free(w->effects); free(w->inputs); free(w->outputs); free(w->input_bytes); free(w->output_bytes);
@@ -171,13 +188,15 @@ int tempo_worker_start(tempo_worker_t *w)
     if (rc!=TEMPO_OK || w->failure) return fail(w,rc,"native initialization failed");
     if (caps_valid(w,&actual)<0) return w->failure;
     if (actual.features&~w->caps.features) return fail(w,TEMPO_ERR_PARTICIPANT,"initialization expanded capabilities");
+    uint64_t need=TEMPO_FEATURE_EVENT|TEMPO_FEATURE_REGISTERED_WORK|TEMPO_FEATURE_RESTORE_COMPLETE|TEMPO_FEATURE_REPLAYABLE|TEMPO_FEATURE_STAGED_EFFECTS;
+    if(w->speculative && (actual.features&need)!=need) return fail(w,TEMPO_ERR_UNSUPPORTED,"actual capabilities cannot support distributed Time Warp");
     w->caps=actual; return complete(w,TEMPO_OK);
 }
 int tempo_worker_capabilities(const tempo_worker_t *w,tempo_capabilities_v2_t *out)
 {
     if (!w || !out) return TEMPO_ERR_INVALID_ARG;
     memset(out,0,sizeof(*out)); if (w->failure) return w->failure;
-    *out=w->caps; out->features&=PROFILE; out->period=out->phase=0; return TEMPO_OK;
+    *out=w->caps; out->features&=PROFILE|(w->speculative?TEMPO_FEATURE_RESTORE_COMPLETE:0); out->period=out->phase=0; return TEMPO_OK;
 }
 static int ready(tempo_worker_t *w)
 {
@@ -224,7 +243,8 @@ int tempo_worker_event(tempo_worker_t *w,const tempo_message_t *m)
         m->receive.time>=tempo_plan_end_time(w->plan) || tempo_tag_cmp(m->receive,w->reached)<0 ||
         (w->adapter.advance && m->receive.time!=w->reached.time) ||
         (w->has_event && tempo_semantic_key_compare(&m->order,&w->last_event)<=0) ||
-        (m->flags&TEMPO_MESSAGE_PROVISIONAL) || m->trial)
+        (!w->speculative && ((m->flags&TEMPO_MESSAGE_PROVISIONAL) || m->trial)) ||
+        (w->speculative && tempo_tag_cmp(m->receive,w->committed)<0) || w->prepared)
         return fail(w,TEMPO_ERR_PARTICIPANT,"event is late, unordered, provisional or outside the authorized boundary");
     if (payload(w,&w->in_desc[m->destination_port],&m->value)<0) return w->failure;
     tempo_slot_t *slot=&w->inputs[m->destination_port];
@@ -281,5 +301,91 @@ int tempo_worker_value(const tempo_worker_t *w,uint32_t output,tempo_payload_t *
     const tempo_slot_t *s=&w->outputs[output]; out->type=w->out_desc[output].type;
     memcpy(&out->scalar,&s->scalar,sizeof(out->scalar));
     if (out->type==TEMPO_TYPE_BYTES) { out->size=s->len; out->bytes=s->len?s->bytes:NULL; }
+    return TEMPO_OK;
+}
+
+static void copy_slots(tempo_slot_t *to,const tempo_slot_t *from,uint32_t n)
+{
+    for(uint32_t i=0;i<n;i++) {
+        uint8_t *bytes=to[i].bytes; uint32_t capacity=to[i].capacity;
+        to[i]=from[i]; to[i].bytes=bytes; to[i].capacity=capacity;
+        if(from[i].len) memcpy(bytes,from[i].bytes,from[i].len);
+    }
+}
+bool tempo_worker_is_speculative(const tempo_worker_t *w) { return w && w->speculative; }
+int tempo_worker_enable_speculation(tempo_worker_t *w,uint32_t records,uint64_t bytes)
+{
+    if(!w || !records || records>1048576 || !bytes) return TEMPO_ERR_INVALID_ARG;
+    if(w->started || w->speculative) return TEMPO_ERR_STATE;
+    uint64_t need=TEMPO_FEATURE_EVENT|TEMPO_FEATURE_REGISTERED_WORK|TEMPO_FEATURE_RESTORE_COMPLETE|TEMPO_FEATURE_REPLAYABLE|TEMPO_FEATURE_STAGED_EFFECTS;
+    if((w->caps.features&need)!=need || w->adapter.advance || !w->adapter.save_state ||
+        !w->adapter.restore_state || !w->adapter.release_state || (w->caps.features&TEMPO_FEATURE_MODEL_RESULTS))
+        return fail(w,TEMPO_ERR_UNSUPPORTED,"distributed Time Warp requires restorable replayable registered event-only leaves without unbuffered results");
+    w->speculative=true; w->max_snapshots=records; w->max_snapshot_bytes=bytes;
+    w->committed=w->ctx.start; return TEMPO_OK;
+}
+static worker_snapshot *snapshot(tempo_worker_t *w,uint64_t id)
+{ for(worker_snapshot *s=w->snapshots;s;s=s->next) if(s->id==id) return s; return NULL; }
+int tempo_worker_release(tempo_worker_t *w,uint64_t id)
+{
+    if(!w || !id) return TEMPO_ERR_INVALID_ARG;
+    worker_snapshot **link=&w->snapshots;
+    while(*link && (*link)->id!=id) link=&(*link)->next;
+    if(!*link) return TEMPO_ERR_STATE;
+    worker_snapshot *s=*link; *link=s->next;
+    w->adapter.release_state(w->self,s->model);
+    w->snapshot_count--; w->snapshot_bytes-=s->bytes;
+    free(s->inputs); free(s->outputs); free(s->input_bytes); free(s->output_bytes); free(s->provenance); free(s);
+    return TEMPO_OK;
+}
+int tempo_worker_save(tempo_worker_t *w,uint64_t *id,uint64_t *bytes)
+{
+    if(!w || !id || !bytes) return TEMPO_ERR_INVALID_ARG;
+    *id=*bytes=0;
+    if(!w->speculative || ready(w)!=TEMPO_OK || w->prepared) return TEMPO_ERR_STATE;
+    if(w->snapshot_count==w->max_snapshots || w->next_snapshot==UINT64_MAX) return fail(w,TEMPO_ERR_OVERFLOW,"worker checkpoint count/identity exhausted");
+    worker_snapshot *s=calloc(1,sizeof(*s)); if(!s) return TEMPO_ERR_NO_MEMORY;
+    size_t model_bytes=0; int rc=w->adapter.save_state(w->self,&s->model,&model_bytes);
+    if(rc!=TEMPO_OK || !s->model) { if(s->model) w->adapter.release_state(w->self,s->model); free(s); return fail(w,rc,"worker checkpoint failed"); }
+    if((uint64_t)model_bytes>w->max_snapshot_bytes) { w->adapter.release_state(w->self,s->model); free(s); return fail(w,TEMPO_ERR_OVERFLOW,"model checkpoint exceeds worker memory budget"); }
+    uint64_t overhead=sizeof(*s)+((uint64_t)w->ctx.n_inputs+w->ctx.n_outputs)*sizeof(tempo_slot_t)+(uint64_t)w->ctx.n_inputs*sizeof(*s->provenance);
+    for(uint32_t i=0;i<w->ctx.n_inputs;i++) overhead+=w->in_desc[i].max_bytes;
+    for(uint32_t i=0;i<w->ctx.n_outputs;i++) overhead+=w->out_desc[i].max_bytes;
+    if((uint64_t)model_bytes>UINT64_MAX-overhead) { w->adapter.release_state(w->self,s->model); free(s); return fail(w,TEMPO_ERR_OVERFLOW,"worker checkpoint size overflow"); }
+    s->bytes=overhead+(uint64_t)model_bytes;
+    if(s->bytes>w->max_snapshot_bytes-w->snapshot_bytes) { w->adapter.release_state(w->self,s->model); free(s); return fail(w,TEMPO_ERR_OVERFLOW,"worker checkpoint memory exhausted; commitment unchanged"); }
+    s->id=++w->next_snapshot; s->next=w->snapshots; w->snapshots=s; w->snapshot_count++; w->snapshot_bytes+=s->bytes;
+    if(tempo__slots_new(w->in_desc,w->ctx.n_inputs,&s->inputs,&s->input_bytes)<0 ||
+       tempo__slots_new(w->out_desc,w->ctx.n_outputs,&s->outputs,&s->output_bytes)<0 ||
+       (w->ctx.n_inputs && !(s->provenance=malloc(w->ctx.n_inputs*sizeof(*s->provenance))))) {
+        tempo_worker_release(w,s->id); return fail(w,TEMPO_ERR_NO_MEMORY,"cannot retain worker checkpoint");
+    }
+    copy_slots(s->inputs,w->inputs,w->ctx.n_inputs); copy_slots(s->outputs,w->outputs,w->ctx.n_outputs);
+    if(w->ctx.n_inputs) memcpy(s->provenance,w->provenance,w->ctx.n_inputs*sizeof(*s->provenance));
+    s->reached=w->reached; s->last_event=w->last_event; s->has_event=w->has_event; s->finished=w->finished;
+    *id=s->id; *bytes=s->bytes; return TEMPO_OK;
+}
+int tempo_worker_restore(tempo_worker_t *w,uint64_t id)
+{
+    if(!w || !w->speculative || ready(w)!=TEMPO_OK || w->prepared) return TEMPO_ERR_STATE;
+    worker_snapshot *s=snapshot(w,id); if(!s) return fail(w,TEMPO_ERR_STATE,"unknown or retired checkpoint token");
+    int rc=w->adapter.restore_state(w->self,s->model); if(rc!=TEMPO_OK) return fail(w,rc,"worker restore failed");
+    copy_slots(w->inputs,s->inputs,w->ctx.n_inputs); copy_slots(w->outputs,s->outputs,w->ctx.n_outputs);
+    if(w->ctx.n_inputs) memcpy(w->provenance,s->provenance,w->ctx.n_inputs*sizeof(*s->provenance));
+    w->reached=s->reached; w->last_event=s->last_event; w->has_event=s->has_event; w->finished=s->finished;
+    return TEMPO_OK;
+}
+int tempo_worker_commit(tempo_worker_t *w,tempo_tag_t tag,bool prepare)
+{
+    if(!w || !w->speculative || ready(w)!=TEMPO_OK) return TEMPO_ERR_STATE;
+    if(tag._pad || (tag.time==TEMPO_TIME_NEVER && tag.microstep) || tempo_tag_cmp(tag,w->committed)<0)
+        return fail(w,TEMPO_ERR_TIME_REGRESSION,"distributed commitment regressed or malformed");
+    if(prepare) {
+        if(w->prepared) return fail(w,TEMPO_ERR_STATE,"commitment round already prepared");
+        w->prepared=true; w->prepared_frontier=tag;
+    } else {
+        if(!w->prepared || tempo_tag_cmp(tag,w->prepared_frontier)) return fail(w,TEMPO_ERR_STATE,"commitment decision differs from prepared frontier");
+        w->committed=tag; w->prepared=false;
+    }
     return TEMPO_OK;
 }

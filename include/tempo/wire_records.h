@@ -13,7 +13,8 @@ extern "C" {
  * Outputs are zeroed on error. Unpacked event bytes borrow the frame lifetime.
  * These operations preserve timestamps/identity; they do not authorize grants,
  * deduplicate frames, or validate a participant against a compiled plan.
- * Provisional grants/events are rejected: this profile has no distributed GVT.
+ * Provisional time grants and ordinary EVENT records are rejected. TW_EVENT
+ * permits provisional event records for the profile-3 commitment protocol.
  * Batch schemas and other control categories are separate protocol services. */
 TEMPO_API int tempo_wire_pack_request(const tempo_wire_message_t *,const tempo_time_request_t *,uint32_t limit,tempo_wire_frame_t **);
 TEMPO_API int tempo_wire_unpack_request(const tempo_wire_frame_t *,tempo_time_request_t *);

@@ -33,7 +33,7 @@ struct tempo_wire_peer {
     tempo_wire_decoder_t *decoder;
     tempo_wire_frame_t *head,*tail;
 };
-static bool type_valid(uint32_t type) { return type>=TEMPO_WIRE_REGISTER && type<=TEMPO_WIRE_SHUTDOWN; }
+static bool type_valid(uint32_t type) { return (type>=TEMPO_WIRE_REGISTER && type<=TEMPO_WIRE_SHUTDOWN) || (type>=TEMPO_WIRE_TW_SAVE && type<=TEMPO_WIRE_TW_EVENT); }
 static tempo_wire_frame_t *allocate(uint32_t payload)
 {
     /* The protocol cap also bounds this sum on supported 32-bit hosts. */

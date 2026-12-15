@@ -76,6 +76,7 @@ struct tempo_runtime {
     tempo_checkpoint_t *checkpoints;
     tempo_scope_t *scope;
     tempo_speculation_t *speculation;
+    tempo_commit_protocol_t commit_protocol;
     tempo_execution_t *executing;
     tempo_model_result_t *callback_result, **results;
     uint32_t n_results,cap_results;

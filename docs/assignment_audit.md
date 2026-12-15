@@ -38,8 +38,8 @@ An independent fresh build with FMI disabled passed 50/50 tests. The combined
 acceptance command also passed all 19 downstream native adapter cases and the
 live firmware run at twelve exact deadlines through 6000000 ns.
 
-The matrix records profile restrictions explicitly. Distributed Time Warp,
-unsupported mixed optimistic boundaries and numerical process execution are
+The matrix records profile restrictions explicitly. Autonomous concurrent
+distributed Time Warp, unsupported mixed optimistic boundaries and numerical process execution are
 rejected; no alternate policy is silently substituted. A hybrid parent supplies
 the supported event-boundary coordination around continuous numerical children;
 a purely registered-event director cannot claim that an opaque continuous child
@@ -53,3 +53,7 @@ restoration. FMI support is the documented scalar profile, not arbitrary FMI
 features. Two-host deployment was unavailable; no multi-host test is claimed.
 Historical measurement directories and earlier validation outputs remain intact;
 the current report identifies the actual measured library and adapter hashes.
+
+The subsequent [distributed event implementation](distributed_timewarp.md) adds
+coordinator-driven worker LPs, remote rollback and acknowledged commitment.
+It does not enable autonomous concurrent workers or change real-adapter capabilities.

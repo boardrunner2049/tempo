@@ -8,9 +8,9 @@ configuration or inspect a frame; no Python callback participates in IO.
 Native broker routing, participant execution and preconfigured worker stream
 sessions and the authoritative runtime bridge are implemented as described below.
 The `process` test executes native participants through one root broker or a
-root with two children. Distributed Time Warp remains unsupported.
+root with two children. Profile 3 adds [coordinator-driven distributed Time Warp](../docs/distributed_timewarp.md).
 
-## Version 1 envelope
+## Version 2 envelope
 
 All integers are unsigned, fixed width and big endian. Every frame begins with
 exactly 64 bytes, followed by exactly `payload_length` bytes. There is no C
@@ -19,7 +19,7 @@ structure padding, pointer or host byte order on the wire.
 | Offset | Bytes | Field |
 |---:|---:|---|
 | 0 | 4 | ASCII `TMP1` magic |
-| 4 | 2 | Protocol version, 1 |
+| 4 | 2 | Protocol version, 2 |
 | 6 | 2 | Header size, 64 |
 | 8 | 4 | Payload length |
 | 12 | 2 | Message category |
@@ -35,9 +35,10 @@ structure padding, pointer or host byte order on the wire.
 
 Categories 1–14 are REGISTER, CAPABILITIES, INITIALIZE, READY, TIME_REQUEST,
 BOUND_UPDATE, TIME_GRANT, INPUT_BATCH, OUTPUT_BATCH, EVENT, REACHED, FAILURE,
-FINISHED and SHUTDOWN. Codes 0x100–0x1ff reserve a future extension range for
-state, cancellation and commitment. Version 1 rejects them and all unknown
-categories, versions, header lengths or flags. Nothing guesses a compatible
+FINISHED and SHUTDOWN. Codes 0x100–0x107 implement profile 3 state and
+commitment RPCs below. Other categories, versions, header lengths or flags are
+rejected. The `TMP1` family magic is unchanged; the version field is now 2.
+Version-1 peers must be upgraded together with the authority and brokers. Nothing guesses a compatible
 layout or silently truncates a payload.
 
 The codec validates the envelope. Message-specific payload schemas and run-state
@@ -312,11 +313,12 @@ Effects from failed callbacks are never exposed. Retained effect count and bytes
 have explicit limits; failure remains terminal and destruction frees all storage.
 An ignored emission error poisons the executor as it does the local runtime.
 
-The initial profile executes exact event reactions and conservative advancement
+Profile 2 executes exact event reactions and conservative advancement
 of leaf adapters. Sampled/legacy routes touching the worker, composite directors,
 periodic activation and optimistic grants are rejected. Restoration, algebraic
 evaluation and reset capabilities are withheld from the projected worker profile;
 the underlying adapter having those callbacks does not enable their transport.
+Profile 3 explicitly adds event restoration and commitment, as described below.
 Bounds and next-activity queries are available only after preceding effects have
 been acknowledged. Session epoch/request deduplication must precede executor
 calls; the executor does not treat duplicate frames as new model occurrences.
@@ -547,3 +549,49 @@ tests use a root plus two child brokers and two native workers, compare every
 observed worker sequence/coverage prefix, correlate wire grants and reached
 reports with runtime grants, and repeat with only two diagnostic slots. Both
 runs match the local committed trace and reach x=0.7.
+
+## Profile 3: distributed event Time Warp (wire version 2)
+
+Profile 2 remains conservative and withholds restoration. Opt in before bind
+with `tempo_process_enable_timewarp`; enable each unstarted worker with
+`tempo_worker_enable_speculation`. REGISTER carries profile=3. Every participant
+must map to a worker; no mixed local/remote region is accepted. Capability checks
+require registered event-only, complete restorable/replayable state and staged
+side effects. Periodic, numerical, composite and MODEL_RESULTS are unavailable.
+
+The 64-byte envelope retains epoch, origin sequence, request ID and coverage.
+New operation/reply payloads use big-endian integers, never native pointers:
+
+| Code | Category | Request payload / reply |
+|---:|---|---|
+| 256 | TW_SAVE | empty; reply TW_STATE |
+| 257 | TW_RESTORE | u64 checkpoint token; reply TW_ACK echo |
+| 258 | TW_RELEASE | u64 checkpoint token; reply TW_ACK echo |
+| 259 | TW_PREPARE | u64 time, u32 microstep; reply TW_ACK echo |
+| 260 | TW_COMMIT | same 12-byte tag; reply TW_ACK echo |
+| 261 | TW_STATE | u64 nonzero token, u64 retained byte count |
+| 262 | TW_ACK | exact 8-byte token or 12-byte frontier from request |
+| 263 | TW_EVENT | EVENT schema with trial u64 at offset 16 and provisional flag permitted |
+
+Ordinary EVENT still rejects trial/provisional data. TW_EVENT is accepted only
+by profile 3 and returns OUTPUT_BATCH, BOUND_UPDATE, READY with covered producer
+sequences. State operations use nonzero increasing operation IDs; responses must
+match the current operation, token/frontier and expected reply category. Session
+receipt ledgers suppress exact duplicate commands without re-execution; conflicting
+duplicates fail. Previously accepted older-epoch frames remain stale.
+
+SAVE/RESTORE require idle acknowledged callback state. PREPARE freezes save,
+restore and event execution until the identical COMMIT decision. RELEASE frees
+owned state; destruction also releases all remaining tokens. Commitment never
+regresses. An earliest-uncommitted base snapshot may have a clock below GVT;
+its permitted restoration is controlled by the authority's history service.
+
+All workers must acknowledge both phases before any new semantic result is
+published. The authority owns every queued/held model message and receives all
+callback effects before computing GVT. No autonomous worker or peer-to-peer
+production is allowed. Read the complete [commitment proof and failure
+contract](../docs/distributed_timewarp.md) before extending that execution model.
+
+Tests use loopback TCP only. `distributed_timewarp` proves the assignment's
+three-worker rollback cascade and state ownership; Python tests cover the
+root/two-child deployment, committed-trace equivalence and process cleanup.

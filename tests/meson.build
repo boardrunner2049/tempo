@@ -125,3 +125,6 @@ if py.found()
       meson.project_build_root(), find_program('meson').full_path(), cc.cmd_array()],
     timeout: 60, is_parallel: false)
 endif
+distributed_timewarp_test = executable('test_distributed_timewarp', 'test_distributed_timewarp.c',
+  include_directories: include_directories('../include'), link_with: libtempo)
+test('distributed_timewarp', distributed_timewarp_test, timeout: 120)

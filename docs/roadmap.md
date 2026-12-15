@@ -35,9 +35,10 @@ require complete emulator/device/budget restoration, not FMI serialization.
 
 ## Explicitly rejected combinations
 
-Distributed Time Warp requires a distributed commitment protocol. Optimistic
-mixed boundaries require a commitment-gated progress contract. Neither is
-advertised by the conservative worker protocol. Delayed numerical signal
+Concurrent autonomous distributed Time Warp remains future work. The implemented
+coordinator-driven event profile uses an all-worker commitment barrier; see
+[distributed Time Warp](distributed_timewarp.md). Optimistic mixed boundaries
+remain rejected and require a commitment-gated progress contract. Delayed numerical signal
 history, interpolation and arbitrary director combinations also remain rejected.
 The supported first numerical profile requires complete region restoration.
 FastDyn's demonstrated source-only profile does not advertise firmware

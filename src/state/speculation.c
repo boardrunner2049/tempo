@@ -169,6 +169,12 @@ int tempo_speculation_rollback(tempo_execution_t *target)
 }
 static int order(const void *a,const void *b)
 { return tempo_semantic_key_compare(&(*(tempo_execution_t *const *)a)->input->order,&(*(tempo_execution_t *const *)b)->input->order); }
+int tempo_speculation_set_commit_protocol(tempo_runtime_t *r,const tempo_commit_protocol_t *p)
+{
+    if(!r || !p || p->abi_version!=TEMPO_ABI_V2 || p->struct_size!=sizeof(*p) || !p->commit) return TEMPO_ERR_INVALID_ARG;
+    if(r->started || r->speculation || r->commit_protocol.commit) return TEMPO_ERR_STATE;
+    r->commit_protocol=*p; return TEMPO_OK;
+}
 int tempo_speculation_commit(tempo_runtime_t *r,tempo_tag_t frontier)
 {
     if(!idle(r)) return TEMPO_ERR_STATE;
@@ -211,6 +217,14 @@ int tempo_speculation_commit(tempo_runtime_t *r,tempo_tag_t frontier)
             while(i) free(r->committed[r->n_committed+--i]);
             for(uint32_t j=0;j<count;j++) free(results[j]);
             free(results); free(sorted); return TEMPO_ERR_NO_MEMORY;
+        }
+    }
+    if(r->commit_protocol.commit && tempo_tag_cmp(frontier,s->frontier)>0) {
+        rc=r->commit_protocol.commit(r->commit_protocol.context,frontier);
+        if(rc!=TEMPO_OK) {
+            for(i=0;i<count;i++) { free(r->committed[r->n_committed+i]); free(results[i]); }
+            free(results); free(sorted);
+            return tempo__runtime_fail(r,rc<0?rc:TEMPO_ERR_STATE,"distributed commitment round failed");
         }
     }
     for(i=0;i<count;i++) {

@@ -5,7 +5,8 @@ policies. It is the execution/state portion of M6, used by the native
 [Time Warp policy](timewarp.md). The service test explicitly drives delivery,
 cancellation and frontier selection; the separate `timewarp` test exercises
 automatic transport, receipt ledgers, GVT and bounded dispatch.
-Distributed optimistic execution remains rejected by the worker profile.
+Worker profile 3 supports coordinator-driven distributed event Time Warp through
+the versioned commitment hook; see [distributed commitment](distributed_timewarp.md).
 
 Enable the service during policy creation after participant initialization.
 Every participant must be an event-only leaf with complete registered autonomous

@@ -108,8 +108,8 @@ class RuntimeSimulation:
         _reject_unknown(deployment, {"transport", "brokers", "workers", "epoch", "timeout_ms", "io_budget", "work_budget", "max_payload", "max_effects", "max_receipts", "max_receipt_bytes", "max_queued_bytes"}, "deployment")
         if deployment.get("transport", "in_process") not in {"in_process", "tcp"}:
             raise ConfigError("transport must be in_process or tcp", "deployment.transport")
-        if deployment.get("transport", "in_process") == "tcp" and (execution != "event" or mode == "optimistic"):
-            raise ConfigError(f"{mode} {execution}: process profile requires conservative/registered event execution; distributed Time Warp and numerical transport are unsupported", "deployment.transport")
+        if deployment.get("transport", "in_process") == "tcp" and execution != "event":
+            raise ConfigError(f"{mode} {execution}: process profile requires event execution; numerical transport is unsupported", "deployment.transport")
         if deployment.get("transport", "in_process") == "in_process" and set(deployment)-{"transport"}:
             raise ConfigError("broker/worker settings require tcp transport", "deployment")
         if mode == "registered_events" and execution != "event":
@@ -196,6 +196,10 @@ class RuntimeSimulation:
         if deployment.get("transport", "in_process") == "tcp":
             if self._children or any(model is None or model.kind == 2 for model in self.models):
                 raise ConfigError("native process configuration currently supports reference counter/integrator leaves; remote composites/numerical/real-adapter deployment require another profile", "deployment")
+            if mode == "optimistic":
+                for name, participant in self.ids.items():
+                    if self.models[participant].kind != 3:
+                        raise ConfigError(f"distributed Time Warp participant '{name}' requires a restorable registered event-only adapter; integrator advances continuous state", f"participants[{participant}]")
             for i, connection in enumerate(raw.get("connections", [])):
                 if connection.get("kind") != "event":
                     raise ConfigError("native process profile requires exact event connections", f"connections[{i}]")
@@ -474,6 +478,8 @@ class RuntimeSimulation:
                   "settings="+json.dumps(self.region, sort_keys=True)]
         if self._deployment:
             result.append("broker topology="+json.dumps(self._deployment.topology, sort_keys=True))
+            if self.policy == "time_warp":
+                result.append("commitment=all-worker prepare/commit acknowledgments; dispatcher=serialized authority; worker profile=3; wire version=2")
         for name, pid in self.ids.items():
             caps = ffi.new("tempo_capabilities_v2_t *")
             self._native(lib.tempo_runtime_capabilities(self._runtime, pid, caps), "capabilities")
